@@ -14,9 +14,9 @@ unchanged at ~0.32 s. Save book runs in the background the same way.
 Releases: `.github/workflows/build.yml` builds Linux x86_64, Windows x86_64
 and a universal macOS app on a `v*` tag (publishing a GitHub Release) or by
 hand from the Actions tab. `scripts/release.sh` tags and pushes; run it only
-when the user asks (see README "Release"). No release has been made yet, and
-the workflow has not run on GitHub yet, so the Windows and macOS jobs are
-untested.
+when the user asks (see README "Release"), or when they say "ship it" (see
+AGENTS.md). v0.1.0 was released on 2026-11-29 from main at 301bdf0; all three
+jobs (Linux, Windows, macOS) passed on the first run.
 
 Then `docs/parity-delta-2026-11-27.md` (happypaint v0.209.0 → v0.212.0, the
 2026-11-27 run: all ten items done and committed; still wants a try with a
