@@ -192,6 +192,22 @@ never take a screenshot of the whole desktop.
 
 These must stay green before every commit.
 
+**"Ship it" = release.** When the user says "ship it", run the release
+pipeline without asking again:
+
+1. Make sure the gates above are green and the tree is clean.
+2. Bring `main` up to date with `dev` (fast-forward only; stop and ask if it
+   can't fast-forward), and push `main`.
+3. On `main`, run `scripts/release.sh --yes --watch`. If the tag for the
+   current `Cargo.toml` version already exists, bump the patch version
+   (`scripts/release.sh X.Y.Z+1 --yes --watch`).
+4. Report the release URL, or the failing job and its log, then switch back
+   to `dev`.
+
+This pushes a tag and publishes a GitHub Release (Linux x86_64, Windows
+x86_64, universal macOS). The phrase means release; it is not the `/ship`
+PR skill.
+
 Write commit messages, PR descriptions and code comments as the human
 author would. **Never** add AI/LLM attribution or hints: no
 `Co-Authored-By` trailers for assistants, and no "Generated with …" lines.
