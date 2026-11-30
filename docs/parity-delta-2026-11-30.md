@@ -47,16 +47,17 @@ on 2026-11-30.
 
 ## Open (needs the user)
 
-- **Licence server set-up.** `product: "onepaint"` must exist on the
+- **Licence server set-up** (the user is adding it, 2026-11-30).
+  `product: "onepaint"` must exist on the
   Algorisys licence server, and its keys must use the `OP-` prefix, or every
   activation is refused. A live `/check` with a made-up key answers
   `algo_license_invalid` for both products (the key is looked up first), so
   the product cannot be confirmed from here. Change `KEY_PREFIX`,
   `DEVICE_URL_PREFIX` or `PRODUCT` in `crates/licence/src/lib.rs` if the
   server says otherwise.
-- **Update signing key.** Run `scripts/update-key.sh` once (needs
-  `minisign`): it writes `packaging/update-key.pub` (commit it) and sets the
-  `ONEPAINT_UPDATE_KEY` Actions secret. Until then builds report "no update
-  signing key" and releases ship without a feed. The first release that
-  carries the key needs one manual download; later ones arrive through the
-  card.
+- [x] **Update signing key** (made 2026-11-30 with rsign2 0.6.7):
+  `packaging/update-key.pub` is committed, the secret is the
+  `ONEPAINT_UPDATE_KEY` Actions secret, with a backup in
+  `~/.config/onepaint-release/update.key` on the maintainer's machine. The
+  next release carries the first feed; builds from before it (v0.1.0) need
+  one manual download.

@@ -218,8 +218,9 @@ the Actions tab, which builds without publishing.
 
 Installed apps update themselves from the latest release's `latest.json`.
 The release job signs each download with minisign and writes that feed when
-the `ONEPAINT_UPDATE_KEY` secret is set; make the key once with
-`scripts/update-key.sh` and commit `packaging/update-key.pub`. The macOS app is ad-hoc
+the `ONEPAINT_UPDATE_KEY` secret is set. The key exists (public half in
+`packaging/update-key.pub`); `scripts/update-key.sh` made it and refuses to
+replace it, since a new key strands every installed app. The macOS app is ad-hoc
 signed and not notarised (right-click > Open on first launch); the Windows
 exe is not code-signed.
 

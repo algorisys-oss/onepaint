@@ -9,9 +9,10 @@ Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `update_ui.rs`, signed `latest.json` written by the release job). The
 selection-ants speed-up needed nothing (onepaint already skips clean tiles).
 A failed auto-save now shows a toast once. Committed in three parts and
-pushed to dev. Open: the licence server must know product "onepaint" with `OP-`
-keys, and the update key must be made with `scripts/update-key.sh` before a
-release can carry a feed.
+pushed to dev. The update signing key is made and its
+secret set (backup in `~/.config/onepaint-release/`); the next release
+carries the first feed. Open: the user is adding product "onepaint" with
+`OP-` keys to the licence server; Windows/macOS install untested.
 
 Latest (2026-11-27, after the v0.212.0 port): save hardening and speed.
 Every user-file write goes through `formats::write_atomic` (temp file,

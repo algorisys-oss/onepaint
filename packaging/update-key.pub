@@ -1,4 +1,2 @@
-# The minisign public key that signs onepaint release downloads.
-# No key yet: run scripts/update-key.sh once, which writes it here and stores
-# the secret half in the repository's Actions secrets. Until then, builds do
-# not update themselves.
+untrusted comment: minisign public key: FC6734310266679C
+RWScZ2YCMTRn/M4c/fRwUNJiiRWuGO72xknLYgL7k5mmEBicuX2KcdiH

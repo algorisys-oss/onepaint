@@ -307,6 +307,22 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
         assert!(parse_feed("<html>").is_err());
     }
 
+    /// Made by `rsign sign -W` (rsign2 0.6.7, the release job's signer)
+    /// with a throwaway key: what CI writes must pass this verifier.
+    const RSIGN_KEY: &str = "RWTZxjW25oIu3Yg+qwn7SngYfowyg3t+v5PlAsDdjzhiotGYKrwJDWEZ";
+    const RSIGN_SIG: &str = "untrusted comment: signature from rsign secret key
+RUTZxjW25oIu3TOlrNGsDlYjFvliGZH9soMsaYBJSbuUm3IUMwMqo7aer31ulgqbC2PDasZT6RinOvzi5AMPhRcm9VxyA2Kz6wA=
+trusted comment: onepaint 0.0.0 f.bin
+UUXTD5ai1q/NXSQRbdeCIWn5OqFbNaD6SAmx2WO85LmEo9TNnuXCWK7gkY6fTuXyRjrBwZXkKkAV4Co8zYpxBQ==
+";
+
+    #[test]
+    fn the_release_jobs_signatures_pass() {
+        assert_eq!(verify(b"onepaint release", RSIGN_SIG, RSIGN_KEY), Ok(()));
+        assert!(verify(b"onepaint releasE", RSIGN_SIG, RSIGN_KEY).is_err());
+        assert!(verify(b"onepaint release", RSIGN_SIG, KEY).is_err(), "another key");
+    }
+
     #[test]
     fn only_a_correctly_signed_download_passes() {
         assert_eq!(verify(b"test", SIG, KEY), Ok(()));

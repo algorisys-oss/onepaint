@@ -140,12 +140,14 @@ jobs:
             echo "::warning::ONEPAINT_UPDATE_KEY is not set: this release has no update feed"
             exit 0
           fi
-          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          # rsign2 writes minisign signatures; the app's test vectors are
+          # made with this version (apps/onepaint/src/update.rs).
+          cargo install rsign2 --version 0.6.7 --locked --quiet
           key="$RUNNER_TEMP/update.key"
           printf '%s\n' "$UPDATE_KEY" > "$key"
           version="${GITHUB_REF_NAME#v}"
           for f in dist/*; do
-            minisign -S -s "$key" -m "$f" -t "onepaint $version $(basename "$f")"
+            rsign sign -W -s "$key" -x "$f.minisig" -t "onepaint $version $(basename "$f")" "$f"
           done
           rm -f "$key"
           python3 scripts/update_feed.py dist "$version" "$GITHUB_REPOSITORY"
