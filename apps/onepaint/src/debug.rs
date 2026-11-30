@@ -4,7 +4,8 @@
 //! - `ONEPAINT_MENU=file|edit|view|…` opens that menu in the menu bar.
 //! - `ONEPAINT_SCREENSHOT=out.png` saves a screenshot of the window after a few frames.
 //! - `ONEPAINT_DEMO=1` paints a small demo scene first.
-//! - `ONEPAINT_POPOVER=layers|brushes|color|mix|menu|new|studio|palette|settings|export|licence|…` opens a popover (`mix`: Colour on its Mix grid).
+//! - `ONEPAINT_POPOVER=layers|brushes|color|mix|menu|new|studio|palette|settings|export|licence|…` opens a popover (`mix`: Colour on its Mix grid;
+//!   `update`: the update card offering a made-up version).
 //! - `ONEPAINT_THEME=light` starts in the light theme.
 //! - `ONEPAINT_TRANSFORM=1` starts a rotated move on the active layer.
 //! - `ONEPAINT_TEXT=1` adds a text object and opens its editor.
@@ -495,6 +496,9 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     {
         app.settings.side_sliders_mode = mode;
         app.settings.side_sliders_float = crate::side_sliders::Float { x: 300.0, y: 420.0, horizontal: true };
+    }
+    if frame == 3 && std::env::var("ONEPAINT_POPOVER").is_ok_and(|p| p == "update") {
+        app.updater.show_sample();
     }
     if frame == 3 && app.debug.popover.is_some() {
         app.popover = app.debug.popover;

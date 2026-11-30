@@ -2,7 +2,7 @@
 #
 # Runs on a version tag (v*), which also publishes a GitHub Release with the
 # binaries, or by hand from the Actions tab (binaries as workflow artifacts).
-# Not on every push: the repository is private and macOS minutes are dear.
+# Not on every push: macOS minutes are dear.
 name: build
 
 on:
@@ -121,10 +121,34 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # Self-update (apps/onepaint/src/update.rs): sign every download and
+      # write latest.json, the feed the app reads. Without the key (see
+      # scripts/update-key.sh) the release ships with no feed, and installed
+      # apps keep finding no update.
+      - name: Sign downloads and write the update feed
+        env:
+          UPDATE_KEY: ${{ secrets.ONEPAINT_UPDATE_KEY }}
+        run: |
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::warning::ONEPAINT_UPDATE_KEY is not set: this release has no update feed"
+            exit 0
+          fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          key="$RUNNER_TEMP/update.key"
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          version="${GITHUB_REF_NAME#v}"
+          for f in dist/*; do
+            minisign -S -s "$key" -m "$f" -t "onepaint $version $(basename "$f")"
+          done
+          rm -f "$key"
+          python3 scripts/update_feed.py dist "$version" "$GITHUB_REPOSITORY"
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

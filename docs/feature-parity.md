@@ -245,6 +245,9 @@ Source: `components/toolbar/toolbar.tsx`, `components/dock/`, `state/dock-store.
   30-day offline grace, daily re-check, Check now, Remove from this device
   (frees the seat) (happypaint v0.213.0/v0.215.0; `crates/licence`,
   divergence 65)
+- [x] Self-update: feed check after start and every 6 h, Install and restart
+  / Later card, signed downloads, Help ▸ Check for updates (happypaint
+  v0.214.0; divergences 66, 67)
 
 ## Settings
 - [x] Settings dialog, persisted as `settings.json` in the config dir (spec 34):

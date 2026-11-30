@@ -61,6 +61,8 @@ mod toolbar;
 mod track_grid;
 #[cfg(test)]
 mod ui_tests;
+mod update;
+mod update_ui;
 
 use canvas::Canvas;
 use egui::{Key, KeyboardShortcut, Modifiers};
@@ -72,6 +74,8 @@ use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     env_logger::init();
+    // What the last self-update left behind (the replaced copy, staging).
+    update::clean_up();
     let open = std::env::args().nth(1).map(PathBuf::from);
     // The header is the title bar (spec 65), except on macOS or by choice.
     let custom_title = !cfg!(target_os = "macos") && !settings::Settings::load(settings::default_path()).system_title_bar;
@@ -195,6 +199,8 @@ pub enum Pending {
     Close,
     /// Close the active drawing's tab.
     CloseTab,
+    /// Swap in a downloaded update and restart (every tab's work, as Close).
+    InstallUpdate,
 }
 
 /// A drawing open in a background tab.
@@ -370,6 +376,8 @@ pub struct App {
     pub(crate) allow_close: bool,
     /// Help ▸ Licence… and the background licence check.
     pub licence: licence_ui::Licence,
+    /// The update card and its checks.
+    pub updater: update_ui::Updater,
 }
 
 impl App {
@@ -478,6 +486,7 @@ impl App {
             open_later: None,
             allow_close: false,
             licence: if cfg!(test) || scripted { licence_ui::Licence::load_from(None) } else { licence_ui::Licence::load() },
+            updater: update_ui::Updater::default(),
         };
         app.press = press::restore(press::saved_path(app.settings.path.as_deref()).as_deref());
         app.canvas.set_press(app.press.clone());
@@ -798,7 +807,7 @@ impl App {
             }
             return self.perform(action, ctx);
         }
-        let dirty = if action == Pending::Close { self.any_dirty() } else { self.dirty() };
+        let dirty = if matches!(action, Pending::Close | Pending::InstallUpdate) { self.any_dirty() } else { self.dirty() };
         if dirty {
             self.pending = Some(action);
             self.popover = Some(Popover::Confirm);
@@ -824,6 +833,12 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Pending::CloseTab => self.close_tab(),
+            Pending::InstallUpdate => {
+                if self.updater.apply() {
+                    self.allow_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
         }
     }
 
@@ -1738,7 +1753,9 @@ impl eframe::App for App {
         text_ui::show(self, &ctx);
         if !cfg!(test) && !self.debug.scripted() {
             self.licence.tick(&ctx);
+            update_ui::tick(self, &ctx);
         }
+        update_ui::card(self, &ctx);
         ask::show(self, &ctx);
         loading::show(self, &ctx);
         let title = format!("{}{} — onepaint", if self.dirty() { "• " } else { "" }, self.session.doc().name);

@@ -214,7 +214,12 @@ scripts/release.sh 0.2.0 --watch     # bump to 0.2.0, release, follow the build
 ```
 
 It asks before pushing anything. The workflow can also be run by hand from
-the Actions tab, which builds without publishing. The macOS app is ad-hoc
+the Actions tab, which builds without publishing.
+
+Installed apps update themselves from the latest release's `latest.json`.
+The release job signs each download with minisign and writes that feed when
+the `ONEPAINT_UPDATE_KEY` secret is set; make the key once with
+`scripts/update-key.sh` and commit `packaging/update-key.pub`. The macOS app is ad-hoc
 signed and not notarised (right-click > Open on first launch); the Windows
 exe is not code-signed.
 

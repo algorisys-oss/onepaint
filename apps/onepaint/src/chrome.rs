@@ -1286,6 +1286,9 @@ fn confirm(app: &mut App, ui: &mut Ui) {
             app.perform(action, ui.ctx());
         }
         if widgets::secondary_button(ui, "Cancel", 90.0).clicked() {
+            if action == crate::Pending::InstallUpdate {
+                app.updater.back_to_offer();
+            }
             app.pending = None;
             app.popover = None;
         }

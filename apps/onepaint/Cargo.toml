@@ -40,9 +40,17 @@ onepaint-text = { workspace = true }
 serde = { workspace = true }
 onepaint-licence = { workspace = true }
 uuid = { workspace = true }
-# HTTPS for the licence server: blocking (runs on worker
+flate2 = { workspace = true }
+# HTTPS for the licence server and the update feed: blocking (runs on worker
 # threads), rustls, no async runtime.
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# Checks update downloads against the release signing key (minisign/ed25519).
+minisign-verify = "0.3"
+# Unpacks the Windows and macOS release archives (.zip) and Linux's .tar.gz.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+tar = "0.4"
+# Compares release versions in the update feed.
+semver = "1"
 
 [dev-dependencies]
 egui_kittest = { workspace = true, features = ["eframe"] }

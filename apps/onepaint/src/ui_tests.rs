@@ -895,7 +895,7 @@ fn licence_dialog_checks_the_form_before_any_request() {
     let mut h = harness();
     // Help ▸ Licence… is in the menu (and so in the command palette).
     let help = crate::menus::build(h.state()).into_iter().find(|m| m.title == "Help").map(|m| format!("{:?}", m.entries));
-    assert!(help.is_some_and(|e| e.contains("Licence…")));
+    assert!(help.is_some_and(|e| e.contains("Licence…") && e.contains("Check for updates…")));
     h.state_mut().popover = Some(Popover::Licence);
     h.run();
     h.get_by_label("Activate").click();
