@@ -98,6 +98,8 @@ pub struct Autosave {
     busy: Arc<AtomicBool>,
     /// The last write's encoded tiles: a save re-encodes only what changed.
     chunks: Arc<std::sync::Mutex<onepaint_formats::ChunkCache>>,
+    /// Why the last background write failed, until [`Autosave::take_failure`].
+    failure: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl Autosave {
@@ -110,7 +112,14 @@ impl Autosave {
             written: 0,
             busy: Arc::new(AtomicBool::new(false)),
             chunks: Arc::default(),
+            failure: Arc::default(),
         }
+    }
+
+    /// A background write failed since the last call: why (happypaint
+    /// v0.213.2 tells the user instead of failing silently).
+    pub fn take_failure(&self) -> Option<String> {
+        self.failure.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn path_for(&self, doc_id: &str) -> Option<PathBuf> {
@@ -157,11 +166,12 @@ impl Autosave {
         self.written = self.seen;
         self.pending_since = None;
         self.busy.store(true, Ordering::Release);
-        let (busy, chunks) = (self.busy.clone(), self.chunks.clone());
+        let (busy, chunks, failure) = (self.busy.clone(), self.chunks.clone(), self.failure.clone());
         std::thread::spawn(move || {
             let mut cache = chunks.lock().unwrap_or_else(|e| e.into_inner());
             if let Err(e) = write_cached(&path, &doc, &mut cache) {
                 log::warn!("autosave failed: {e}");
+                *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
             }
             busy.store(false, Ordering::Release);
         });
@@ -238,6 +248,21 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_failed_background_write_is_reported_once() {
+        // A file where the folder should be: every write fails.
+        let blocker = std::env::temp_dir().join(format!("onepaint-autosave-blocked-{}", std::process::id()));
+        std::fs::write(&blocker, b"x").unwrap();
+        let mut a = Autosave::new(Some(blocker.join("autosave")));
+        let doc = onepaint_doc::Document::new(16, 16, None);
+        a.tick(100.0, Mode::Pause, true, 1, || Some(doc.clone()));
+        assert!(a.tick(103.0, Mode::Pause, true, 1, || Some(doc.clone())));
+        wait_idle(&a);
+        assert!(a.take_failure().is_some());
+        assert_eq!(a.take_failure(), None);
+        let _ = std::fs::remove_file(blocker);
     }
 
     #[test]

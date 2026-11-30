@@ -1,6 +1,17 @@
 # Handoff
 
-Last updated 2026-11-27. Read this first when picking the work back up.
+Last updated 2026-11-30. Read this first when picking the work back up.
+
+Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
+`docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,
+`apps/onepaint/src/{net,licence_ui}.rs`, Help ▸ Licence…, product
+"onepaint" by the user's choice) and self-update (`update.rs`,
+`update_ui.rs`, signed `latest.json` written by the release job). The
+selection-ants speed-up needed nothing (onepaint already skips clean tiles).
+A failed auto-save now shows a toast once. Committed in three parts and
+pushed to dev. Open: the licence server must know product "onepaint" with `OP-`
+keys, and the update key must be made with `scripts/update-key.sh` before a
+release can carry a feed.
 
 Latest (2026-11-27, after the v0.212.0 port): save hardening and speed.
 Every user-file write goes through `formats::write_atomic` (temp file,

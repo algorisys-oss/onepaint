@@ -374,6 +374,8 @@ pub struct App {
     /// A file chosen by drag-and-drop, opened once unsaved work is dealt with.
     pub open_later: Option<PathBuf>,
     pub(crate) allow_close: bool,
+    /// An auto-save write failed and the user was told (once per session).
+    pub autosave_warned: bool,
     /// Help ▸ Licence… and the background licence check.
     pub licence: licence_ui::Licence,
     /// The update card and its checks.
@@ -487,6 +489,7 @@ impl App {
             allow_close: false,
             licence: if cfg!(test) || scripted { licence_ui::Licence::load_from(None) } else { licence_ui::Licence::load() },
             updater: update_ui::Updater::default(),
+            autosave_warned: false,
         };
         app.press = press::restore(press::saved_path(app.settings.path.as_deref()).as_deref());
         app.canvas.set_press(app.press.clone());
@@ -1720,6 +1723,12 @@ impl eframe::App for App {
         let mode = self.settings.autosave;
         if !self.debug.scripted() {
             self.autosave.tick(now, mode, dirty, self.edits, || (!busy).then(|| doc.doc().clone()));
+        }
+        if let Some(e) = self.autosave.take_failure()
+            && !std::mem::replace(&mut self.autosave_warned, true)
+        {
+            // Once per session: recovery copies are off, so say so.
+            self.toast = Some((format!("Auto-save could not write a recovery copy ({e}). Save your work with File ▸ Save."), now + 8.0));
         }
         // Wake when the save falls due. One held back by a stroke or a
         // transform runs on the frame that ends it.
