@@ -889,3 +889,17 @@ fn the_layers_bar_acts_on_the_picked_layers() {
         assert!(h.state().layer_picks.is_empty(), "the picks clear");
     }
 }
+
+#[test]
+fn licence_dialog_checks_the_form_before_any_request() {
+    let mut h = harness();
+    // Help ▸ Licence… is in the menu (and so in the command palette).
+    let help = crate::menus::build(h.state()).into_iter().find(|m| m.title == "Help").map(|m| format!("{:?}", m.entries));
+    assert!(help.is_some_and(|e| e.contains("Licence…")));
+    h.state_mut().popover = Some(Popover::Licence);
+    h.run();
+    h.get_by_label("Activate").click();
+    h.run();
+    assert!(h.query_by_label_contains("Enter the email address you used to buy onepaint").is_some());
+    assert!(h.state().licence.status() == onepaint_licence::LicenceStatus::None);
+}

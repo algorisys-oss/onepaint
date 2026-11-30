@@ -39,7 +39,7 @@ cmds! {
     FillSolid, FillGradient, FillPattern, ConvertToPaint,
     SelectAll, Deselect, InvertSelection, Expand, Contract, Smooth,
     SmartFilters, FocusLines, SpeedLines,
-    Shortcuts, Guide, Manual, About, CommandPalette,
+    Shortcuts, Guide, Manual, About, CommandPalette, Licence,
 }
 
 /// Filters and adjustments by their place in [`Kind::ALL`]: row ids from here up.
@@ -304,6 +304,7 @@ pub fn build(app: &App) -> Vec<Menu> {
         Item(item(Cmd::CommandPalette, "Command palette…").shortcut(key(app, Action::ToggleCommandPalette))),
         row(Cmd::Guide, "Guide"),
         row(Cmd::Manual, "Manual"),
+        row(Cmd::Licence, "Licence…"),
         row(Cmd::About, "About onepaint"),
     ];
     [
@@ -592,5 +593,9 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::Manual => app.popover = Some(Popover::Manual),
         Cmd::About => app.popover = Some(Popover::Help),
         Cmd::CommandPalette => crate::palette::toggle(app, ctx),
+        Cmd::Licence => {
+            app.popover = Some(Popover::Licence);
+            app.licence.probe();
+        }
     }
 }

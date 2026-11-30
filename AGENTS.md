@@ -119,6 +119,7 @@ crates/
   input/       PenEvent, pointer router, gestures, palm rejection, pressure synthesis
   engine/      Session facade: command API, tools, events. No UI imports.
   cloud/       provider trait; Google Drive via a loopback OAuth/PKCE flow
+  licence/     licence key, offline grace, licence-server wire format and flows (pure)
   ui_kit/      design system: theme tokens, fonts, icons, motion, all widgets
 apps/
   onepaint/        eframe app (UI only)

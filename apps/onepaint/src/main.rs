@@ -32,10 +32,12 @@ mod keymap;
 mod layer_bar;
 mod layout;
 mod levels;
+mod licence_ui;
 mod loading;
 mod manual;
 mod memory;
 mod menus;
+mod net;
 mod options_row;
 mod palette;
 mod palettes;
@@ -151,6 +153,8 @@ pub enum Popover {
     StatusMore,
     /// Ctrl/⌘+K: search and run any tool or command.
     CommandPalette,
+    /// Help ▸ Licence….
+    Licence,
 }
 
 /// What a file opens as.
@@ -364,6 +368,8 @@ pub struct App {
     /// A file chosen by drag-and-drop, opened once unsaved work is dealt with.
     pub open_later: Option<PathBuf>,
     pub(crate) allow_close: bool,
+    /// Help ▸ Licence… and the background licence check.
+    pub licence: licence_ui::Licence,
 }
 
 impl App {
@@ -471,6 +477,7 @@ impl App {
             studio: brush_studio::Studio::default(),
             open_later: None,
             allow_close: false,
+            licence: if cfg!(test) || scripted { licence_ui::Licence::load_from(None) } else { licence_ui::Licence::load() },
         };
         app.press = press::restore(press::saved_path(app.settings.path.as_deref()).as_deref());
         app.canvas.set_press(app.press.clone());
@@ -1729,6 +1736,9 @@ impl eframe::App for App {
             chrome::show(self, &ctx);
         }
         text_ui::show(self, &ctx);
+        if !cfg!(test) && !self.debug.scripted() {
+            self.licence.tick(&ctx);
+        }
         ask::show(self, &ctx);
         loading::show(self, &ctx);
         let title = format!("{}{} — onepaint", if self.dirty() { "• " } else { "" }, self.session.doc().name);

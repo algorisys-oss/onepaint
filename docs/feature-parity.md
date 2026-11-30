@@ -241,6 +241,10 @@ Source: `components/toolbar/toolbar.tsx`, `components/dock/`, `state/dock-store.
 - [x] Guide (happypaint's help sections): tool bar, status bar, ColorDrop,
   panels and docking, Panel (manga), manga and comics, Properties, align and
   distribute
+- [x] Help ▸ Licence…: activate with email and key, online/offline status,
+  30-day offline grace, daily re-check, Check now, Remove from this device
+  (frees the seat) (happypaint v0.213.0/v0.215.0; `crates/licence`,
+  divergence 65)
 
 ## Settings
 - [x] Settings dialog, persisted as `settings.json` in the config dir (spec 34):

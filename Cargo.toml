@@ -28,6 +28,7 @@ onepaint-selection = { path = "crates/selection" }
 onepaint-filters = { path = "crates/filters" }
 onepaint-text = { path = "crates/text" }
 onepaint-panel = { path = "crates/panel" }
+onepaint-licence = { path = "crates/licence" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
