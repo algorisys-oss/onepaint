@@ -236,3 +236,25 @@ fn the_group_tree_follows_the_paths_through_undo() {
     s.execute(Command::RasterizePath { id: id.clone() }).unwrap();
     assert!(!s.doc().layer(&id).unwrap().extra.contains_key("vectorTree"));
 }
+
+/// Spec 66: a brush stroke inside a clip group is cut by the clip shape,
+/// as the group's fills are.
+#[test]
+fn a_clip_group_clips_brush_strokes_too() {
+    let mut s = Session::new(120, 100, None);
+    // A brush-stroked square, then a small clip square over its left edge.
+    s.execute(Command::CreatePathLayer { spec: Box::new(square(20.0, 20.0, 80.0, 70.0, true, false)) }).unwrap();
+    let id = s.active().to_string();
+    s.execute(Command::AddPathObject { id: id.clone(), spec: Box::new(square(10.0, 30.0, 30.0, 60.0, false, true)) }).unwrap();
+    assert!(px(&s, &id, 50, 20)[3] > 0.9, "the top edge draws before clipping");
+    let ids: Vec<String> = s.paths(&id).iter().map(|p| p.id.clone().unwrap()).collect();
+    let tree = serde_json::json!([{ "kind": "group", "group": { "id": "g", "name": "Clip", "clip": true },
+        "children": [{ "kind": "shape", "id": ids[0] }, { "kind": "shape", "id": ids[1] }] }]);
+    s.doc_mut_meta().layer_mut(&id).unwrap().extra.insert("vectorTree".into(), tree);
+    let spec = s.paths(&id)[0].clone();
+    s.execute(Command::UpdatePathObject { id: id.clone(), index: 0, spec: Some(Box::new(spec)) }).unwrap();
+    assert_eq!(px(&s, &id, 50, 20)[3], 0.0, "outside the clip: gone");
+    let left = px(&s, &id, 20, 45);
+    assert!(left[3] > 0.9 && left[0] > 0.9, "the stroke inside the clip stays, red: {left:?}");
+    assert_eq!(px(&s, &id, 15, 45)[3], 0.0, "the clip's own fill doesn't draw, nor the stroke past it");
+}

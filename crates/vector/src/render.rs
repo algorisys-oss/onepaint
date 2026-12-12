@@ -304,3 +304,39 @@ pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32;
         })
         .collect()
 }
+
+/// How much of each tile the clip chain of shape `index` lets through (one
+/// byte per pixel, `tile`² long), for paint drawn by something other than
+/// this renderer (brush strokes). `None` when the shape is not clipped; a
+/// tile left out of the map is fully clipped away.
+pub fn clip_coverage(
+    specs: &[PathSpec],
+    tree: Option<&[VectorNode]>,
+    index: usize,
+    keys: &[(i32, i32)],
+    tile: i32,
+) -> Option<std::collections::HashMap<(i32, i32), Vec<u8>>> {
+    let clips = ClipLookup::new(tree, specs);
+    let chain = clips.clips_of(specs.get(index)?);
+    if chain.is_empty() {
+        return None;
+    }
+    const M: u32 = 4;
+    let side = tile.max(1) as u32;
+    let out = keys
+        .par_iter()
+        .filter_map(|&(tx, ty)| {
+            let ts = sk::Transform::from_translate((-(tx * tile) + M as i32) as f32, (-(ty * tile) + M as i32) as f32);
+            let mask = clip_mask(&chain, side + 2 * M, side + 2 * M, ts)?;
+            let stride = (side + 2 * M) as usize;
+            let data = mask.data();
+            let mut cov = Vec::with_capacity((side * side) as usize);
+            for y in 0..side as usize {
+                let row = (y + M as usize) * stride + M as usize;
+                cov.extend_from_slice(&data[row..row + side as usize]);
+            }
+            cov.iter().any(|c| *c > 0).then_some(((tx, ty), cov))
+        })
+        .collect();
+    Some(out)
+}

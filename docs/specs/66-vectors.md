@@ -1,9 +1,6 @@
 # Spec 66: the vector subsystem (happypaint v0.218.0–v0.241.17)
 
-Status: V1 in progress (2026-12-13): model, tree, gradients and the tiled
-renderer done; paths and vectorTree change together. Brush strokes inside
-clip groups are next. Parity delta items 22–29
-(`docs/parity-delta-2026-12-12.md`, section C).
+Status: V1 done (2026-12-13). V2 (Select Shape, node editing) is next.
 
 happypaint grew an Illustrator-style vector layer on top of the Pen tool's
 path layers. onepaint already has the Pen tool, path layers

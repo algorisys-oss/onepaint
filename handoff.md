@@ -9,8 +9,8 @@ Done and committed: items 1–21 of section B (item 20's impasto gap and
 book fixture open). Section C (vectors) has its spec,
 `docs/specs/66-vectors.md`. V1 under way: PathSpec complete, `crates/vector`
 (tree, gradient, tiny-skia renderer per tile), engine `render_paths` uses it.
-paths + vectorTree now change together (reconcile_tree, one undo step).
-Next in V1: brush strokes clipped by clip groups; then V2 (Select Shape).
+paths + vectorTree change together (reconcile_tree, one undo step); clip
+groups clip brush strokes. V1 done. Next: V2 (Select Shape, node editing).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

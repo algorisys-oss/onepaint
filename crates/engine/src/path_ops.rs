@@ -102,6 +102,24 @@ fn vector_surface(
     out
 }
 
+/// Scale `buf`'s premultiplied pixels by per-tile coverage; tiles with no
+/// coverage go.
+fn clip_to(buf: &mut Surface, cov: &std::collections::HashMap<(i32, i32), Vec<u8>>) {
+    for (tx, ty) in buf.tile_keys() {
+        let Some(c) = cov.get(&(tx, ty)) else {
+            buf.set_tile(tx, ty, None);
+            continue;
+        };
+        let Some(t) = buf.tile(tx, ty) else { continue };
+        let mut px = t.to_f32();
+        for (p, k) in px.as_chunks_mut::<4>().0.iter_mut().zip(c) {
+            let k = f32::from(*k) / 255.0;
+            p.iter_mut().for_each(|v| *v *= k);
+        }
+        buf.set_tile(tx, ty, Some(Arc::new(Tile::from_f32(&px))));
+    }
+}
+
 /// Render path objects in order (spec 66): fills and plain strokes by the
 /// vector renderer, brush strokes through the brush engine. A layer of only
 /// vector shapes draws in one parallel pass; hidden shapes, hidden groups
@@ -146,6 +164,10 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
             let mut buf = Surface::new();
             for d in &dabs {
                 eng.rasterize(&mut buf, d, None);
+            }
+            // Inside a clip group the clip shape bounds the brush too.
+            if let Some(cov) = onepaint_vector::render::clip_coverage(specs, tree, i, &buf.tile_keys(), TILE) {
+                clip_to(&mut buf, &cov);
             }
             composite_mode(&mut out, &buf, st.opacity.clamp(0.0, 1.0), brush.blend_mode(), space);
         }

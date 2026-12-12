@@ -83,11 +83,12 @@ with the user: file-format compatibility first, then the rest.
 
 ## C. Vector subsystem (spec: `docs/specs/66-vectors.md`)
 
-Progress: V1 (fidelity) under way. Every happypaint vector key reads and
+Progress: V1 (fidelity) done. Every happypaint vector key reads and
 writes back (`PathSpec` complete, unknown keys kept); `crates/vector`
 holds the group tree, gradients and a tiny-skia renderer drawn per tile in
 parallel (bit-identical to a whole render). happypaint's own vector layer
-redraws within render-compat tolerance.
+redraws within render-compat tolerance. The group tree follows every
+edit (one undo step with the shapes); clip groups clip brush strokes too.
 
 - [ ] 22. Vector layers, Select Shape, edit points, copy/paste shapes.
 - [ ] 23. Shape gradients; Pathfinder, Shape Builder, Offset Path, Outline Stroke, Align.
