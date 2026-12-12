@@ -542,7 +542,14 @@ fn hue_sat(d: &[u8]) -> Option<Params> {
         return None;
     }
     let v = |i: usize| be16(d, 2 + i * 2).map(|x| x as i16 as f32);
-    Some(Params { hue: Some(v(4)?), saturation: Some(v(5)? / 100.0), brightness: Some(v(6)? / 100.0), ..Default::default() })
+    // Photoshop's Lightness: the new math (happypaint v0.241.12).
+    Some(Params {
+        hue: Some(v(4)?),
+        saturation: Some(v(5)? / 100.0),
+        brightness: Some(v(6)? / 100.0),
+        hs_mix_light: Some(true),
+        ..Default::default()
+    })
 }
 
 /// The midtones; onepaint's Color Balance has no shadow or highlight range yet.

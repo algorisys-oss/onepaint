@@ -1,6 +1,7 @@
 //! Canvas view transform (happypaint `utils/coords.ts`, `state/viewport-store.ts`).
 //!
-//! `screen = view/2 + offset + R(θ)·s·(doc − docSize/2)`, in logical screen px, y down.
+//! `screen = view/2 + offset + R(θ)·F·s·(doc − docSize/2)`, in logical screen
+//! px, y down; `F` mirrors the view (happypaint v0.241.0, "Mirror canvas").
 
 pub const MIN_SCALE: f64 = 0.05;
 pub const MAX_SCALE: f64 = 64.0;
@@ -13,19 +14,23 @@ pub struct View {
     pub scale: f64,
     pub rotation: f64,
     pub offset: [f64; 2],
+    /// The view is mirrored left–right, top–bottom. Only the view: the
+    /// drawing is untouched, and strokes land where the pen is.
+    pub flip: [bool; 2],
 }
 
 impl View {
     pub fn new(view_size: [f64; 2], doc_size: [f64; 2]) -> Self {
-        let mut v = Self { view_size, doc_size, scale: 1.0, rotation: 0.0, offset: [0.0, 0.0] };
+        let mut v = Self { view_size, doc_size, scale: 1.0, rotation: 0.0, offset: [0.0, 0.0], flip: [false; 2] };
         v.fit();
         v
     }
 
     pub fn doc_to_screen(&self, p: [f64; 2]) -> [f64; 2] {
         let (c, s) = (self.rotation.cos(), self.rotation.sin());
-        let dx = (p[0] - self.doc_size[0] / 2.0) * self.scale;
-        let dy = (p[1] - self.doc_size[1] / 2.0) * self.scale;
+        let [fx, fy] = self.signs();
+        let dx = (p[0] - self.doc_size[0] / 2.0) * self.scale * fx;
+        let dy = (p[1] - self.doc_size[1] / 2.0) * self.scale * fy;
         [self.view_size[0] / 2.0 + self.offset[0] + dx * c - dy * s, self.view_size[1] / 2.0 + self.offset[1] + dx * s + dy * c]
     }
 
@@ -33,7 +38,32 @@ impl View {
         let (c, s) = (self.rotation.cos(), self.rotation.sin());
         let qx = p[0] - self.view_size[0] / 2.0 - self.offset[0];
         let qy = p[1] - self.view_size[1] / 2.0 - self.offset[1];
-        [self.doc_size[0] / 2.0 + (qx * c + qy * s) / self.scale, self.doc_size[1] / 2.0 + (-qx * s + qy * c) / self.scale]
+        let [fx, fy] = self.signs();
+        [self.doc_size[0] / 2.0 + fx * (qx * c + qy * s) / self.scale, self.doc_size[1] / 2.0 + fy * (-qx * s + qy * c) / self.scale]
+    }
+
+    /// -1 on a mirrored axis, else 1.
+    pub fn signs(&self) -> [f64; 2] {
+        self.flip.map(|f| if f { -1.0 } else { 1.0 })
+    }
+
+    pub fn is_mirrored(&self) -> bool {
+        self.flip[0] || self.flip[1]
+    }
+
+    /// Mirror the view across the screen's vertical (`axis` 0, Shift+H) or
+    /// horizontal (`axis` 1, Shift+V) line through `at`, keeping the document
+    /// point under `at` in place. On a rotated view the mirror is still the
+    /// screen's.
+    pub fn mirror_at(&mut self, at: [f64; 2], axis: usize) {
+        let doc = self.screen_to_doc(at);
+        // A screen mirror S commutes past the rotation as S·R(θ) = R(−θ)·S,
+        // so S·R(θ)·F = R(−θ)·(S·F): negate the angle, toggle that axis.
+        self.rotation = -self.rotation;
+        self.flip[axis] = !self.flip[axis];
+        let moved = self.doc_to_screen(doc);
+        self.offset[0] += at[0] - moved[0];
+        self.offset[1] += at[1] - moved[1];
     }
 
     /// Multiply the scale by `factor`, keeping the screen point `at` fixed.
@@ -78,6 +108,7 @@ impl View {
         self.scale = sx.min(sy).clamp(MIN_SCALE, MAX_SCALE);
         self.rotation = 0.0;
         self.offset = [0.0, 0.0];
+        self.flip = [false; 2];
     }
 
     /// 100% zoom about the view centre.
@@ -119,11 +150,13 @@ impl View {
 }
 
 /// A bar for a view `view` px long showing content from `a` to `b` on a
-/// `track` px track: hidden while the content fits.
+/// `track` px track.
+///
+/// A bar shows whenever the range (the document plus its margin) is longer
+/// than the view, wherever the document sits, so below fit it never comes
+/// and goes with the pan; only a speck of a document, centred, has nothing
+/// to scroll (happypaint v0.241.20).
 pub fn axis_bar(view: f64, a: f64, b: f64, track: f64) -> AxisBar {
-    if a >= 0.0 && b <= view {
-        return AxisBar { visible: false, range: view, view, track, thumb_start: 0.0, thumb_size: track };
-    }
     let m = SCROLL_MARGIN * view;
     let lo = (a - m).min(0.0);
     let hi = (b + m).max(view);
@@ -157,7 +190,8 @@ mod scroll_tests {
     // happypaint scrollbars.test.ts.
     #[test]
     fn the_document_extent_on_screen() {
-        let v = View { view_size: [1000.0, 800.0], doc_size: [400.0, 300.0], scale: 2.0, rotation: 0.0, offset: [0.0, 0.0] };
+        let v =
+            View { view_size: [1000.0, 800.0], doc_size: [400.0, 300.0], scale: 2.0, rotation: 0.0, offset: [0.0, 0.0], flip: [false; 2] };
         assert_eq!(v.doc_screen_extent(), [100.0, 900.0, 100.0, 700.0]);
         let r = View {
             view_size: [1000.0, 1000.0],
@@ -165,6 +199,7 @@ mod scroll_tests {
             scale: 1.0,
             rotation: std::f64::consts::FRAC_PI_2,
             offset: [0.0, 0.0],
+            flip: [false; 2],
         };
         let e = r.doc_screen_extent();
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -172,8 +207,15 @@ mod scroll_tests {
     }
 
     #[test]
-    fn bars_hide_while_it_fits_and_size_their_thumbs() {
-        assert!(!axis_bar(1000.0, 100.0, 900.0, 1000.0).visible);
+    fn bars_show_below_fit_and_size_their_thumbs() {
+        // Zoomed out below fit, the margin is still room to scroll.
+        let fit = axis_bar(1000.0, 150.0, 850.0, 1000.0);
+        assert!(fit.visible && (fit.range - (700.0 + 2.0 * SCROLL_MARGIN * 1000.0)).abs() < 1e-9);
+        for dx in (-200..=200).step_by(7) {
+            assert!(axis_bar(1000.0, 150.0 + dx as f64, 850.0 + dx as f64, 1000.0).visible, "small pans never hide it");
+        }
+        // A speck of a document, centred: nothing to scroll.
+        assert!(!axis_bar(1000.0, 450.0, 550.0, 1000.0).visible);
         let b = axis_bar(1000.0, -500.0, 1500.0, 1000.0);
         assert!(b.visible && b.range == 2800.0);
         assert!((b.thumb_size - 1000.0 / 2800.0 * 1000.0).abs() < 1e-9);
@@ -185,7 +227,7 @@ mod scroll_tests {
         assert_eq!(huge.thumb_size, 24.0);
         assert!((thumb_drag_to_pan(&huge, 576.0) + (huge.range - 1000.0)).abs() < 1e-6);
         assert!((thumb_drag_to_pan(&b, b.track - b.thumb_size) + (b.range - b.view)).abs() < 1e-9);
-        assert_eq!(thumb_drag_to_pan(&axis_bar(1000.0, 100.0, 900.0, 1000.0), 50.0), 0.0);
+        assert_eq!(thumb_drag_to_pan(&axis_bar(1000.0, 450.0, 550.0, 1000.0), 50.0), 0.0);
         assert_eq!((page_step(1000.0, 1.0), page_step(1000.0, -1.0)), (-900.0, 900.0));
     }
 }

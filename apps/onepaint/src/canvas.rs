@@ -13,6 +13,7 @@ use onepaint_input::{PointerKind, PressureProvider};
 use onepaint_raster::Tile;
 use onepaint_selection::{Pt, constrain_45, constrain_square, ellipse_polygon, rect_polygon};
 use onepaint_stroke::StrokePoint;
+use onepaint_stroke::pressure_profile::{PressureProfile, path_pressures};
 use onepaint_stroke::shape::{DragOpts, Shape, ShapeKind, drag_shape, hold_drag_shape, recognize, sample_path};
 use onepaint_ui_kit::Tokens;
 use std::sync::Arc;
@@ -203,6 +204,10 @@ pub struct ToolOptions {
     pub select_antialias: bool,
     pub fill_tolerance: f32,
     pub fill_grow: u32,
+    /// Eyedropper sample size: 1 = one pixel, else the mean of an n × n
+    /// square (happypaint v0.240.4; 5 by default, so a pick on textured
+    /// paper isn't thrown by one fleck).
+    pub eyedropper_sample: u32,
     /// Fill as a watercolour wash (spec 58 C).
     pub fill_wash: bool,
     pub wash: WashSettings,
@@ -231,6 +236,7 @@ impl Default for ToolOptions {
             select_antialias: true,
             fill_tolerance: 0.15,
             fill_grow: 1,
+            eyedropper_sample: 5,
             fill_wash: false,
             wash: WashSettings::default(),
             gradient_reverse: false,
@@ -275,6 +281,10 @@ enum Drag {
         handle: Handle,
         grab: Pt,
         start: TransformParams,
+        /// The press (canvas-local) and whether a body drag has passed the
+        /// tap slop yet ([`move_slop`]).
+        press: Pos2,
+        live: bool,
     },
     Gradient {
         start: Pt,
@@ -368,6 +378,13 @@ pub struct TextEdit {
     pub spec: onepaint_text::TextSpec,
 }
 
+/// Screen px a Move-tool press may wander before it moves the layer: 3 for
+/// a mouse, 6 for a pen (happypaint `moveSlop`, v0.241.12; its 8 px for a
+/// finger doesn't apply: egui reports a finger as the mouse).
+fn move_slop(pen: bool) -> f32 {
+    if pen { 6.0 } else { 3.0 }
+}
+
 /// QuickShape fires after the pen has been this still (happypaint `HOLD_MS`).
 const QUICK_SHAPE_HOLD_MS: f64 = 600.0;
 
@@ -383,6 +400,9 @@ struct HoldTracker {
     enabled: bool,
     /// After the snap, the pen still down reshapes the shape.
     drag: Option<ShapeHoldDrag>,
+    /// The stroke's pressure by arc length, so a snapped shape (and the Hard
+    /// perspective line) keeps it (happypaint v0.228.3).
+    profile: PressureProfile,
 }
 
 /// QuickShape with the pen still down after the snap (happypaint v0.211.5):
@@ -421,6 +441,14 @@ pub struct Canvas {
     pub pen_down: bool,
     /// Where the pen last was (points): a lift ends the stroke here.
     pub pen_at: Pos2,
+    /// A pen is in range over the window (tablet In … Out): the brush ring
+    /// shows the dab at its usual pressure.
+    pub pen_hover: bool,
+    /// The pressure this artist's pen strokes usually run at: the median of
+    /// the last pen stroke's samples, after the pen curve (happypaint
+    /// v0.241.12). The hover ring is sized at it, not at full pressure.
+    typical_pen_pressure: f64,
+    stroke_pen_pressures: Vec<f64>,
     /// A pen stroke's end held back across a tip dip (`tablet::translate`).
     pub dip: onepaint_input::dip::DipBridge<onepaint_input::tablet::PenSample>,
     /// The canvas rect's top-left on screen (pen samples are screen points).
@@ -508,6 +536,9 @@ impl Canvas {
             pen_queue: Default::default(),
             pen_down: false,
             pen_at: Pos2::ZERO,
+            pen_hover: false,
+            typical_pen_pressure: 0.5,
+            stroke_pen_pressures: Vec::new(),
             dip: Default::default(),
             screen_origin: Pos2::ZERO,
             stage: Rect::NOTHING,
@@ -686,7 +717,7 @@ impl Canvas {
     /// Which pinned ruler bar a canvas-local point is on (rulers on, unrotated).
     fn ruler_band(&self, session: &Session, p: Pos2) -> Option<bool> {
         use onepaint_stroke::guide_lines::{RULER_PX, rulers_pinned};
-        if !session.guides().rulers || !session.guides().visible || !rulers_pinned(self.view.rotation) {
+        if !session.guides().rulers || !session.guides().visible || !(rulers_pinned(self.view.rotation) && !self.view.is_mirrored()) {
             return None;
         }
         let (r, w, h) = (RULER_PX as f32, self.view.view_size[0] as f32, self.view.view_size[1] as f32);
@@ -757,7 +788,8 @@ impl Canvas {
         let (tilt, twist) = pen.map_or(([0.0; 2], 0.0), |s| (s.tilt, s.twist));
         // Tilt is in screen space; the canvas may be rotated.
         let (c, sn) = (self.view.rotation.cos() as f32, self.view.rotation.sin() as f32);
-        let (tx, ty) = (tilt[0] * c + tilt[1] * sn, -tilt[0] * sn + tilt[1] * c);
+        let [fx, fy] = self.view.signs().map(|v| v as f32);
+        let (tx, ty) = (fx * (tilt[0] * c + tilt[1] * sn), fy * (-tilt[0] * sn + tilt[1] * c));
         StrokePoint { x: d[0], y: d[1], pressure, tilt_x: tx as f64, tilt_y: ty as f64, twist: twist as f64, t: Some(t) }
     }
 
@@ -929,7 +961,7 @@ impl Canvas {
             };
             let s = self.view.scale;
             let handle = self.xform.hit(self.doc_f(), b, d, 12.0 / s, 28.0 / s);
-            return Drag::Transform { handle, grab: d, start: self.xform };
+            return Drag::Transform { handle, grab: d, start: self.xform, press: p, live: handle != Handle::Body };
         }
         match tool {
             Tool::Brush if self.options.fill_shape => Drag::FillShape { points: vec![d] },
@@ -938,6 +970,9 @@ impl Canvas {
                 self.pressure = Some(PressureProvider::with_curve(kind, self.pen_curve));
                 if matches!(tool, Tool::Brush | Tool::Eraser) && session.guides().hard_perspective(self.persp_editing) {
                     session.stroke_cancel();
+                    let sp = self.stroke_point(p, time_ms, self.last_pen_force);
+                    self.hold.profile = PressureProfile::new();
+                    self.hold.profile.add(sp.x, sp.y, sp.pressure);
                     return Drag::PerspLine { origin: d };
                 }
                 // Shift+click joins the last stroke's end to here with a
@@ -961,7 +996,10 @@ impl Canvas {
                 let enabled = matches!(tool, Tool::Brush | Tool::Eraser);
                 let mut idle = onepaint_input::idle_hold::IdleHold::new(QUICK_SHAPE_HOLD_MS);
                 idle.arm(time_ms);
-                self.hold = HoldTracker { points: vec![d], anchor: p, idle, fired: false, enabled, drag: None };
+                let mut profile = PressureProfile::new();
+                profile.add(sp.x, sp.y, sp.pressure);
+                self.stroke_pen_pressures.clear();
+                self.hold = HoldTracker { points: vec![d], anchor: p, idle, fired: false, enabled, drag: None, profile };
                 Drag::Paint
             }
             Tool::Pen => self.pen_press(session, p, d, m, time_ms),
@@ -1052,19 +1090,28 @@ impl Canvas {
     }
 
     /// Show `shape` as a live (uncommitted) brush stroke.
-    fn preview_shape(session: &mut Session, shape: &Shape) {
+    /// Stroke `shape` as the live preview, with the pressure `profile` holds
+    /// at each point's share of the length (full pressure without one).
+    fn preview_shape(session: &mut Session, shape: &Shape, profile: Option<&PressureProfile>) {
         session.stroke_cancel();
         let path = sample_path(shape, 2.0);
         if path.len() < 2 {
             return;
         }
-        let pts: Vec<StrokePoint> = path.iter().enumerate().map(|(i, p)| StrokePoint::at(p[0], p[1], 1.0, i as f64 * 4.0)).collect();
-        session.stroke_begin(pts[0]);
+        let pressure = path_pressures(&path, profile, 1.0);
+        let pts: Vec<StrokePoint> =
+            path.iter().zip(pressure).enumerate().map(|(i, (p, pr))| StrokePoint::at(p[0], p[1], pr, i as f64 * 4.0)).collect();
+        // A closed outline has no ends to taper (happypaint v0.217.1).
+        if matches!(shape, Shape::Line { .. }) {
+            session.stroke_begin(pts[0]);
+        } else {
+            session.stroke_begin_closed(pts[0]);
+        }
         session.stroke_extend(&pts[1..]);
     }
 
     /// Re-stroke a polyline (resampled to ~2 px) as the live preview.
-    fn preview_points(session: &mut Session, pts: &[Pt]) {
+    fn preview_points(session: &mut Session, pts: &[Pt], profile: Option<&PressureProfile>) {
         session.stroke_cancel();
         let mut path = Vec::new();
         for w in pts.windows(2) {
@@ -1078,7 +1125,9 @@ impl Canvas {
         if path.len() < 2 {
             return;
         }
-        let sp: Vec<StrokePoint> = path.iter().enumerate().map(|(i, p)| StrokePoint::at(p[0], p[1], 1.0, i as f64 * 4.0)).collect();
+        let pressure = path_pressures(&path, profile, 1.0);
+        let sp: Vec<StrokePoint> =
+            path.iter().zip(pressure).enumerate().map(|(i, (p, pr))| StrokePoint::at(p[0], p[1], pr, i as f64 * 4.0)).collect();
         session.stroke_begin(sp[0]);
         session.stroke_extend(&sp[1..]);
     }
@@ -1223,7 +1272,7 @@ impl Canvas {
                 {
                     // An adjustment's eyedropper is armed: this press samples the canvas.
                     let d = self.doc_pt(local(*pos));
-                    if let Some(c) = session.sample_color(d[0].floor() as i32, d[1].floor() as i32) {
+                    if let Some(c) = session.sample_color_sized(d[0].floor() as i32, d[1].floor() as i32, self.options.eyedropper_sample) {
                         crate::adjust::deliver_sample(ui.ctx(), [c.r, c.g, c.b]);
                     }
                 }
@@ -1253,7 +1302,7 @@ impl Canvas {
                                     if hd.live && hd.at != Some((d, shift)) {
                                         hd.at = Some((d, shift));
                                         let sh = hold_drag_shape(&hd.base, hd.from, d, shift);
-                                        Self::preview_shape(session, &sh);
+                                        Self::preview_shape(session, &sh, Some(&self.hold.profile));
                                     }
                                 }
                             } else {
@@ -1262,7 +1311,11 @@ impl Canvas {
                                     [sp.x, sp.y] = s.apply([sp.x, sp.y]);
                                 }
                                 session.stroke_extend(&[sp]);
+                                if self.last_pen_force.is_some() && self.stroke_pen_pressures.len() < 4096 {
+                                    self.stroke_pen_pressures.push(sp.pressure);
+                                }
                                 self.hold.points.push(d);
+                                self.hold.profile.add(sp.x, sp.y, sp.pressure);
                                 if p.distance(self.hold.anchor) >= 3.0 {
                                     self.hold.anchor = p;
                                     self.hold.idle.arm(time_ms);
@@ -1276,12 +1329,17 @@ impl Canvas {
                         }
                         Drag::PerspLine { origin } => {
                             let origin = *origin;
+                            let sp = self.stroke_point(p, time_ms, self.last_pen_force);
+                            self.hold.profile.add(sp.x, sp.y, sp.pressure);
                             let cfg = self.snap_config(session);
+                            let pr = Some(&self.hold.profile);
                             match cfg.fisheye {
-                                Some(poles) => Self::preview_points(session, &onepaint_stroke::snap::hard_curve_path(&poles, origin, d)),
+                                Some(poles) => {
+                                    Self::preview_points(session, &onepaint_stroke::snap::hard_curve_path(&poles, origin, d), pr)
+                                }
                                 None => {
                                     let end = onepaint_stroke::snap::hard_line_end(&cfg, origin, d);
-                                    Self::preview_shape(session, &Shape::Line { a: origin, b: end });
+                                    Self::preview_shape(session, &Shape::Line { a: origin, b: end }, pr);
                                 }
                             }
                         }
@@ -1413,7 +1471,7 @@ impl Canvas {
                             let o = DragOpts { constrain: shift, from_center: alt, sides: self.options.shape_sides };
                             *shape = drag_shape(self.options.shape_kind, *start, d, o);
                             if let Some(sh) = shape.clone() {
-                                Self::preview_shape(session, &sh);
+                                Self::preview_shape(session, &sh, None);
                             } else {
                                 session.stroke_cancel();
                             }
@@ -1449,9 +1507,15 @@ impl Canvas {
                         }
                         Drag::Shape { start, end, .. } => *end = if shift { constrain_square(*start, d) } else { d },
                         Drag::Lasso { points, .. } => points.push(d),
-                        Drag::Transform { handle, grab, start } => {
-                            let (handle, grab, start) = (*handle, *grab, *start);
-                            if let Some((_, b)) = session.transform_state() {
+                        Drag::Transform { handle, grab, start, press, live } => {
+                            // A tap nudged the layer by the pen's wobble: a body
+                            // drag counts only past the slop, then follows the
+                            // whole way from the press (happypaint v0.241.12).
+                            if !*live && p.distance(*press) >= move_slop(self.last_pen_force.is_some()) {
+                                *live = true;
+                            }
+                            let (handle, grab, start, live) = (*handle, *grab, *start, *live);
+                            if live && let Some((_, b)) = session.transform_state() {
                                 let alt = ui.input(|i| i.modifiers.alt);
                                 let doc = self.doc_f();
                                 let next = match handle {
@@ -1471,6 +1535,7 @@ impl Canvas {
                         Drag::Paint | Drag::PerspLine { .. } | Drag::ShiftLine { .. } => {
                             self.snapper = None;
                             session.stroke_end();
+                            self.settle_pen_pressure();
                         }
                         Drag::GuideMove { index, from_ruler, .. } => {
                             // Dragged off the document, or (from a ruler) back onto a bar: delete.
@@ -1564,7 +1629,7 @@ impl Canvas {
             if self.hold.idle.poll(time_ms) {
                 self.hold.fired = true;
                 if let Some(sh) = recognize(&self.hold.points, shift) {
-                    Self::preview_shape(session, &sh);
+                    Self::preview_shape(session, &sh, Some(&self.hold.profile));
                     let client = self.last_pos.unwrap_or(self.hold.anchor);
                     let from = self.doc_pt(client);
                     self.hold.drag = Some(ShapeHoldDrag { client, from, base: sh, live: false, at: None });
@@ -1582,7 +1647,7 @@ impl Canvas {
         {
             hd.at = Some((d, shift));
             let sh = hold_drag_shape(&hd.base, hd.from, d, shift);
-            Self::preview_shape(session, &sh);
+            Self::preview_shape(session, &sh, Some(&self.hold.profile));
         }
         if resp.hovered() {
             let (scroll, zoom, rot) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.rotation_delta()));
@@ -1633,6 +1698,7 @@ impl Canvas {
             offset: [self.view.offset[0] as f32 * ppp, self.view.offset[1] as f32 * ppp],
             scale: self.view.scale as f32 * ppp,
             rotation: self.view.rotation as f32,
+            flip: self.view.flip,
             checker: (10.0 * ppp).max(2.0),
             stage: rgba(t.stage),
             checker_a: [0.85, 0.85, 0.85, 1.0],
@@ -1955,7 +2021,7 @@ impl Canvas {
         }
         let t = Tokens::get(ui.ctx());
         let g = session.guides();
-        let reserve = if g.rulers && g.visible && rulers_pinned(self.view.rotation) { RULER_PX } else { 0.0 };
+        let reserve = if g.rulers && g.visible && (rulers_pinned(self.view.rotation) && !self.view.is_mirrored()) { RULER_PX } else { 0.0 };
         let [vw, vh] = self.view.view_size;
         let [x0, x1, y0, y1] = self.view.doc_screen_extent();
         let bars = [
@@ -2043,7 +2109,7 @@ impl Canvas {
                 col,
             );
         }
-        if !g.rulers || !g.visible || !rulers_pinned(self.view.rotation) {
+        if !g.rulers || !g.visible || !(rulers_pinned(self.view.rotation) && !self.view.is_mirrored()) {
             return;
         }
         let r = RULER_PX as f32;
@@ -2231,8 +2297,16 @@ impl Canvas {
         }
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         if matches!(session.tool(), Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Liquify) {
-            let size = session.preferences().stroke_brush(session.current_brush()).size;
             let tool = session.tool();
+            let eb = session.preferences().stroke_brush(session.current_brush());
+            // A hovering pen: the dab at its usual pressure, by the dab
+            // loop's own size paths; a mouse has no pressure to go by, so
+            // full size (happypaint v0.241.12).
+            let size = if self.pen_hover && !matches!(tool, Tool::Smudge | Tool::Mixer) {
+                onepaint_brush::dab_diameter_at(&eb, self.typical_pen_pressure)
+            } else {
+                eb.size
+            };
             let b = session.current_brush();
             let tip_cursor = !matches!(tool, Tool::Smudge | Tool::Mixer | Tool::Liquify);
             let traced = (tip_cursor && self.cursor.tip_shape).then(|| onepaint_brush::tip_outline::tip_outline(&b.tip_id)).flatten();
@@ -2271,6 +2345,17 @@ impl Canvas {
             self.size_flash -= ui.input(|i| i.stable_dt) as f64 * 1.5;
             ui.ctx().request_repaint();
         }
+    }
+
+    /// A stroke ended: its pen pressures (four or more) set the typical
+    /// pressure the hover ring is drawn at.
+    fn settle_pen_pressure(&mut self) {
+        let mut ps = std::mem::take(&mut self.stroke_pen_pressures);
+        if ps.len() < 4 {
+            return;
+        }
+        ps.sort_by(f64::total_cmp);
+        self.typical_pen_pressure = ps[ps.len() / 2].clamp(0.05, 1.0);
     }
 
     fn angle_to(&self, p: Pos2) -> f64 {
@@ -2323,12 +2408,14 @@ impl Canvas {
         let halo = Stroke::new(w + 1.0, Color32::from_black_alpha(140));
         let line = Stroke::new(w * 0.75, fg);
         let painter = ui.painter();
-        let ring = matches!(c.style, S::Ring | S::Both) && rad > 2.0;
+        // A ring wider than the view says nothing: past that, the crosshair.
+        let too_big = f64::from(rad) * 2.0 > self.view.view_size[0].min(self.view.view_size[1]);
+        let ring = matches!(c.style, S::Ring | S::Both) && rad > 2.0 && !too_big;
         if ring {
             painter.circle_stroke(p, rad, halo);
             painter.circle_stroke(p, rad, line);
         }
-        if matches!(c.style, S::Crosshair | S::Both) || (c.style == S::Ring && rad <= 2.0) {
+        if matches!(c.style, S::Crosshair | S::Both) || (c.style == S::Ring && (rad <= 2.0 || too_big)) {
             self.brush_cursor_cross(ui, p, w, fg);
         }
         if c.style == S::Dot {
@@ -2339,7 +2426,7 @@ impl Canvas {
 
     fn pick(&mut self, session: &mut Session, p: Pos2) {
         let d = self.doc_pt(p);
-        if let Some(c) = session.sample_color(d[0].floor() as i32, d[1].floor() as i32) {
+        if let Some(c) = session.sample_color_sized(d[0].floor() as i32, d[1].floor() as i32, self.options.eyedropper_sample) {
             let _ = session.execute(Command::SetColor { rgba: c });
         }
     }

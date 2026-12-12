@@ -618,7 +618,9 @@ pub fn write_psd(doc: &Document, composite: &[f32]) -> Result<Vec<u8>, FormatErr
     // The merged image: partial alpha matted against white (as ag-psd).
     let space = doc.space();
     let matted: Vec<f32> = composite
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| {
             let c = space.to_srgb8([p[0], p[1], p[2], p[3]]);
             let a = c[3] as f32 / 255.0;
@@ -628,8 +630,8 @@ pub fn write_psd(doc: &Document, composite: &[f32]) -> Result<Vec<u8>, FormatErr
             [space.from_srgb(s[0]), space.from_srgb(s[1]), space.from_srgb(s[2]), 1.0, a]
         })
         .collect();
-    let opaque: Vec<f32> = matted.chunks_exact(5).flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
-    let alpha: Vec<f32> = matted.chunks_exact(5).map(|p| p[4]).collect();
+    let opaque: Vec<f32> = matted.as_chunks::<5>().0.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).collect();
+    let alpha: Vec<f32> = matted.as_chunks::<5>().0.iter().map(|p| p[4]).collect();
     let has_alpha = alpha.iter().any(|a| *a < 1.0);
     let colours = enc.colours();
     let mut merged: Vec<Vec<f32>> = enc.planes(&opaque, space).into_iter().take(colours).collect();

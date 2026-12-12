@@ -222,7 +222,7 @@ impl AdjTable {
         a.table.iter().flatten().for_each(|e| e.map(f32::to_bits).hash(&mut h));
         *self.seen.entry(h.finish()).or_insert_with(|| {
             let at = self.data.len() as u32;
-            self.data.extend(a.params.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]));
+            self.data.extend(a.params.as_chunks::<4>().0.iter().map(|c| [c[0], c[1], c[2], c[3]]));
             let lut = self.data.len() as u32;
             if let Some(l) = &a.lut {
                 self.data.extend(l.iter().map(|e| e.map(|v| v as f32 / 255.0)));

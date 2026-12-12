@@ -112,6 +112,7 @@ pub fn translate(app: &mut App, events: &[PenEvent], zoom: f32, mods: egui::Modi
             PenEvent::Move(s) => {
                 let pos = at(s.pos);
                 app.canvas.pen_at = pos;
+                app.canvas.pen_hover = true;
                 app.canvas.pen_queue.push_back((pos, s));
                 if app.canvas.pen_down {
                     out.push(Event::Touch { device_id: PEN, id: NIB, phase: TouchPhase::Move, pos, force: s.pressure });
@@ -141,6 +142,7 @@ pub fn translate(app: &mut App, events: &[PenEvent], zoom: f32, mods: egui::Modi
                 }
             }
             PenEvent::Out => {
+                app.canvas.pen_hover = false;
                 out.push(Event::PointerGone);
                 if let Some(tool) = app.eraser_from.take() {
                     app.set_tool(tool);

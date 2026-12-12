@@ -109,7 +109,7 @@ impl Default for TextSpec {
         Self {
             text: String::new(),
             runs: None,
-            font_family: d_family(),
+            font_family: BUILTIN_FONTS[0].1.into(),
             font_size_px: d_size(),
             color: d_color(),
             bg_color: None,
@@ -131,31 +131,133 @@ impl Default for TextSpec {
     }
 }
 
-/// Built-in font stacks (happypaint `state/text-store.ts:42-52`).
-pub const FONT_STACKS: [(&str, &str); 7] = [
-    ("Sans", "system-ui, sans-serif"),
-    ("Serif", "Georgia, \"Times New Roman\", serif"),
-    ("Mono", "\"SFMono-Regular\", Menlo, Consolas, monospace"),
-    ("Rounded", "\"Segoe UI\", \"Helvetica Neue\", Arial, sans-serif"),
-    ("Condensed", "\"Arial Narrow\", \"Roboto Condensed\", sans-serif"),
-    ("Slab", "\"Rockwell\", \"Roboto Slab\", Georgia, serif"),
+/// The app's own fonts (happypaint v0.241.27, `BUILTIN_FONTS`): open-licence
+/// fonts bundled under happypaint's family names, so text set in them looks
+/// the same on every computer and in both apps. New text uses the first.
+pub const BUILTIN_FONTS: [(&str, &str); 7] = [
+    ("Sans", "\"happypaint Sans\", system-ui, sans-serif"),
+    ("Serif", "\"happypaint Serif\", Georgia, serif"),
+    ("Mono", "\"happypaint Mono\", monospace"),
+    ("Condensed", "\"happypaint Condensed\", sans-serif"),
+    ("Slab", "\"happypaint Slab\", Georgia, serif"),
+    ("Rounded", "\"happypaint Rounded\", sans-serif"),
     ("Cursive", "\"Dancing Script\", \"Brush Script MT\", cursive"),
+];
+
+/// The built-in stacks before v0.241.27: whatever this computer has. Text
+/// set in them keeps them; they stay in the picker as system fonts. These
+/// strings are how saved text names its font: never change them.
+pub const SYSTEM_FONTS: [(&str, &str); 6] = [
+    ("System sans", "system-ui, sans-serif"),
+    ("System serif", "Georgia, \"Times New Roman\", serif"),
+    ("System mono", "\"SFMono-Regular\", Menlo, Consolas, monospace"),
+    ("System rounded", "\"Segoe UI\", \"Helvetica Neue\", Arial, sans-serif"),
+    ("System condensed", "\"Arial Narrow\", \"Roboto Condensed\", sans-serif"),
+    ("System slab", "\"Rockwell\", \"Roboto Slab\", Georgia, serif"),
+];
+
+/// Every stack the font picker offers, app fonts first.
+pub fn font_stacks() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BUILTIN_FONTS.into_iter().chain(SYSTEM_FONTS)
+}
+
+/// The bundled font files (variable `wght`, upright and italic) and the
+/// family name text uses for each. Sources and licences: `fonts/README.md`.
+const BUNDLED: &[(&str, &[&[u8]])] = &[
+    ("happypaint Sans", &[include_bytes!("../fonts/Inter.ttf"), include_bytes!("../fonts/Inter-Italic.ttf")]),
+    ("happypaint Serif", &[include_bytes!("../fonts/SourceSerif4.ttf"), include_bytes!("../fonts/SourceSerif4-Italic.ttf")]),
+    ("happypaint Mono", &[include_bytes!("../fonts/JetBrainsMono.ttf"), include_bytes!("../fonts/JetBrainsMono-Italic.ttf")]),
+    ("happypaint Condensed", &[include_bytes!("../fonts/RobotoCondensed.ttf"), include_bytes!("../fonts/RobotoCondensed-Italic.ttf")]),
+    ("happypaint Slab", &[include_bytes!("../fonts/RobotoSlab.ttf")]),
+    ("happypaint Rounded", &[include_bytes!("../fonts/Nunito.ttf"), include_bytes!("../fonts/Nunito-Italic.ttf")]),
+    ("Dancing Script", &[include_bytes!("../fonts/DancingScript.ttf")]),
 ];
 
 struct Fonts {
     system: FontSystem,
     cache: SwashCache,
+    /// CSS family names fonts were registered under (a drawing's fonts,
+    /// happypaint v0.241.27) → the family the font file names itself, and
+    /// a hash of its bytes.
+    aliases: std::collections::HashMap<String, (String, u64)>,
 }
 
 fn fonts() -> &'static Mutex<Fonts> {
     static F: OnceLock<Mutex<Fonts>> = OnceLock::new();
-    F.get_or_init(|| Mutex::new(Fonts { system: FontSystem::new(), cache: SwashCache::new() }))
+    F.get_or_init(|| {
+        let mut system = FontSystem::new();
+        let mut aliases = std::collections::HashMap::new();
+        for (name, files) in BUNDLED {
+            let mut family = None;
+            for f in *files {
+                let ids = system.db_mut().load_font_source(cosmic_text::fontdb::Source::Binary(std::sync::Arc::new(*f)));
+                family = family.or_else(|| {
+                    ids.first().and_then(|i| system.db().face(*i)).and_then(|face| face.families.first()).map(|(n, _)| n.clone())
+                });
+            }
+            if let Some(family) = family {
+                aliases.insert((*name).to_string(), (family, 0));
+            }
+        }
+        Mutex::new(Fonts { system, cache: SwashCache::new(), aliases })
+    })
+}
+
+/// How a drawing's font was registered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Registered {
+    /// Under the asked name.
+    As,
+    /// The name was taken by a different font: under this one instead, so
+    /// the drawing's text must be renamed to it (happypaint `<id>--<sha8>`).
+    Renamed(String),
+    /// Not a font this reader understands (TTF, OTF, TTC).
+    Unreadable,
+}
+
+/// Register a font file (TrueType or OpenType) under the CSS family `id`, as
+/// a browser's `FontFace(id, bytes)` does: text naming `id` uses it, whatever
+/// the file calls itself. Registering the same bytes twice is harmless; a
+/// different font under a taken name goes under `"<id>--<suffix>"`.
+pub fn register_font(id: &str, bytes: &[u8], suffix: &str) -> Registered {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    let hash = h.finish();
+    let Ok(mut f) = fonts().lock() else { return Registered::Unreadable };
+    let name = match f.aliases.get(id) {
+        Some((_, x)) if *x == hash => return Registered::As,
+        Some(_) => format!("{id}--{suffix}"),
+        None => id.to_string(),
+    };
+    if f.aliases.get(&name).is_some_and(|(_, x)| *x == hash) {
+        return Registered::Renamed(name);
+    }
+    let ids = f.system.db_mut().load_font_source(cosmic_text::fontdb::Source::Binary(std::sync::Arc::new(bytes.to_vec())));
+    let Some(family) = ids.first().and_then(|i| f.system.db().face(*i)).and_then(|face| face.families.first()).map(|(n, _)| n.clone())
+    else {
+        return Registered::Unreadable;
+    };
+    f.aliases.insert(name.clone(), (family, hash));
+    if name == id { Registered::As } else { Registered::Renamed(name) }
+}
+
+/// Whether a CSS stack's first family is here (a generic name, a font
+/// registered under that name, or an installed one): when not, text set in
+/// it would draw in a fallback.
+pub fn stack_available(stack: &str) -> bool {
+    let Ok(f) = fonts().lock() else { return false };
+    let first = stack.split(',').next().unwrap_or_default().trim().trim_matches(|c| c == '"' || c == '\'');
+    family_name(&f.system, &f.aliases, first).is_some()
 }
 
 /// Pick the first installed family of a CSS stack.
-fn family_name(system: &FontSystem, stack: &str) -> Option<String> {
+fn family_name(system: &FontSystem, aliases: &std::collections::HashMap<String, (String, u64)>, stack: &str) -> Option<String> {
     for raw in stack.split(',') {
         let name = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+        if let Some((family, _)) = aliases.get(name) {
+            return Some(family.clone());
+        }
         match name.to_ascii_lowercase().as_str() {
             "sans-serif" | "system-ui" | "-apple-system" | "serif" | "monospace" | "cursive" | "fantasy" => {
                 return Some(name.to_ascii_lowercase());
@@ -326,11 +428,11 @@ impl Renderer {
         let size = s.font_size_px.max(1.0) as f32;
         let line_h = size * s.line_height.max(0.1) as f32;
         let mut guard = fonts().lock().ok()?;
-        let Fonts { system, cache } = &mut *guard;
-        let base_family = family_name(system, &s.font_family).unwrap_or_else(|| "sans-serif".into());
+        let Fonts { system, cache, aliases } = &mut *guard;
+        let base_family = family_name(system, aliases, &s.font_family).unwrap_or_else(|| "sans-serif".into());
         let run_families: Vec<String> = runs
             .iter()
-            .map(|r| r.font_family.as_deref().and_then(|f| family_name(system, f)).unwrap_or_else(|| base_family.clone()))
+            .map(|r| r.font_family.as_deref().and_then(|f| family_name(system, aliases, f)).unwrap_or_else(|| base_family.clone()))
             .collect();
         let mut buffer = Buffer::new(system, Metrics::new(size, line_h));
         buffer.set_wrap(if s.box_width.is_some_and(|w| w > 0.0) { Wrap::Word } else { Wrap::None });

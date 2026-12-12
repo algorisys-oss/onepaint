@@ -179,7 +179,7 @@ impl CmykToRgb {
             let src: Vec<f32> = pts.iter().flat_map(|c| c.map(|v| v as f32)).collect();
             let mut dst = vec![0.0f32; pts.len() * 3];
             t.transform(&src, &mut dst).ok()?;
-            Some(dst.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect::<Vec<_>>())
+            Some(dst.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect::<Vec<_>>())
         });
         let grid = through_icc.unwrap_or_else(|| pts.iter().map(|c| cmyk_to_proof_rgb(c).map(|v| v as f32)).collect());
         CmykToRgb { grid }
@@ -332,7 +332,7 @@ pub fn press_from_icc(bytes: &[u8]) -> Result<Press, PressError> {
         if to_cmyk.transform(&src, &mut dst).is_err() {
             return vec![[0.0; 4]; grid.len()];
         }
-        dst.chunks_exact(4).map(|c| [c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64]).collect()
+        dst.as_chunks::<4>().0.iter().map(|c| [c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64]).collect()
     };
     let proof = |cs: &[[f64; 4]]| {
         let src: Vec<f32> = cs.iter().flat_map(|c| c.map(|v| v as f32)).collect();
@@ -340,7 +340,7 @@ pub fn press_from_icc(bytes: &[u8]) -> Result<Press, PressError> {
         if to_rgb.transform(&src, &mut dst).is_err() {
             return vec![[0.0; 3]; cs.len()];
         }
-        dst.chunks_exact(3).map(|c| [c[0] as f64, c[1] as f64, c[2] as f64]).collect()
+        dst.as_chunks::<3>().0.iter().map(|c| [c[0] as f64, c[1] as f64, c[2] as f64]).collect()
     };
     Ok(bake(sep, proof, name, Some(bytes.to_vec())))
 }
@@ -378,7 +378,9 @@ pub fn separate_rgba8(rgba: &[u8]) -> Vec<u8> {
 
 /// Straight RGBA8 (already on white) → CMYK bytes through `p`'s separation LUT.
 pub fn separate_rgba8_with(p: &Press, rgba: &[u8]) -> Vec<u8> {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|px| trilinear(&p.sep_lut, px[0] as f64 / 255.0, px[1] as f64 / 255.0, px[2] as f64 / 255.0).map(|v| v.round() as u8))
         .collect()
 }
@@ -431,7 +433,7 @@ pub fn apply_view_with(press: &Press, px: &mut [f32], v: &ViewModes) {
         return;
     }
     let warn_lut = v.gamut_warn as f64 * DELTA_E_SCALE;
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
         let a = p[3];
         let enc = |c: f32| if a > 0.0 { crate::linear_to_srgb(c / a) * a } else { 0.0 };
         let mut c = [enc(p[0]), enc(p[1]), enc(p[2])];

@@ -83,7 +83,14 @@ pub fn finish(state: &mut PenState, session: &mut Session, closed: bool, fill: b
     let b = session.current_brush();
     let spec = PathSpec {
         subpaths: vec![Subpath { anchors, closed }],
-        stroke: Some(PathStroke { brush_id: b.id.clone(), size: b.size, color: [c.r, c.g, c.b], opacity: 1.0, seed: Some(seed) }),
+        stroke: Some(PathStroke {
+            brush_id: b.id.clone(),
+            size: b.size,
+            color: [c.r, c.g, c.b],
+            opacity: 1.0,
+            seed: Some(seed),
+            brush: Some(onepaint_engine::path_brush::snapshot(b)),
+        }),
         fill: (fill && closed).then_some(PathFill { color: [c.r, c.g, c.b], opacity: 1.0 }),
     };
     let active = session.active().to_string();

@@ -312,3 +312,17 @@ fn channel_mixer_mixes_rows_and_monochrome_uses_the_grey_row() {
     let e = serde_json::to_value(default_params(Kind::Exposure)).unwrap();
     assert!(e.get("expOffset").is_some() && e.get("expGamma").is_some());
 }
+
+/// happypaint v0.241.12: Hue/Saturation's Brightness is Photoshop's Lightness
+/// on new layers (+50 % red → (255, 127, 127), −50 % → (127, 0, 0)); a layer
+/// without the marker keeps the old math, so red can't get lighter.
+#[test]
+fn hue_saturation_brightness_is_lightness_on_new_layers() {
+    let red = rgb([1.0, 0.0, 0.0]);
+    let new = |b: f32| Params { brightness: Some(b), ..default_params(Kind::HueSaturation) };
+    assert_eq!(default_params(Kind::HueSaturation).hs_mix_light, Some(true));
+    assert!(near3(srgb(run(Kind::HueSaturation, &new(0.5), red)), [1.0, 0.5, 0.5], 2e-3));
+    assert!(near3(srgb(run(Kind::HueSaturation, &new(-0.5), red)), [0.5, 0.0, 0.0], 2e-3));
+    let old = Params { brightness: Some(0.5), ..Default::default() };
+    assert!(near3(srgb(run(Kind::HueSaturation, &old, red)), [1.0, 0.0, 0.0], 2e-3), "the legacy look is kept");
+}

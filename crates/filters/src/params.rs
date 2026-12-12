@@ -83,6 +83,11 @@ params! {
     contrast: f32,
     hue: f32,
     saturation: f32,
+    /// Hue/Saturation's Brightness math (happypaint v0.241.12): true is
+    /// Photoshop's Lightness (toward white above 0, toward black below);
+    /// absent is the HSV value scaled and clipped, which every layer saved
+    /// before used, so an update never changes how a drawing looks.
+    hs_mix_light: bool,
     amount: f32,
     threshold: f32,
     levels: f32,
@@ -229,6 +234,10 @@ params! {
     gen_color_a: [f32; 3],
     gen_color_b: [f32; 3],
     gen_seed: f32,
+    // glitch (happypaint v0.241.1): tear direction, band count, RGB split 0..1
+    glitch_dir: String,
+    glitch_bands: f32,
+    glitch_split: f32,
     lgt_start_x: f32,
     lgt_end_x: f32,
     lgt_jag: f32,

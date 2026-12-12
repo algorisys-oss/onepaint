@@ -20,6 +20,21 @@ pub(crate) struct FilterSession {
     pub original: Surface,
     pub params: Params,
     pub generated: Option<GenLayer>,
+    /// The panel's own undo (happypaint v0.215.12): earlier params, and
+    /// params stepped back from.
+    pub back: Vec<Params>,
+    pub fwd: Vec<Params>,
+    /// The keys the last step changed: a slider drag changes the same key
+    /// frame after frame and stays one step.
+    pub run: Option<BTreeSet<String>>,
+}
+
+/// The top-level keys whose values differ between two param sets.
+fn changed_keys(a: &Params, b: &Params) -> BTreeSet<String> {
+    let (Ok(serde_json::Value::Object(a)), Ok(serde_json::Value::Object(b))) = (serde_json::to_value(a), serde_json::to_value(b)) else {
+        return BTreeSet::new();
+    };
+    a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect()
 }
 
 impl Session {
@@ -60,10 +75,27 @@ impl Session {
             self.active = id.clone();
             self.events.push(Event::LayersChanged);
             self.events.push(Event::ActiveLayerChanged);
-            self.filter = Some(FilterSession { layer: id, kind, original: Surface::new(), params: params.clone(), generated: Some(fresh) });
+            self.filter = Some(FilterSession {
+                layer: id,
+                kind,
+                original: Surface::new(),
+                params: params.clone(),
+                generated: Some(fresh),
+                back: Vec::new(),
+                fwd: Vec::new(),
+                run: None,
+            });
         } else {
-            self.filter =
-                Some(FilterSession { layer: l.id.clone(), kind, original: l.pixels.clone(), params: params.clone(), generated: None });
+            self.filter = Some(FilterSession {
+                layer: l.id.clone(),
+                kind,
+                original: l.pixels.clone(),
+                params: params.clone(),
+                generated: None,
+                back: Vec::new(),
+                fwd: Vec::new(),
+                run: None,
+            });
         }
         self.update_filter(params);
         Ok(())
@@ -117,6 +149,64 @@ impl Session {
             }
         }
         out
+    }
+
+    /// A change from the panel: one step of the panel's own undo, unless it
+    /// changes the same keys as the step before (a slider drag).
+    pub(crate) fn edit_filter(&mut self, params: Params) {
+        let Some(f) = self.filter.as_mut() else { return };
+        let keys = changed_keys(&f.params, &params);
+        if keys.is_empty() {
+            return;
+        }
+        if f.run.as_ref() != Some(&keys) {
+            f.back.push(f.params.clone());
+            f.run = Some(keys);
+        }
+        f.fwd.clear();
+        self.update_filter(params);
+    }
+
+    /// Step the panel's params back (`undo`) or forward; false when there is
+    /// nothing to step.
+    pub(crate) fn filter_step(&mut self, undo: bool) -> bool {
+        let Some(f) = self.filter.as_mut() else { return false };
+        let (from, to) = if undo { (&mut f.back, &mut f.fwd) } else { (&mut f.fwd, &mut f.back) };
+        let Some(p) = from.pop() else { return false };
+        to.push(std::mem::replace(&mut f.params, p.clone()));
+        f.run = None;
+        self.update_filter(p);
+        true
+    }
+
+    /// Whether the panel has a step to undo or redo.
+    pub(crate) fn filter_can_step(&self, undo: bool) -> bool {
+        self.filter.as_ref().is_some_and(|f| if undo { !f.back.is_empty() } else { !f.fwd.is_empty() })
+    }
+
+    /// Selecting another layer with the panel open moves the preview there
+    /// with the same settings; the old layer goes back exactly as it was
+    /// (happypaint v0.215.12). Generators, which make a layer of their own,
+    /// don't move, nor does the preview onto a layer it can't filter (text,
+    /// vector, locked, hidden, an adjustment layer): those return false.
+    pub(crate) fn retarget_filter(&mut self, id: &str) -> bool {
+        let Some(f) = self.filter.as_ref() else { return false };
+        if f.generated.is_some() || f.layer == id || self.is_text_layer(id) || self.is_path_layer(id) {
+            return false;
+        }
+        let Some(target) = self.doc.layer(id).filter(|l| l.visible && !l.locked && l.adjustment.is_none()) else { return false };
+        let pixels = target.pixels.clone();
+        let Some(f) = self.filter.as_mut() else { return false };
+        let old = std::mem::replace(&mut f.layer, id.to_string());
+        let original = std::mem::replace(&mut f.original, pixels);
+        let params = f.params.clone();
+        if let Some(l) = self.doc.layer_mut(&old) {
+            l.pixels = original;
+        }
+        self.active = id.to_string();
+        self.events.push(Event::ActiveLayerChanged);
+        self.update_filter(params);
+        true
     }
 
     /// Re-run the filter from the original pixels with new params.

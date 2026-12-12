@@ -15,7 +15,7 @@ fn stroke(sim: &mut FluidSim, y: f64, water: f64, pigment: f64, color: [f32; 3])
 }
 
 fn layer_mass(l: &Surface) -> f64 {
-    l.read_rect(DOC).chunks_exact(4).map(|p| p[3] as f64).sum()
+    l.read_rect(DOC).as_chunks::<4>().0.iter().map(|p| p[3] as f64).sum()
 }
 
 fn steps(sim: &mut FluidSim, layer: &mut Surface, n: usize) {
@@ -85,7 +85,7 @@ fn tilt_runs_wet_paint_downhill() {
         sim.dry_now(&mut layer, sim.rect());
         let px = layer.read_rect(DOC);
         let (mut m, mut my) = (0.0, 0.0);
-        for (i, p) in px.chunks_exact(4).enumerate() {
+        for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
             m += p[3] as f64;
             my += p[3] as f64 * (i / DOC.w as usize) as f64;
         }

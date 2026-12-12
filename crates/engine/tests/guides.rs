@@ -119,3 +119,29 @@ fn fisheye_soft_snapping_follows_an_arc() {
     let far = s.apply([900.0, 100.0]);
     assert!(far[1] > 100.0 + 5.0, "pulled down along the arc: {far:?}");
 }
+
+/// happypaint v0.228.2: guide lines move with the artwork on Canvas Size
+/// (and Crop, which is Canvas Size) and scale with Image Size; one undo
+/// brings them back with the canvas.
+#[test]
+fn guides_move_with_canvas_size_and_image_size() {
+    use onepaint_engine::guides::GuideLine;
+    let mut s = Session::new(200, 100, None);
+    let lines =
+        vec![GuideLine::new("v", 50.0, 0.0, std::f64::consts::FRAC_PI_2), GuideLine::new("d", 20.0, 10.0, std::f64::consts::FRAC_PI_4)];
+    s.execute(Command::EditGuideLines { lines: lines.clone() }).unwrap();
+    s.execute(Command::CommitGuideLines).unwrap();
+    s.execute(Command::ResizeCanvas { width: 300, height: 140, dx: 40, dy: 20 }).unwrap();
+    let g = &s.guides().lines;
+    assert_eq!((g[0].x, g[0].y), (90.0, 20.0));
+    assert_eq!((g[1].x, g[1].y), (60.0, 30.0));
+    assert_eq!(g[1].angle, lines[1].angle, "a shift keeps the angle");
+    s.execute(Command::Undo).unwrap();
+    assert_eq!(s.guides().lines, lines, "undo restores them with the canvas");
+    // Image Size, twice as wide only: the diagonal turns to stay on the art.
+    s.execute(Command::ScaleImage { width: 400, height: 100 }).unwrap();
+    let g = &s.guides().lines;
+    assert_eq!((g[1].x, g[1].y), (40.0, 10.0));
+    assert!((g[1].angle - 0.5f64.atan()).abs() < 1e-9, "{}", g[1].angle);
+    assert!((g[0].angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9, "a vertical guide stays vertical");
+}

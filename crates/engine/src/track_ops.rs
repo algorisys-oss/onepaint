@@ -40,7 +40,7 @@ impl Session {
                     sheets.push(n);
                 }
             }
-            let mut g = onepaint_doc::Group::new("Track 1");
+            let mut g = onepaint_doc::Group::new(&next_track_name(&s.doc.root));
             g.extra.insert("animTrack".into(), serde_json::json!(true));
             g.children = sheets;
             s.doc.root.insert(at.min(s.doc.root.len()), Node::Group(g));
@@ -101,12 +101,19 @@ impl Session {
         Ok(())
     }
 
+    /// The flipbook's "+ Track" (happypaint v0.241.19): the frames become one
+    /// track and an empty track opens above it, selected — a clean pass over
+    /// a rough one in one step. Two undo steps, as in happypaint.
+    pub(crate) fn start_tracks(&mut self) -> Result<(), EngineError> {
+        self.convert_to_tracks()?;
+        self.add_track()
+    }
+
     /// A new track on top holding one blank sheet, selected (`addTrack`).
     pub(crate) fn add_track(&mut self) -> Result<(), EngineError> {
-        let n = tracks_of(&self.doc.root).iter().filter(|t| t.sheets.is_some()).count();
         let sheet = Layer::new("Drawing 1");
         let id = sheet.id.clone();
-        let mut g = onepaint_doc::Group::new(&format!("Track {}", n + 1));
+        let mut g = onepaint_doc::Group::new(&next_track_name(&self.doc.root));
         g.extra.insert("animTrack".into(), serde_json::json!(true));
         g.children.push(Node::Layer(sheet));
         self.tree_edit(None, |s| {
@@ -138,4 +145,12 @@ impl Session {
             Ok(())
         })
     }
+}
+
+/// "Track N", one past the highest "Track N" at the top level, so a number
+/// is never reused and a new row on top reads as the newest (happypaint
+/// `nextTrackName`, v0.241.19).
+fn next_track_name(root: &[Node]) -> String {
+    let max = root.iter().filter_map(|n| n.name().strip_prefix("Track ")?.parse::<u32>().ok()).max().unwrap_or(0);
+    format!("Track {}", max + 1)
 }

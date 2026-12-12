@@ -39,30 +39,16 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-pub const MAGIC: &[u8; 4] = b"HPNT";
-/// The newest version read. Writes are stamped with the lowest version that
-/// can read them: 9; 10 once a float tile is written (happypaint v0.207.0);
-/// 11 once relief is written as tiles (v0.208.0).
-pub const VERSION: u16 = 11;
-/// Files with no float tile.
-pub const VERSION_PLAIN: u16 = 9;
-/// Files holding float tiles (`fmt: "f16" | "f32"`).
-pub const VERSION_FLOAT: u16 = 10;
-/// Files holding tiled impasto relief (`heightTiles`).
-pub const VERSION_RELIEF: u16 = 11;
-pub const HEADER_BYTES: usize = 12;
-
-// Header flags (happypaint v0.211.4), in two classes like PNG's ancillary and
-// critical chunks. Bits 0–7 are optional: a reader that doesn't know one
-// ignores it. Bits 8–15 are required: a reader refuses a file that sets one it
-// doesn't know, rather than open it and drop data on the next save.
-/// Optional: chunk refs carry `crc`, and the file ends with the `HPCK` trailer.
-pub const FLAG_CHECKSUMS: u16 = 0x0001;
-const REQUIRED_FLAGS: u16 = 0xff00;
-/// Required bits this reader understands: none defined yet.
-const KNOWN_REQUIRED_FLAGS: u16 = 0x0000;
-const TRAILER_MAGIC: &[u8; 4] = b"HPCK";
-const TRAILER_BYTES: usize = 8;
+mod blobs;
+pub mod font;
+pub use blobs::{HappySource, assets_of};
+pub mod container;
+mod overflow;
+pub use container::{
+    FLAG_CHECKSUMS, HEAD_BYTES_V12, HEADER_BYTES, MAGIC, SavedPicture, VERSION, VERSION_LEGACY, app_stamp, header, is_newer_version,
+    parse_version, read_saved_picture, read_thumbnail, refuse_newer, seal_v12,
+};
+use container::{chunk, parse};
 
 /// CRC-32 (IEEE, as ZIP and PNG), for the chunk and manifest checksums.
 pub fn crc32(bytes: &[u8]) -> u32 {
@@ -77,7 +63,7 @@ pub const EXTENSION: &str = "happypaint";
 pub enum FormatError {
     #[error("not a .happypaint file")]
     BadMagic,
-    #[error("file version {0} is newer than this app supports")]
+    #[error("This file was made by a newer version (file format {0}). Update onepaint to open it.")]
     UnsupportedVersion(u16),
     #[error("file is truncated or corrupt: {0}")]
     Corrupt(String),
@@ -92,20 +78,16 @@ pub enum FormatError {
     /// Past a budget in [`limits`]: the message is for the user as-is.
     #[error("{0}")]
     TooLarge(String),
+    /// Needs a feature this version can't read; the message is for the user as-is.
+    #[error("{0}")]
+    Unsupported(String),
+    /// A later onepaint saved it (happypaint v0.241.23).
+    #[error("This file was saved by a newer version of onepaint (v{written_by}); this is v{running}. Update onepaint to open it.")]
+    Newer { written_by: String, running: String },
 }
 
-fn corrupt(s: impl Into<String>) -> FormatError {
+pub(crate) fn corrupt(s: impl Into<String>) -> FormatError {
     FormatError::Corrupt(s.into())
-}
-
-/// The 12-byte header: magic, u16 version, u16 flags, u32 manifest length; all little-endian.
-pub fn header(version: u16, flags: u16, manifest_len: u32) -> [u8; 12] {
-    let mut h = [0u8; 12];
-    h[..4].copy_from_slice(MAGIC);
-    h[4..6].copy_from_slice(&version.to_le_bytes());
-    h[6..8].copy_from_slice(&flags.to_le_bytes());
-    h[8..12].copy_from_slice(&manifest_len.to_le_bytes());
-    h
 }
 
 /// Raw RFC 1951 deflate (no zlib header), as `CompressionStream('deflate-raw')`.
@@ -150,7 +132,7 @@ pub fn inflate_raw_max(data: &[u8], max: usize, what: &str) -> Result<Vec<u8>, F
 }
 
 /// Inflate and parse a manifest within [`limits::MAX_MANIFEST_BYTES`].
-fn read_manifest(deflated: &[u8], what: &str) -> Result<Value, FormatError> {
+pub(crate) fn read_manifest(deflated: &[u8], what: &str) -> Result<Value, FormatError> {
     let v: Value = serde_json::from_slice(&inflate_raw_max(deflated, limits::MAX_MANIFEST_BYTES, what)?).map_err(|e| {
         // serde_json stops at 128 levels of JSON, about 64 of groups.
         if e.to_string().contains("recursion limit") {
@@ -214,64 +196,6 @@ pub fn fnv_pair(bytes: &[u8]) -> String {
     format!("{a:x}-{b:x}")
 }
 
-struct Parsed<'a> {
-    manifest: Value,
-    chunks: &'a [u8],
-}
-
-fn parse(bytes: &[u8]) -> Result<Parsed<'_>, FormatError> {
-    if bytes.len() < HEADER_BYTES || &bytes[..4] != MAGIC {
-        return Err(FormatError::BadMagic);
-    }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version > VERSION {
-        return Err(FormatError::UnsupportedVersion(version));
-    }
-    let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
-    if flags & REQUIRED_FLAGS & !KNOWN_REQUIRED_FLAGS != 0 {
-        return Err(FormatError::TooLarge(
-            "This file was made by a newer version and uses features this version can't read. Update onepaint to open it.".into(),
-        ));
-    }
-    let checksums = flags & FLAG_CHECKSUMS != 0;
-    // The trailer sits past the last chunk, where older readers never look.
-    let body =
-        if checksums { bytes.len().checked_sub(TRAILER_BYTES).ok_or_else(|| corrupt("checksum trailer missing"))? } else { bytes.len() };
-    let len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    let end = HEADER_BYTES.checked_add(len).filter(|&e| e <= body).ok_or_else(|| corrupt("manifest past end of file"))?;
-    if checksums {
-        let t = &bytes[body..];
-        if &t[..4] != TRAILER_MAGIC || u32::from_le_bytes([t[4], t[5], t[6], t[7]]) != crc32(&bytes[..end]) {
-            return Err(corrupt("its layer list failed its checksum"));
-        }
-    }
-    let manifest = read_manifest(&bytes[HEADER_BYTES..end], "file")?;
-    Ok(Parsed { manifest, chunks: &bytes[end..body] })
-}
-
-/// A chunk's bytes. One whose bytes don't match its stored `crc` reads as
-/// empty: the decoders fail on it, and the damage path blanks only that part
-/// (happypaint v0.211.4). A ref outside the file is an error.
-fn chunk<'a>(chunks: &'a [u8], r: &Value) -> Result<&'a [u8], FormatError> {
-    let off = r.get("offset").and_then(Value::as_u64).ok_or_else(|| corrupt("chunk ref without offset"))? as usize;
-    let len = r.get("len").and_then(Value::as_u64).ok_or_else(|| corrupt("chunk ref without len"))? as usize;
-    let end = off.checked_add(len).filter(|&e| e <= chunks.len()).ok_or_else(|| corrupt("chunk past end of file"))?;
-    let data = &chunks[off..end];
-    match r.get("crc").and_then(Value::as_u64) {
-        Some(c) if c != u64::from(crc32(data)) => Ok(&[]),
-        _ => Ok(data),
-    }
-}
-
-/// The JPEG thumbnail, if the file has one.
-pub fn read_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>, FormatError> {
-    let p = parse(bytes)?;
-    match p.manifest.get("thumbnail") {
-        Some(r) => Ok(Some(chunk(p.chunks, r)?.to_vec()).filter(|t| !t.is_empty())),
-        None => Ok(None),
-    }
-}
-
 const LEAF_KNOWN: &[&str] = &[
     "id",
     "name",
@@ -327,52 +251,9 @@ fn paste_color(s: &mut Surface, x: i32, y: i32, w: u32, h: u32, rgba: &[u8], cli
     s.write_rect(ix, &data);
 }
 
-/// The layer's pixels outside the canvas as a trimmed straight-sRGB PNG (zero
-/// inside the canvas), or `None` when everything is on the canvas.
-fn overflow_chunk(s: &Surface, doc: Rect, space: Space, float: Option<FloatFormat>) -> Result<Option<(Rect, Vec<u8>)>, FormatError> {
-    // Only tiles reaching past the canvas can hold overflow; on most drawings
-    // there are none, and no pixel is read (a full content scan cost ~40 ms
-    // a layer at 2048², on every save).
-    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-    for ((tx, ty), t) in s.tiles() {
-        let tr = Rect::from_tile(tx, ty);
-        if tr.x >= doc.x && tr.y >= doc.y && tr.right() <= doc.right() && tr.bottom() <= doc.bottom() {
-            continue;
-        }
-        for ly in 0..TILE {
-            for lx in 0..TILE {
-                let (x, y) = (tr.x + lx, tr.y + ly);
-                if !doc.contains(x, y) && t.get(lx as usize, ly as usize)[3] > 0.0 {
-                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-                }
-            }
-        }
-    }
-    if x1 < x0 {
-        return Ok(None);
-    }
-    let r = Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-    let mut data = s.read_rect(r);
-    if let Some(fmt) = float {
-        // Exact samples, zero inside the canvas (review F07).
-        for (i, p) in data.chunks_exact_mut(4).enumerate() {
-            if doc.contains(r.x + (i as i32 % r.w), r.y + (i as i32 / r.w)) {
-                p.fill(0.0);
-            }
-        }
-        return Ok(Some((r, tile_float::encode(&data, r.w as u32, r.h as u32, fmt)?)));
-    }
-    let mut rgba = Vec::with_capacity(data.len());
-    for (i, p) in data.chunks_exact(4).enumerate() {
-        let (x, y) = (r.x + (i as i32 % r.w), r.y + (i as i32 / r.w));
-        rgba.extend_from_slice(&if doc.contains(x, y) { [0; 4] } else { space.to_srgb8([p[0], p[1], p[2], p[3]]) });
-    }
-    Ok(Some((r, encode_png_rgba8(r.w as u32, r.h as u32, &rgba)?)))
-}
-
 /// A tile's or overflow's `fmt`: absent for PNG; an unknown one fails the
 /// read (happypaint `floatFmtOf`).
-fn float_fmt(v: &Value) -> Result<Option<FloatFormat>, FormatError> {
+pub(crate) fn float_fmt(v: &Value) -> Result<Option<FloatFormat>, FormatError> {
     match v.get("fmt") {
         None | Some(Value::Null) => Ok(None),
         Some(f) => {
@@ -488,8 +369,17 @@ fn keep_raw_blend(o: &Map<String, Value>, parsed: BlendMode, extra: &mut onepain
     }
 }
 
-fn read_node(v: &Value, chunks: &[u8], doc: Rect, progress: &Progress, space: Space) -> Result<Node, FormatError> {
-    let o = v.as_object().ok_or_else(|| corrupt("node is not an object"))?;
+pub(crate) fn read_node(
+    v: &Value,
+    chunks: &[u8],
+    doc: Rect,
+    progress: &Progress,
+    space: Space,
+    src: &mut HappySource,
+) -> Result<Node, FormatError> {
+    let mut o = v.as_object().ok_or_else(|| corrupt("node is not an object"))?.clone();
+    blobs::lift_node(&mut o, chunks, src)?;
+    let o = &o;
     if let Some(children) = o.get("children").and_then(Value::as_array) {
         let mut g = Group::new(&s(o, "name"));
         g.id = s(o, "id");
@@ -500,7 +390,7 @@ fn read_node(v: &Value, chunks: &[u8], doc: Rect, progress: &Progress, space: Sp
         g.extra = extras(o, GROUP_KNOWN);
         keep_raw_blend(o, g.blend_mode, &mut g.extra);
         for c in children {
-            g.children.push(read_node(c, chunks, doc, progress, space)?);
+            g.children.push(read_node(c, chunks, doc, progress, space, src)?);
         }
         return Ok(Node::Group(g));
     }
@@ -575,48 +465,12 @@ fn read_node(v: &Value, chunks: &[u8], doc: Rect, progress: &Progress, space: Sp
         }
     }
     if let Some(ov) = o.get("overflow") {
-        // Off-canvas pixels (layer-overflow.ts): a trimmed rect, zero inside the canvas.
-        let c = ov.get("chunk").ok_or_else(|| corrupt("overflow without chunk"))?;
-        let r = ov.get("rect").cloned().unwrap_or(Value::Null);
-        let n = |k: &str| r.get(k).and_then(Value::as_i64).unwrap_or(0) as i32;
-        let (x0, y0) = (n("x"), n("y"));
-        let bytes = chunk(chunks, c)?;
-        if float_fmt(ov)?.is_some() {
-            let (w, h) = (n("width"), n("height"));
-            match tile_float::decode(bytes) {
-                Ok(f) if (f.width as i32, f.height as i32) == (w, h) => {
-                    for (i, p) in f.pixels.chunks_exact(4).enumerate() {
-                        let (x, y) = (x0 + i as i32 % w, y0 + i as i32 / w);
-                        if !doc.contains(x, y) && p[3] != 0.0 {
-                            l.pixels.set(x, y, [p[0], p[1], p[2], p[3]]);
-                        }
-                    }
-                }
-                _ => progress.damaged(&l.name),
-            }
-            return Ok(Node::Layer(l));
-        }
-        let Ok((w, h, rgba)) = decode_png_rgba8(bytes) else {
-            progress.damaged(&l.name);
-            return Ok(Node::Layer(l));
-        };
-        for yy in 0..h as i32 {
-            for xx in 0..w as i32 {
-                let (x, y) = (x0 + xx, y0 + yy);
-                if doc.contains(x, y) {
-                    continue;
-                }
-                let i = ((yy as u32 * w + xx as u32) * 4) as usize;
-                if rgba[i + 3] > 0 {
-                    l.pixels.set(x, y, space.from_srgb8([rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]));
-                }
-            }
-        }
+        overflow::read(ov, chunks, &mut l.pixels, doc, space, progress, &l.name)?;
     }
     Ok(Node::Layer(l))
 }
 
-/// Read any `.happypaint` (v1–v9) by key presence, never by version number.
+/// Read any `.happypaint` (generations 1–12) by key presence, never by version number.
 pub fn read_happypaint(bytes: &[u8]) -> Result<Document, FormatError> {
     read_happypaint_with(bytes, &Progress::default())
 }
@@ -624,8 +478,22 @@ pub fn read_happypaint(bytes: &[u8]) -> Result<Document, FormatError> {
 /// [`read_happypaint`], counting tiles on `progress` and stopping with
 /// [`FormatError::Cancelled`] once it is cancelled (spec 41).
 pub fn read_happypaint_with(bytes: &[u8], progress: &Progress) -> Result<Document, FormatError> {
+    read_happypaint_as(bytes, progress, None)
+}
+
+/// [`read_happypaint_with`], refusing a file a later onepaint than `running`
+/// saved (happypaint v0.241.23) before any pixel is decoded.
+pub fn read_happypaint_as(bytes: &[u8], progress: &Progress, running: Option<&str>) -> Result<Document, FormatError> {
     let p = parse(bytes)?;
-    let d = p.manifest.get("doc").and_then(Value::as_object).ok_or_else(|| corrupt("manifest without doc"))?;
+    let m = p.manifest.as_object().ok_or_else(|| corrupt("manifest without doc"))?;
+    let written_by = container::written_by(m);
+    if let Some(running) = running {
+        refuse_newer(written_by.as_deref(), running)?;
+    }
+    let mut src = HappySource { written_by, ..Default::default() };
+    let mut d = p.manifest.get("doc").and_then(Value::as_object).ok_or_else(|| corrupt("manifest without doc"))?.clone();
+    blobs::lift_doc(&mut d, p.chunks, &mut src)?;
+    let d = &d;
     let (width, height) = canvas_size(d, "file")?;
     let mut doc = Document::new(width, height, None);
     doc.root.clear();
@@ -640,14 +508,15 @@ pub fn read_happypaint_with(bytes: &[u8], progress: &Progress) -> Result<Documen
     };
     doc.updated_at = f(d, "updatedAt", 0.0);
     doc.created_at = f(d, "createdAt", doc.updated_at);
-    doc.extra = extras(d, &["id", "name", "width", "height", "dpi", "bitDepth", "colorSpace", "depth", "createdAt", "updatedAt"]);
+    doc.extra = extras(d, &["id", "name", "width", "height", "dpi", "bitDepth", "colorSpace", "depth", "createdAt", "updatedAt", "pixels"]);
     let bounds = doc.bounds();
     let nodes = p.manifest.get("nodes").and_then(Value::as_array).ok_or_else(|| corrupt("manifest without nodes"))?;
     check_nodes(nodes, "file")?;
     progress.set_total(count_tiles(nodes));
     for n in nodes {
-        doc.root.push(read_node(n, p.chunks, bounds, progress, doc.space())?);
+        doc.root.push(read_node(n, p.chunks, bounds, progress, doc.space(), &mut src)?);
     }
+    doc.source = Some(Arc::new(src));
     Ok(doc)
 }
 
@@ -711,15 +580,13 @@ struct Job<'a> {
     tile: Option<&'a Arc<Tile>>,
 }
 
-struct Writer {
+pub(crate) struct Writer {
     /// The document's space: 8-bit colour tiles are saved as straight sRGB (spec 50).
     space: Space,
     /// A float drawing's colour tiles keep their exact samples (review F07).
     float: Option<FloatFormat>,
-    /// A float tile was written: the file needs a v10 reader.
-    wrote_float: bool,
-    /// Tiled relief was written: the file needs a v11 reader.
-    wrote_relief: bool,
+    /// `requires` features the file uses (see [`container::FEATURES`]).
+    requires: std::collections::BTreeSet<&'static str>,
     chunks: Vec<u8>,
     /// Identical chunks are stored once: (hash, len) → bytes and their ref.
     dedup: HashMap<(String, usize), Vec<Stored>>,
@@ -729,7 +596,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn push(&mut self, data: &[u8]) -> Value {
+    pub(crate) fn push(&mut self, data: &[u8]) -> Value {
         self.push_crc(data, crc32(data))
     }
 
@@ -838,7 +705,7 @@ impl Writer {
                 return tile_float::encode(&px, r.w as u32, r.h as u32, fmt).map(Some);
             }
             let mut rgba = Vec::with_capacity(px.len());
-            for p in px.chunks_exact(4) {
+            for p in px.as_chunks::<4>().0.iter() {
                 if mask {
                     let m = (p[0].clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
                     rgba.extend_from_slice(&[m, m, m, 255]);
@@ -851,7 +718,6 @@ impl Writer {
         for (tx, ty, hash, chunk) in self.chunks_for(id, variant, &jobs, enc)? {
             match float {
                 Some(fmt) => {
-                    self.wrote_float = true;
                     out.push(json!({"key": pack_key(tx, ty), "hash": hash, "chunk": chunk, "fmt": fmt.as_str()}));
                 }
                 None => out.push(json!({"key": pack_key(tx, ty), "hash": hash, "chunk": chunk})),
@@ -874,7 +740,7 @@ impl Writer {
         Ok(stored.into_iter().map(|(tx, ty, hash, chunk)| json!({"key": pack_key(tx, ty), "hash": hash, "chunk": chunk})).collect())
     }
 
-    fn node(&mut self, n: &Node, doc: Rect) -> Result<Value, FormatError> {
+    fn node(&mut self, n: &Node, doc: Rect, src: Option<&HappySource>) -> Result<Value, FormatError> {
         let mut o = Map::new();
         let (id, name, visible, opacity, mode) = (n.id(), n.name(), n.visible(), n.opacity(), n.blend_mode());
         o.insert("id".into(), json!(id));
@@ -887,10 +753,13 @@ impl Writer {
                 for (k, v) in &g.extra {
                     o.insert(k.clone(), v.clone());
                 }
+                if blobs::lower_psd(&mut o, self, src) {
+                    self.requires.insert(container::FEATURE_PSD_COMPACT);
+                }
                 if g.collapsed {
                     o.insert("collapsed".into(), json!(true));
                 }
-                let children = g.children.iter().map(|c| self.node(c, doc)).collect::<Result<Vec<_>, _>>()?;
+                let children = g.children.iter().map(|c| self.node(c, doc, src)).collect::<Result<Vec<_>, _>>()?;
                 o.insert("children".into(), Value::Array(children));
             }
             Node::Layer(l) => {
@@ -906,6 +775,9 @@ impl Writer {
                 o.insert("inheritAlpha".into(), json!(l.inherit_alpha));
                 for (k, v) in extra {
                     o.insert(k, v);
+                }
+                if blobs::lower_psd(&mut o, self, src) {
+                    self.requires.insert(container::FEATURE_PSD_COMPACT);
                 }
                 if let Some(a) = &l.adjustment {
                     o.insert("adjustmentKind".into(), json!(a.kind));
@@ -927,7 +799,6 @@ impl Writer {
                     // 256² tiles, only where there is relief (v11, review F14).
                     let tiles = self.height_tiles(&l.id, h, doc)?;
                     if !tiles.is_empty() {
-                        self.wrote_relief = true;
                         o.insert("heightTiles".into(), Value::Array(tiles));
                     }
                 } else if let Some(h) = l.chunks.get("height") {
@@ -935,14 +806,15 @@ impl Writer {
                     o.insert("height".into(), r);
                 }
                 if l.adjustment.is_none()
-                    && let Some((rect, bytes)) = overflow_chunk(&l.pixels, doc, self.space, self.float)?
+                    && let Some(rect) = overflow::bounds(&l.pixels, doc)
                 {
-                    let r = self.push(&bytes);
-                    let mut ov = json!({"rect": {"x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h}, "chunk": r});
+                    let tiles = overflow::encode_tiles(&l.pixels, doc, rect, self.space, self.float)?;
+                    let tiles: Vec<Value> = tiles.into_iter().map(|t| json!({"x": t.x, "y": t.y, "chunk": self.push(&t.bytes)})).collect();
+                    let mut ov = json!({"rect": {"x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h}, "tiles": tiles});
                     if let Some(fmt) = self.float {
                         ov["fmt"] = json!(fmt.as_str());
-                        self.wrote_float = true;
                     }
+                    self.requires.insert(container::FEATURE_OVERFLOW_TILES);
                     o.insert("overflow".into(), ov);
                 }
             }
@@ -951,7 +823,7 @@ impl Writer {
     }
 }
 
-/// Write a `.happypaint`: v9, v10 when it holds float tiles, v11 with tiled relief. `thumbnail_jpeg` becomes the first chunk.
+/// Write a `.happypaint` (generation 12). `thumbnail_jpeg` becomes the first chunk.
 pub fn write_happypaint(doc: &Document, thumbnail_jpeg: Option<&[u8]>, app_version: &str) -> Result<Vec<u8>, FormatError> {
     write_happypaint_cached(doc, thumbnail_jpeg, app_version, &mut ChunkCache::default())
 }
@@ -964,6 +836,44 @@ pub fn write_happypaint_cached(
     app_version: &str,
     cache: &mut ChunkCache,
 ) -> Result<Vec<u8>, FormatError> {
+    write_happypaint_parts(doc, &SaveParts { thumbnail_jpeg, ..Default::default() }, app_version, cache)
+}
+
+/// A brush tip, paper grain or font a drawing carries (`doc.assets`,
+/// happypaint v0.241.26–27).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asset {
+    /// `tip`, `grain` or `font`.
+    pub kind: String,
+    pub id: String,
+    pub name: Option<String>,
+    /// Hex SHA-256 of `bytes` (fonts).
+    pub sha256: Option<String>,
+    /// Tips and grains: raw square 8-bit maps. Fonts: the font file.
+    pub bytes: Arc<[u8]>,
+}
+
+/// What a `.happypaint` carries beside its layers.
+#[derive(Clone, Copy, Default)]
+pub struct SaveParts<'a> {
+    /// A small JPEG for file browsers (≤ 320 × 240).
+    pub thumbnail_jpeg: Option<&'a [u8]>,
+    /// The whole drawing at full size as an 8-bit PNG, what Export PNG makes
+    /// (happypaint v0.241.28), so other apps and versions that can't read the
+    /// layers can still show it. Saves write one; auto-saves don't.
+    pub composite_png: Option<&'a [u8]>,
+    /// Assets to carry beyond those the document already holds (an id
+    /// already there is kept as it is).
+    pub assets: &'a [Asset],
+}
+
+/// [`write_happypaint_cached`] with pictures and assets.
+pub fn write_happypaint_parts(
+    doc: &Document,
+    pictures: &SaveParts<'_>,
+    app_version: &str,
+    cache: &mut ChunkCache,
+) -> Result<Vec<u8>, FormatError> {
     let float = match doc.depth {
         Depth::Rgba8 => None,
         Depth::Rgba16F => Some(FloatFormat::F16),
@@ -972,16 +882,17 @@ pub fn write_happypaint_cached(
     let mut w = Writer {
         space: doc.space(),
         float,
-        wrote_float: false,
-        wrote_relief: false,
+        requires: Default::default(),
         chunks: Vec::new(),
         dedup: HashMap::new(),
         old: std::mem::take(cache),
         new: ChunkCache::default(),
     };
-    let thumb = thumbnail_jpeg.map(|t| w.push(t));
-    let bounds = doc.bounds();
-    let nodes = doc.root.iter().map(|n| w.node(n, bounds)).collect::<Result<Vec<_>, _>>()?;
+    let src = HappySource::of(doc);
+    // Chunk order as happypaint writes it: pictures, assets, the PSD shell, nodes.
+    let thumb = pictures.thumbnail_jpeg.map(|t| w.push(t));
+    let composite =
+        pictures.composite_png.map(|p| json!({"chunk": w.push(p), "type": "image/png", "width": doc.width, "height": doc.height}));
     let mut d = Map::new();
     d.insert("id".into(), json!(doc.id));
     d.insert("name".into(), json!(doc.name));
@@ -994,31 +905,39 @@ pub fn write_happypaint_cached(
     for (k, v) in &doc.extra {
         d.insert(k.clone(), v.clone());
     }
+    blobs::lower_assets(&mut d, &mut w, src);
+    blobs::add_assets(&mut d, &mut w, pictures.assets);
+    if blobs::lower_psd(&mut d, &mut w, src) {
+        w.requires.insert(container::FEATURE_PSD_COMPACT);
+    }
+    d.insert("pixels".into(), container::pixel_conventions());
     d.insert("createdAt".into(), num(doc.created_at));
     d.insert("updatedAt".into(), num(doc.updated_at));
+    let bounds = doc.bounds();
+    let nodes = doc.root.iter().map(|n| w.node(n, bounds, src)).collect::<Result<Vec<_>, _>>()?;
     let mut m = Map::new();
-    m.insert("app".into(), json!(app_version));
+    m.insert("app".into(), json!(app_stamp(app_version)));
+    if !w.requires.is_empty() {
+        let min = w
+            .requires
+            .iter()
+            .filter_map(|r| container::FEATURES.iter().find(|(k, _)| k == r).map(|(_, v)| *v))
+            .max_by_key(|v| parse_version(v))
+            .unwrap_or_default();
+        m.insert("requires".into(), json!(w.requires.iter().collect::<Vec<_>>()));
+        m.insert("minApp".into(), json!(min));
+    }
     m.insert("doc".into(), Value::Object(d));
     if let Some(t) = thumb {
         m.insert("thumbnail".into(), t);
     }
+    if let Some(c) = composite {
+        m.insert("composite".into(), c);
+    }
     m.insert("nodes".into(), Value::Array(nodes));
     let manifest = deflate_raw(&serde_json::to_vec(&Value::Object(m))?);
-    let version = if w.wrote_relief {
-        VERSION_RELIEF
-    } else if w.wrote_float {
-        VERSION_FLOAT
-    } else {
-        VERSION_PLAIN
-    };
-    let mut out = header(version, FLAG_CHECKSUMS, manifest.len() as u32).to_vec();
-    out.extend_from_slice(&manifest);
-    let sealed = crc32(&out);
-    out.extend_from_slice(&w.chunks);
-    out.extend_from_slice(TRAILER_MAGIC);
-    out.extend_from_slice(&sealed.to_le_bytes());
     *cache = w.new;
-    Ok(out)
+    Ok(seal_v12(FLAG_CHECKSUMS, &manifest, &w.chunks))
 }
 
 /// Impasto height as a full-canvas PNG (`height-codec.ts`): `q = h/16 · 65535`,
@@ -1031,7 +950,7 @@ pub fn encode_height_png(field: &Surface, doc: Rect) -> Result<Option<Vec<u8>>, 
     let data = field.read_rect(doc);
     let mut rgb = vec![0u8; w * h * 3];
     let mut any = false;
-    for (i, px) in rgb.chunks_exact_mut(3).enumerate() {
+    for (i, px) in rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let v = data[i * 4];
         any |= v > 0.0;
         let q = ((v / HEIGHT_STORE_MAX).clamp(0.0, 1.0) * 65535.0) as u32;

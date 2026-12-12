@@ -20,7 +20,7 @@ fn line(b: &BrushPreset, color: [f32; 3], len: f64) -> (Vec<Dab>, Surface) {
 }
 
 fn coverage(s: &Surface) -> f64 {
-    s.read_rect(Rect::new(0, 0, 400, 140)).chunks_exact(4).map(|p| p[3] as f64).sum()
+    s.read_rect(Rect::new(0, 0, 400, 140)).as_chunks::<4>().0.iter().map(|p| p[3] as f64).sum()
 }
 
 #[test]
@@ -41,8 +41,14 @@ fn colour_tips_tint_or_paint_their_own_colours() {
     let tint = color_tip_for("oil-daub").unwrap();
     assert!(tint.lum > 0.5 && tint.lum < 0.7 && tint.rgb.len() == tint.size * tint.size);
     let hue_spread = |s: &Surface| {
-        let px: Vec<[f32; 4]> =
-            s.read_rect(Rect::new(0, 0, 400, 140)).chunks_exact(4).filter(|p| p[3] > 0.5).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+        let px: Vec<[f32; 4]> = s
+            .read_rect(Rect::new(0, 0, 400, 140))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 0.5)
+            .map(|p| [p[0], p[1], p[2], p[3]])
+            .collect();
         let rs: Vec<f32> = px.iter().map(|p| p[0] / p[3]).collect();
         let (lo, hi) = rs.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
         (hi - lo, px.len())

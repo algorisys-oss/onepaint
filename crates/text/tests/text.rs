@@ -56,3 +56,36 @@ fn json_round_trip_keeps_unknown_fields() {
     let back = serde_json::to_value(&s).unwrap();
     assert_eq!(back["balloon"]["shape"], "oval");
 }
+
+/// happypaint v0.241.27: the app's own fonts are bundled under happypaint's
+/// family names, and new text uses the first.
+#[test]
+fn bundled_fonts_resolve_and_differ() {
+    assert_eq!(TextSpec::default().font_family, BUILTIN_FONTS[0].1);
+    for (_, stack) in BUILTIN_FONTS {
+        assert!(stack_available(stack), "{stack}");
+    }
+    let r = Renderer::new();
+    let w = |family: &str| ink(&r.render(&[TextSpec { font_family: family.into(), ..spec("Wide Mmmm") }], 1200, 200)).unwrap().w;
+    let (sans, mono, cond) = (w(BUILTIN_FONTS[0].1), w(BUILTIN_FONTS[2].1), w(BUILTIN_FONTS[3].1));
+    assert!(mono != sans && cond < sans, "sans {sans}, mono {mono}, condensed {cond}");
+    // Bold uses the variable font's weight axis.
+    let bold =
+        ink(&r.render(&[TextSpec { font_family: BUILTIN_FONTS[0].1.into(), bold: true, ..spec("Wide Mmmm") }], 1200, 200)).unwrap().w;
+    assert!(bold > sans, "bold {bold} vs regular {sans}");
+    assert_eq!(font_stacks().count(), 13);
+}
+
+/// A drawing's font registers under the name its text uses; another font
+/// under a taken name goes under a suffixed one.
+#[test]
+fn drawing_fonts_register_under_their_css_name() {
+    let inter: &[u8] = include_bytes!("../fonts/Inter.ttf");
+    let nunito: &[u8] = include_bytes!("../fonts/Nunito.ttf");
+    assert!(!stack_available("\"Drawing Face\", sans-serif"));
+    assert_eq!(register_font("Drawing Face", inter, "aaaa1111"), Registered::As);
+    assert!(stack_available("\"Drawing Face\", sans-serif"));
+    assert_eq!(register_font("Drawing Face", inter, "aaaa1111"), Registered::As, "the same bytes again");
+    assert_eq!(register_font("Drawing Face", nunito, "bbbb2222"), Registered::Renamed("Drawing Face--bbbb2222".into()));
+    assert_eq!(register_font("Not a font", b"hello", "x"), Registered::Unreadable);
+}

@@ -188,7 +188,7 @@ fn decode_png_url(url: &str) -> Option<PatternTile> {
     let (w, h) = (info.width as usize, info.height as usize);
     let data: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => buf[..w * h * 4].to_vec(),
-        png::ColorType::GrayscaleAlpha => buf[..w * h * 2].chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::GrayscaleAlpha => buf[..w * h * 2].as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
         _ => return None,
     };
     Some(PatternTile { w, h, data })

@@ -184,7 +184,7 @@ struct Pattern {
 impl Pattern {
     fn new(id: &str) -> Self {
         let t = onepaint_filters::pattern::pattern_pixels(id, [1.0; 3], [0.0; 3]);
-        let grey = t.data.chunks_exact(4).map(|p| p[0] as f32 / 255.0).collect();
+        let grey = t.data.as_chunks::<4>().0.iter().map(|p| p[0] as f32 / 255.0).collect();
         Self { w: t.w, h: t.h, grey }
     }
 

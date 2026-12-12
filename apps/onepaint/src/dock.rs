@@ -344,6 +344,7 @@ fn section_header(app: &mut App, ui: &mut Ui, side: DockSide, id: PanelId, head:
         if icons::button(ui, "x", 22.0, false, &format!("Close {}", id.label())).clicked() {
             set_panel_open(app, id, false);
         }
+        pin_button(app, ui, id);
         let (icon, tip) = if collapsed { ("chevron-down", "Expand") } else { ("chevron-up", "Collapse") };
         if icons::button(ui, icon, 22.0, false, tip).clicked() {
             app.layout.collapsed.insert(id, !collapsed);
@@ -364,8 +365,20 @@ fn section_header(app: &mut App, ui: &mut Ui, side: DockSide, id: PanelId, head:
     {
         begin_drag(app, id, p, p - head.min);
     }
-    drag.on_hover_cursor(egui::CursorIcon::Grab);
+    if !app.layout.is_pinned(id) {
+        drag.on_hover_cursor(egui::CursorIcon::Grab);
+    }
     float
+}
+
+/// The pin in a panel's title: a pinned panel stays where it is.
+fn pin_button(app: &mut App, ui: &mut Ui, id: PanelId) {
+    let pinned = app.layout.is_pinned(id);
+    let tip = if pinned { format!("Unpin {}", id.label()) } else { format!("Pin {} where it is", id.label()) };
+    if icons::button(ui, "pin", 22.0, pinned, &tip).clicked() {
+        app.layout.toggle_pinned(id);
+        app.layout.save();
+    }
 }
 
 /// Panels that keep a header pinned and scroll the rest themselves (the
@@ -403,6 +416,9 @@ fn section_splitter(
     free: f32,
     total_w: f32,
 ) {
+    if app.layout.is_pinned(a) || app.layout.is_pinned(b) {
+        return;
+    }
     let t = Tokens::get(ui.ctx());
     let r = ui.interact(split, Id::new(("dock-split", a, b)), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
     let c = if r.hovered() || r.dragged() { t.accent } else { t.border };
@@ -481,6 +497,9 @@ fn tabbed_dock(app: &mut App, ui: &mut Ui, side: DockSide, rect: Rect, open: &[P
 }
 
 fn width_splitter(app: &mut App, ui: &mut Ui, side: DockSide, rect: Rect) {
+    if app.layout.order[side.i()].iter().any(|id| app.layout.is_pinned(*id) && panel_open(app, *id)) {
+        return;
+    }
     let x = match side {
         DockSide::Left => rect.right() - EDGE_W / 2.0,
         DockSide::Right => rect.left() - EDGE_W / 2.0,
@@ -622,6 +641,7 @@ fn title_row(app: &mut App, ui: &mut Ui, target: &FloatTarget, members: &[PanelI
                             + ui.input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos()).map_or(0.0, |(a, b)| a.distance(b)))
                             > TEAR_OFF
                         && app.dock.drag.is_none()
+                        && !app.layout.is_pinned(*m)
                         && let Some(p) = tab.interact_pointer_pos()
                     {
                         app.layout.leave_group(*m);
@@ -640,6 +660,7 @@ fn title_row(app: &mut App, ui: &mut Ui, target: &FloatTarget, members: &[PanelI
                     set_panel_open(app, *m, false);
                 }
             }
+            pin_button(app, ui, active);
             let (icon, tip) = if folded { ("chevron-down", "Unfold") } else { ("chevron-up", "Fold") };
             if icons::button(ui, icon, 22.0, false, tip).clicked() {
                 fold(app, target, !folded);
@@ -657,7 +678,7 @@ fn title_row(app: &mut App, ui: &mut Ui, target: &FloatTarget, members: &[PanelI
         match target {
             FloatTarget::Panel(id) => begin_drag(app, *id, p, p - head.min + vec2(12.0, 12.0)),
             FloatTarget::Group(key) => {
-                if let Some(g) = app.layout.groups.get(key) {
+                if let Some(g) = app.layout.groups.get(key).filter(|_| !app.layout.group_pinned(key)) {
                     app.dock.group_drag = Some((key.clone(), p - pos2(g.x, g.y)));
                 }
             }
@@ -683,6 +704,10 @@ fn fold(app: &mut App, target: &FloatTarget, on: bool) {
 /// Resize grips along the window's border (drawn inside its own area, so
 /// they never cover the window's controls).
 fn resize_grips(app: &mut App, ui: &mut Ui, target: &FloatTarget, rect: Rect, members: &[PanelId], view: Rect) {
+    // A pinned panel can't be resized: its grips hide.
+    if members.iter().any(|m| app.layout.is_pinned(*m)) {
+        return;
+    }
     let height = members.iter().all(|m| m.float_resize().height);
     let min = members.iter().fold(Vec2::ZERO, |a, m| a.max(m.float_resize().min)).max(if members.len() > 1 {
         vec2(200.0, 160.0)
@@ -758,6 +783,9 @@ fn apply_rect(app: &mut App, target: &FloatTarget, r: Rect, height: bool) {
 
 /// Start moving a panel: it floats under the pointer from now on.
 pub fn begin_drag(app: &mut App, id: PanelId, pointer: Pos2, grab: Vec2) {
+    if app.layout.is_pinned(id) {
+        return;
+    }
     let at = pointer - grab;
     if matches!(app.layout.placement(id), Placement::Group { .. }) {
         app.layout.leave_group(id);

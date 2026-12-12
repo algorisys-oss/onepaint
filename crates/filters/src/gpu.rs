@@ -41,7 +41,8 @@ pub fn gpu_adjust(kind: Kind, p: &Params, frame: Frame) -> Option<GpuAdjust> {
             1
         }
         Kind::HueSaturation => {
-            put(0, &[p.hue.unwrap_or(0.0), p.saturation.unwrap_or(0.0), p.brightness.unwrap_or(0.0)]);
+            let mix = if p.hs_mix_light == Some(true) { 1.0 } else { 0.0 };
+            put(0, &[p.hue.unwrap_or(0.0), p.saturation.unwrap_or(0.0), p.brightness.unwrap_or(0.0), mix]);
             2
         }
         Kind::BlackWhite => {
@@ -204,7 +205,7 @@ pub fn gpu_adjust(kind: Kind, p: &Params, frame: Frame) -> Option<GpuAdjust> {
             let a = p.pattern_angle.unwrap_or(0.0).to_radians();
             let off = [p.pattern_off_x.unwrap_or(0.0) * w, p.pattern_off_y.unwrap_or(0.0) * h];
             put(0, &[tile.w as f32, tile.h as f32, scale, 0.0, off[0], off[1], a.cos(), a.sin()]);
-            table = Some(tile.data.chunks_exact(4).map(|px| [0, 1, 2, 3].map(|k| px[k] as f32 / 255.0)).collect());
+            table = Some(tile.data.as_chunks::<4>().0.iter().map(|px| [0, 1, 2, 3].map(|k| px[k] as f32 / 255.0)).collect());
             18
         }
         _ => return None,

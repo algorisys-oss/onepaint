@@ -24,7 +24,7 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] brush
 - [x] eraser
 - [x] fill (flood fill) (tolerance, grow, confined to the selection, alpha lock)
-- [x] eyedropper (the tool, Alt-click and Alt-drag sample the composite; touch-and-hold comes with gestures)
+- [x] eyedropper (the tool, Alt-click and Alt-drag sample the composite, a point or a 3×3 / 5×5 / 11×11 average, happypaint v0.240.4; touch-and-hold comes with gestures)
 - [x] move/transform (scale, rotate, warp, quad homography)
 - [x] pan (the Pan button, H, space-drag, middle-drag, two-finger scroll)
 - [x] smudge
@@ -32,7 +32,7 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] gradient, with output to pixels or a fill layer (5 shapes, colour→clear or →BG, reverse, selection-aware)
 - [x] liquify (push, twirl left/right, pinch, expand, reconstruct)
 - [x] text (create, edit, move, style, wrap, outline, background, rasterise)
-- [x] pen: path layers (stroke/fill), anchor/handle editing, path menu (selection, fill, stroke with simulated pressure, mask, free transform, rasterize); Move keeps path layers vector under any affine map and text layers under rotate + uniform scale
+- [x] pen: path layers (stroke/fill; a stroke keeps the brush it was drawn with, happypaint v0.241.26), anchor/handle editing, path menu (selection, fill, stroke with simulated pressure, mask, free transform, rasterize); Move keeps path layers vector under any affine map and text layers under rotate + uniform scale
 - [x] shape (line, rect, ellipse and 3–12-sided polygon, stroked with the brush, optional fill)
 - [x] panel (comic panels): draw a frame, cut along a line, drag corners to reshape and frame lines to move, with live gutter and border width
 - [x] select-rect
@@ -74,7 +74,7 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] Clipping masks (clip families)
 - [x] Alpha lock
 - [x] Off-canvas pixel overflow (transforms keep off-canvas content; saved as the `overflow` chunk)
-- [x] Text layers: multiple rich-text objects and balloons, vector until baked (per-run bold, italic, underline, strikethrough, size, font and colour on a selection; spec 28)
+- [x] Text layers: multiple rich-text objects and balloons, vector until baked (per-run bold, italic, underline, strikethrough, size, font and colour on a selection; spec 28); the app's seven bundled fonts and a drawing's own fonts (happypaint v0.241.27)
 - [x] Vector path layers, plus path ops
 - [x] Adjustment layers and fill layers (colour, fill and spatial kinds all composite live)
 - [x] Per-layer smart-filter stacks (add from any filter, toggle, edit, remove, bake; cached; exported)
@@ -113,7 +113,7 @@ screentone are added as live layers.
 - [x] color-to-alpha, replace-color, selective-color (pipette samples the target from the canvas; Selective Colour+ ranges can be added and removed)
 - [x] radial-blur, tilt-shift, iris-blur, field-blur, spin-blur, with on-canvas handles (centres, the focus band, the ellipse, pins; spec 60)
 - [x] **Distort:** twirl, pinch, ripple, polar-coordinates (centre and reach handles; spec 60)
-- [x] **Stylize:** bloom, chromatic-aberration, halftone, tone, glitch, mosaic, crystallize, emboss, oil-paint, wind, line-art (Sobel/XDoG)
+- [x] **Stylize:** bloom, chromatic-aberration, halftone, tone, glitch (direction, bands, colour split, shuffle; happypaint v0.241.1), mosaic, crystallize, emboss, oil-paint, wind, line-art (Sobel/XDoG)
 - [x] **Render:** light-rays, lens-flare, clouds, fog, smoke, nebula, starfield, lightning (centre handles for light rays and lens flare; the lightning raster replaces Canvas2D)
 - [x] **Fill:** gradient-fill, solid-fill, pattern-fill (built-ins and imported image tiles, stored as PNG data URLs fit within 512 px)
 - [x] Smart-filter stacks (`layer.filters`)
@@ -137,6 +137,7 @@ screentone are added as live layers.
 - [x] Rulers, guide lines (drag from rulers, edit/swing/delete, snapping, undo) and measure
 - [x] Quick-shape: hold to straighten a stroke into a line, ellipse or polygon; the pen still down then reshapes it (a line's end follows, a closed shape scales and turns; Shift locks 45° / 15°, at once even under a still pen; happypaint v0.211.5–6)
 - [x] Speed lines (focus and speed lines as editable path layers, matching happypaint's geometry)
+- [x] Mirror the view left–right (Shift+H) or top–bottom (Shift+V); the drawing is untouched (happypaint v0.241.0)
 - [x] Reference window (image or canvas snapshot, pan/zoom, live colour pick; Alt+R)
 - [x] Multi-document tabs (New/Open add a tab unless the current drawing is blank; Ctrl+Alt+arrows switch; closing asks when unsaved)
 
@@ -177,7 +178,7 @@ screentone are added as live layers.
 - [x] TIFF CMYK export
 
 ## Files
-- [x] `.happypaint` v9–v11: read and write (v1–v11 read; written as v9, v10 with exact float tiles for 16/32-bit drawings, v11 with tiled impasto relief; size budgets; one bad tile costs only that tile; chunk CRCs, the HPCK manifest trailer and must-understand header flags; happypaint v0.205.2–v0.211.4)
+- [x] `.happypaint` generations 1–12: read and write (written as generation 12 with a header CRC, `requires` features, off-canvas tiles, the full-size picture, kept PSD records and assets, and a refusal of later onepaint files, happypaint v0.241.22–29; before that v9, v10 with exact float tiles for 16/32-bit drawings, v11 with tiled impasto relief; size budgets; one bad tile costs only that tile; chunk CRCs, the HPCK manifest trailer and must-understand header flags; happypaint v0.205.2–v0.211.4)
 - [x] Autosave and the gallery (crash-recovery autosave when you pause, every 2–15 minutes or Manual, re-encoding only changed tiles; a gallery of recent drawings with thumbnails, shown at launch; happypaint v0.205.0)
 - [x] Memory estimates: per-layer cost and layers that fit in New Canvas, memory held in Document Properties, a one-time notice past the budget (half the RAM; happypaint v0.208.1); the saved file's size and the recovery copy's in Document Properties (v0.208.2)
 - [x] Brush library: Recent brushes per tool, foldable sections, actions above the list (happypaint v0.205.1)

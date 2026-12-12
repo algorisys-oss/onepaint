@@ -174,7 +174,7 @@ impl StylesPass {
             .iter()
             .flat_map(|(id, _)| {
                 let t = onepaint_filters::pattern::pattern_pixels(id, [1.0; 3], [0.0; 3]);
-                t.data.chunks_exact(4).map(|p| p[0] as f32 / 255.0).collect::<Vec<_>>()
+                t.data.as_chunks::<4>().0.iter().map(|p| p[0] as f32 / 255.0).collect::<Vec<_>>()
             })
             .collect();
         let patterns = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -17,13 +17,13 @@ fn decodes_png_exactly() {
 #[test]
 fn decodes_jpeg_approximately() {
     let rgba = gradient(64, 48);
-    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
     let jpg = encode_jpeg_rgb8(64, 48, &rgb, 95).unwrap();
     let img = decode_image(&jpg).unwrap();
     assert_eq!((img.width, img.height), (64, 48));
     let err: f64 = img.rgba.iter().zip(&rgba).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>() / rgba.len() as f64;
     assert!(err < 3.0, "mean error {err}");
-    assert!(img.rgba.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(img.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
 
 #[test]

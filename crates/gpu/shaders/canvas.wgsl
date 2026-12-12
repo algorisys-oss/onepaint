@@ -28,6 +28,7 @@ struct Uniforms {
     lo: vec4<f32>,
     hi: vec4<f32>,
     // Spec 50: x = 1 when the composite holds premultiplied sRGB values.
+    // y, z = 1 when the view is mirrored left–right, top–bottom.
     space: vec4<f32>,
 };
 
@@ -61,7 +62,8 @@ fn to_doc(px: vec2<f32>) -> vec2<f32> {
     let q = px - u.origin - u.size * 0.5 - u.offset;
     let c = cos(u.rotation);
     let s = sin(u.rotation);
-    return vec2<f32>(q.x * c + q.y * s, -q.x * s + q.y * c) / u.scale + u.doc_size * 0.5;
+    let flip = select(vec2<f32>(1.0), vec2<f32>(-1.0), u.space.yz > vec2<f32>(0.5));
+    return flip * vec2<f32>(q.x * c + q.y * s, -q.x * s + q.y * c) / u.scale + u.doc_size * 0.5;
 }
 
 // Texel `p` (document pixels at `level`, clamped to the document) of the

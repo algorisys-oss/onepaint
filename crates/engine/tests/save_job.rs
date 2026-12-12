@@ -50,3 +50,34 @@ fn a_save_job_is_send() {
     fn send<T: Send + 'static>() {}
     send::<SaveJob>();
 }
+
+/// happypaint v0.241.28: a save carries the drawing as a full-size PNG,
+/// unless the setting is off.
+#[test]
+fn a_save_carries_the_full_size_picture_unless_turned_off() {
+    let mut s = painted();
+    let bytes = s.save_happypaint().unwrap();
+    let pic = onepaint_formats::read_saved_picture(&bytes).unwrap();
+    assert_eq!((pic.width, pic.height), (600, 400));
+    let (w, h, rgba) = onepaint_formats::decode_png_rgba8(&pic.png).unwrap();
+    assert_eq!((w, h), (600, 400));
+    let at = |x: usize, y: usize| &rgba[(y * 600 + x) * 4..(y * 600 + x) * 4 + 4];
+    assert!(at(100, 100)[0] > 200 && at(100, 100)[2] < 60, "the red fill: {:?}", at(100, 100));
+    assert_eq!(at(500, 300), &[255, 255, 255, 255], "the white background");
+
+    s.set_preferences(Preferences { save_picture: false, ..Default::default() });
+    let bytes = s.save_happypaint().unwrap();
+    assert_eq!(onepaint_formats::read_saved_picture(&bytes), None);
+}
+
+/// happypaint v0.241.23: a later onepaint's file is refused, a happypaint
+/// one is not.
+#[test]
+fn a_file_from_a_later_onepaint_is_refused() {
+    let d = onepaint_doc::Document::new(8, 8, None);
+    let later = onepaint_formats::write_happypaint(&d, None, "999.0.0").unwrap();
+    let e = decode_happypaint(&later, &Progress::default()).err().unwrap().to_string();
+    assert!(e.contains("newer version of onepaint (v999.0.0)"), "{e}");
+    let same = onepaint_formats::write_happypaint(&d, None, APP_VERSION).unwrap();
+    assert!(decode_happypaint(&same, &Progress::default()).is_ok());
+}

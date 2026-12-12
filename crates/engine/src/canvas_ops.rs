@@ -10,6 +10,9 @@ pub(crate) struct DocShape {
     pub root: Vec<Node>,
     pub active: NodeId,
     pub saved: Vec<SavedSelection>,
+    /// Guide lines move with the artwork, in the same undo step (happypaint
+    /// v0.228.2).
+    pub guide_lines: Vec<guides::GuideLine>,
 }
 
 fn map_layers(nodes: &mut [Node], f: &mut impl FnMut(&mut Layer)) {
@@ -29,6 +32,7 @@ impl Session {
             root: self.doc.root.clone(),
             active: self.active.clone(),
             saved: self.saved.clone(),
+            guide_lines: self.guides.lines.clone(),
         }
     }
 
@@ -38,6 +42,7 @@ impl Session {
         self.doc.root = s.root;
         self.active = s.active;
         self.saved = s.saved;
+        self.guides.lines = s.guide_lines;
         self.set_selection_raw(None);
         self.events.push(Event::DocumentReplaced);
         self.events.push(Event::LayersChanged);
@@ -50,6 +55,14 @@ impl Session {
         self.apply_shape(after);
         self.doc.touch();
         self.history_changed();
+    }
+
+    /// Move the guide lines with the artwork. Guides that end up off the
+    /// canvas are kept (undo restores them anyway).
+    fn reframe_guides(&mut self, sx: f64, sy: f64, dx: f64, dy: f64) {
+        for g in &mut self.guides.lines {
+            *g = g.reframed(sx, sy, dx, dy);
+        }
     }
 
     /// Crop or extend at 1:1; content moves by (dx, dy). New mask area is white.
@@ -78,6 +91,7 @@ impl Session {
             }
         });
         self.shift_saved(width, height, dx, dy);
+        self.reframe_guides(1.0, 1.0, dx as f64, dy as f64);
         self.doc.width = width;
         self.doc.height = height;
         self.record_shape(before);
@@ -106,6 +120,7 @@ impl Session {
             }
         });
         self.resample_saved(width, height);
+        self.reframe_guides(sx, sy, 0.0, 0.0);
         self.doc.width = width;
         self.doc.height = height;
         self.record_shape(before);

@@ -134,7 +134,7 @@ fn layer_content(l: &Layer, tx: i32, ty: i32, ov: Option<&StrokeOverlay>, frame:
     match vector_cover(l, tx, ty) {
         Some(vmask::Cover::Empty) => return None,
         Some(vmask::Cover::Partial(v)) => {
-            for (i, p) in buf.chunks_exact_mut(4).enumerate() {
+            for (i, p) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let k = v.get(i % TILE as usize, i / TILE as usize)[0];
                 p.iter_mut().for_each(|c| *c *= k);
             }
@@ -250,7 +250,7 @@ fn draw_clipped(fam: &mut [f32], riders: &[Node], tx: i32, ty: i32, ov: Option<&
 /// a · opacity)` (happypaint `compositor.ts` KNOCKOUT_FS).
 fn knockout(target: &mut Buf, l: &Layer, reveal: Option<&[f32]>, tx: i32, ty: i32, ov: Option<&StrokeOverlay>, frame: Frame) {
     let Some(cov) = layer_content(l, tx, ty, ov, frame) else { return };
-    for (i, p) in target.chunks_exact_mut(4).enumerate() {
+    for (i, p) in target.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let k = cov[i * 4 + 3] * l.opacity;
         if k <= 0.0 {
             continue;
@@ -330,7 +330,7 @@ fn composite_nodes(nodes: &[Node], tx: i32, ty: i32, target: &mut Buf, ov: Optio
                     }
                     // A panel's frame clips the group before its riders go on (C:1540-1548).
                     if let Some(TileCoverage::Partial(cov)) = &clip {
-                        for (p, k) in buf.chunks_exact_mut(4).zip(cov) {
+                        for (p, k) in buf.as_chunks_mut::<4>().0.iter_mut().zip(cov) {
                             p.iter_mut().for_each(|v| *v *= k);
                         }
                     }
@@ -510,7 +510,7 @@ fn pegged(children: &[Node], peg: [f32; 4], tx: i32, ty: i32, ov: Option<&Stroke
 /// Onion ghost tint (compositor.ts:200): `rgb = mix(rgb, tint·a, .65)`, premultiplied.
 fn ghost_tint(buf: &mut [f32], g: &onepaint_doc::Group) {
     let Some(t) = g.extra.get(GHOST_TINT_KEY).and_then(|v| serde_json::from_value::<[f32; 3]>(v.clone()).ok()) else { return };
-    for p in buf.chunks_exact_mut(4) {
+    for p in buf.as_chunks_mut::<4>().0.iter_mut() {
         for c in 0..3 {
             p[c] += (t[c] * p[3] - p[c]) * 0.65;
         }

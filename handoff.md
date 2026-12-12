@@ -1,6 +1,20 @@
 # Handoff
 
-Last updated 2026-11-30. Read this first when picking the work back up.
+Last updated 2026-12-12. Read this first when picking the work back up.
+
+Current run (2026-12-12, happypaint v0.215.0 → v0.241.32): the list is in
+`docs/parity-delta-2026-12-12.md`. The user asked for the file-format items
+(section A) first, then the rest in order. Tick items there as they land.
+Done and committed: items 1–18, plus item 20's render-compat test
+(`crates/engine/tests/render_compat.rs`, happypaint's own fixtures: 9 of 10
+match; impasto is ignored as a known relief-lighting gap) and the ui_kit
+`eval_expr` parser for item 19. Rust 1.100's clippy added
+`chunks_exact_to_as_chunks`; all 81 call sites moved to `as_chunks`.
+Next: item 19 (Pro workspace, typed transform values with arithmetic,
+Navigator and Undo History, which needs named undo steps: label the top
+history step from the Command in `execute`), item 20's rest (impasto gap,
+book fixture, diagnostic report), item 21, then section C (vector
+subsystem, own spec).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

@@ -17,6 +17,7 @@ fn square(x0: f64, y0: f64, x1: f64, y1: f64, stroke: bool, fill: bool) -> PathS
             color: [1.0, 0.0, 0.0],
             opacity: 1.0,
             seed: Some(7),
+            brush: None,
         }),
         fill: fill.then_some(PathFill { color: [0.0, 0.0, 1.0], opacity: 1.0 }),
     }
@@ -40,7 +41,13 @@ fn a_path_layer_renders_and_round_trips() {
     let bytes = s.save_happypaint().unwrap();
     let mut t = Session::new(8, 8, None);
     t.open_happypaint(&bytes).unwrap();
-    assert_eq!(t.paths(&id), vec![square(20.0, 20.0, 80.0, 70.0, true, true)]);
+    // Opening freezes a copy of the brush onto a stroke saved without one
+    // (happypaint v0.241.26), so a later change to the preset can't restyle it.
+    let mut back = t.paths(&id);
+    let st = back[0].stroke.as_mut().unwrap();
+    assert_eq!(st.brush.as_ref().and_then(|b| b.get("tipId")), Some(&serde_json::json!("round")));
+    st.brush = None;
+    assert_eq!(back, vec![square(20.0, 20.0, 80.0, 70.0, true, true)]);
 }
 
 #[test]

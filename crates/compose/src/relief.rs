@@ -115,7 +115,7 @@ mod tests {
         assert!(lit > dark + 0.05, "lit {lit}, dark {dark}");
         assert_eq!(top, 0.5, "flat canvas away from the ridge");
         // Alpha is never changed.
-        assert!(b.chunks_exact(4).all(|p| p[3] == 1.0));
+        assert!(b.as_chunks::<4>().0.iter().all(|p| p[3] == 1.0));
     }
 
     #[test]

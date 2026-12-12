@@ -172,7 +172,10 @@ pub fn default_params(k: Kind) -> Params {
     let mut p = Params::default();
     match k {
         Kind::BrightnessContrast => (p.brightness, p.contrast) = (Some(0.0), Some(0.0)),
-        Kind::HueSaturation => (p.hue, p.saturation, p.brightness) = (Some(0.0), Some(0.0), Some(0.0)),
+        Kind::HueSaturation => {
+            (p.hue, p.saturation, p.brightness) = (Some(0.0), Some(0.0), Some(0.0));
+            p.hs_mix_light = Some(true);
+        }
         Kind::BlackWhite => {
             p.amount = Some(1.0);
             let [r, y, g, c, b, m] = BW_DEFAULT_WEIGHTS;
@@ -404,7 +407,9 @@ pub fn is_identity(k: Kind, p: &Params) -> bool {
         }
         Kind::GaussianBlur | Kind::OilPaint | Kind::TiltShift | Kind::IrisBlur => le0(p.radius),
         Kind::MotionBlur => le0(p.distance),
-        Kind::Sharpen | Kind::Noise | Kind::Bloom | Kind::ChromaticAberration | Kind::Glitch | Kind::LightRays => le0(p.amount),
+        Kind::Sharpen | Kind::Noise | Kind::Bloom | Kind::ChromaticAberration | Kind::LightRays => le0(p.amount),
+        // A colour split alone still changes the picture (happypaint v0.241.1).
+        Kind::Glitch => le0(p.amount) && le0(p.glitch_split),
         Kind::RadialBlur | Kind::Pinch => z(p.amount),
         Kind::Twirl => z(p.angle),
         Kind::Ripple => le0(p.amplitude),

@@ -166,7 +166,7 @@ fn blur_and_sharpen() {
     let i = (15 * w + 20) * 4;
     dot[i..i + 4].copy_from_slice(&[1.0, 1.0, 1.0, 1.0]);
     let b = apply_spatial(Kind::GaussianBlur, &Params { radius: Some(4.0), ..Default::default() }, &dot, w, h);
-    let total: f32 = b.chunks_exact(4).map(|p| p[3]).sum();
+    let total: f32 = b.as_chunks::<4>().0.iter().map(|p| p[3]).sum();
     assert!(near(total, 1.0, 1e-3), "{total}");
     assert!(b[i + 3] < 0.5 && b[i + 3] > 0.0);
     let m = apply_spatial(Kind::MotionBlur, &Params { distance: Some(6.0), angle: Some(0.0), ..Default::default() }, &dot, w, h);

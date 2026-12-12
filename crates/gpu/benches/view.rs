@@ -56,6 +56,7 @@ fn document() -> Document {
 
 fn view(scale: f32, offset: [f32; 2], rotation: f32) -> ViewParams {
     ViewParams {
+        flip: [false; 2],
         origin: [0.0, 0.0],
         size: [VIEW[0] as f32, VIEW[1] as f32],
         offset,

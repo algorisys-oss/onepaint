@@ -54,7 +54,7 @@ pub fn rasterize_coverage(contours: &[Vec<Pt>], x0: i32, y0: i32, w: u32, h: u32
                 continue;
             }
             xs.sort_by(f64::total_cmp);
-            for pair in xs.chunks_exact(2) {
+            for pair in xs.as_chunks::<2>().0.iter() {
                 let sx = (bx0 as f64).max(pair[0]);
                 let ex = (bx1 as f64 + 1.0).min(pair[1]);
                 if ex <= sx {

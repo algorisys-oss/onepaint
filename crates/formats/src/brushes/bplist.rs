@@ -138,7 +138,7 @@ impl Parser<'_> {
             }
             0x6 => {
                 let n = len()?;
-                let units: Vec<u16> = bytes(p, n * 2)?.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                let units: Vec<u16> = bytes(p, n * 2)?.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
                 Plist::String(String::from_utf16_lossy(&units))
             }
             0x8 => Plist::Uid(self.uint(p, n + 1)?),

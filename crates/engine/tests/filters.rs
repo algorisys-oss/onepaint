@@ -130,10 +130,12 @@ fn cancelling_a_generator_restores_the_tree() {
     s.execute(Command::BeginFilter { kind: "starfield".into() }).unwrap();
     s.execute(Command::CancelFilter).unwrap();
     assert_eq!((layer_count(&s), s.history_len(), s.active()), (layers, n, src.as_str()));
-    // Undo while previewing also abandons it.
+    // Undo while previewing, with no settings to step back, also abandons it
+    // (and then undoes the document: here the red fill).
     s.execute(Command::BeginFilter { kind: "lightning".into() }).unwrap();
     s.execute(Command::Undo).unwrap();
     assert_eq!((layer_count(&s), s.active()), (layers, src.as_str()));
+    assert!(!s.filter_active());
 }
 
 #[test]
@@ -283,7 +285,7 @@ fn a_lone_twirl_layer_runs_live_on_the_gpu_path() {
     assert!(cpu.is_empty(), "no tile falls back: {cpu:?}");
     assert!(progs.iter().any(|p| op_contents(&p.ops).any(|c| c.spatial.as_ref().is_some_and(|s| s.whole.is_some()))));
     // The stroke in progress shows through the twirl somewhere: not all white.
-    let dark = progs.iter().any(|p| run(p).chunks_exact(4).any(|px| px[0] < 0.9));
+    let dark = progs.iter().any(|p| run(p).as_chunks::<4>().0.iter().any(|px| px[0] < 0.9));
     assert!(dark, "the stroke shows, twirled");
     // A whole-canvas layer is live only on its own.
     s.stroke_end();
@@ -307,4 +309,74 @@ fn tilt_shift_runs_live_only_in_documents_up_to_2048_square() {
         let spatial = progs.iter().any(|p| op_contents(&p.ops).any(|c| c.spatial.is_some()));
         assert_eq!(spatial, live, "{w}×{h}");
     }
+}
+
+/// Brightness on the panel's params, as a slider edits them.
+fn bright(b: f32) -> Params {
+    Params { brightness: Some(b), ..default_params(Kind::BrightnessContrast) }
+}
+
+/// happypaint v0.215.12: with a panel open, Undo steps back its settings (one
+/// slider drag is one step) and Redo puts them back; with none left, Undo
+/// closes the panel, the layer goes back as it was, and the document undoes.
+#[test]
+fn undo_steps_the_open_panel_then_closes_it() {
+    let mut s = red_session();
+    let n = s.history_len();
+    s.execute(Command::BeginFilter { kind: "brightness-contrast".into() }).unwrap();
+    // A drag on Brightness: many updates, one step.
+    for b in [-0.1, -0.2, -0.3] {
+        s.execute(Command::UpdateFilter { params: bright(b) }).unwrap();
+    }
+    // Then Contrast: a second step.
+    s.execute(Command::UpdateFilter { params: Params { contrast: Some(0.5), ..bright(-0.3) } }).unwrap();
+    assert!(s.can_undo() && !s.can_redo());
+    s.execute(Command::Undo).unwrap();
+    assert!(s.filter_active());
+    assert_eq!(s.filter_state().unwrap().1, &bright(-0.3), "the contrast step is undone");
+    assert!(s.can_redo());
+    s.execute(Command::Redo).unwrap();
+    assert_eq!(s.filter_state().unwrap().1.contrast, Some(0.5));
+    s.execute(Command::Undo).unwrap();
+    s.execute(Command::Undo).unwrap();
+    assert_eq!(s.filter_state().unwrap().1, &default_params(Kind::BrightnessContrast), "the whole drag in one step");
+    assert_eq!(s.history_len(), n, "nothing recorded yet");
+    // Nothing left: close the panel, restore the layer, undo the fill.
+    s.execute(Command::Undo).unwrap();
+    assert!(!s.filter_active());
+    assert!(s.can_redo(), "the document undid a step too");
+    // A new edit after an undo drops the redo.
+    s.execute(Command::Redo).unwrap();
+    s.execute(Command::BeginFilter { kind: "brightness-contrast".into() }).unwrap();
+    s.execute(Command::UpdateFilter { params: bright(-0.5) }).unwrap();
+    s.execute(Command::Undo).unwrap();
+    s.execute(Command::UpdateFilter { params: Params { contrast: Some(0.2), ..Default::default() } }).unwrap();
+    assert!(!s.can_redo());
+}
+
+/// happypaint v0.215.12: selecting another layer moves the preview there with
+/// the same settings; the old layer goes back exactly as it was.
+#[test]
+fn selecting_another_layer_moves_the_preview() {
+    let mut s = red_session();
+    let first = s.active().to_string();
+    s.execute(Command::AddLayer).unwrap();
+    s.execute(Command::SetColor { rgba: Rgba::new(0.0, 0.0, 1.0, 1.0) }).unwrap();
+    s.execute(Command::SelectAll).unwrap();
+    s.execute(Command::FillSelection).unwrap();
+    s.execute(Command::Deselect).unwrap();
+    let second = s.active().to_string();
+    let n = s.history_len();
+    s.execute(Command::BeginFilter { kind: "invert".into() }).unwrap();
+    s.execute(Command::UpdateFilter { params: Params::default() }).unwrap();
+    assert!(layer_px(&s, 3, 3)[0] > 0.99, "blue inverts to yellow");
+    s.execute(Command::SetActiveLayer { id: first.clone() }).unwrap();
+    assert!(s.filter_active(), "still previewing");
+    assert_eq!(s.active(), first);
+    assert!(layer_px(&s, 3, 3)[0] < 1e-3, "red inverts to cyan");
+    let blue = s.doc().layer(&second).unwrap().pixels.get(3, 3);
+    assert!(blue[2] > 0.99 && blue[0] < 1e-3, "the old layer is back as it was: {blue:?}");
+    assert_eq!(s.history_len(), n, "nothing baked until Apply");
+    s.execute(Command::CommitFilter).unwrap();
+    assert_eq!(s.history_len(), n + 1);
 }

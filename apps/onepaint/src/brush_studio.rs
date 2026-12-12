@@ -50,7 +50,7 @@ impl Studio {
     #[cfg(test)]
     pub fn pad_ink(&self) -> f32 {
         let [w, h] = self.pad_size;
-        self.pad.read_rect(PxRect::new(0, 0, w as i32, h as i32)).chunks_exact(4).map(|p| p[3]).sum()
+        self.pad.read_rect(PxRect::new(0, 0, w as i32, h as i32)).as_chunks::<4>().0.iter().map(|p| p[3]).sum()
     }
 
     /// Paint a sample scribble on the pad (scripted visual checks).

@@ -48,9 +48,11 @@ pub fn read_happypaint_rec(bytes: &[u8]) -> Result<HappyRecording, FormatError> 
     if let Some(nodes) = manifest.get("nodes").and_then(Value::as_array) {
         check_nodes(nodes, "recording")?;
     }
+    let mut src = crate::HappySource::default();
     for n in manifest.get("nodes").and_then(Value::as_array).into_iter().flatten() {
-        doc.root.push(read_node(n, chunks, bounds, &crate::Progress::default(), doc.space())?);
+        doc.root.push(read_node(n, chunks, bounds, &crate::Progress::default(), doc.space(), &mut src)?);
     }
+    doc.source = Some(std::sync::Arc::new(src));
     let commands = manifest
         .get("commands")
         .and_then(Value::as_array)

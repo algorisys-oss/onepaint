@@ -658,7 +658,7 @@ pub fn read_psd_with(bytes: &[u8], progress: &crate::Progress) -> Result<Documen
                 let ranges = c.take(br)?;
                 let blend_if = (rgb_mode && br >= 8).then(|| {
                     let mut b = onepaint_doc::BlendIf::default();
-                    for (i, ch) in ranges.chunks_exact(8).take(4).enumerate() {
+                    for (i, ch) in ranges.as_chunks::<8>().0.iter().take(4).enumerate() {
                         b.0[i].src.copy_from_slice(&ch[..4]);
                         b.0[i].dst.copy_from_slice(&ch[4..]);
                     }

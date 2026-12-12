@@ -406,7 +406,14 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         let pts = [[w * 0.3, h * 0.35], [w * 0.5, h * 0.2], [w * 0.7, h * 0.4], [w * 0.55, h * 0.7], [w * 0.35, h * 0.6]];
         let spec = PathSpec {
             subpaths: vec![Subpath { anchors: catmull_rom_anchors(&pts, true), closed: true }],
-            stroke: Some(PathStroke { brush_id: "comic-inker".into(), size: 14.0, color: [0.1, 0.1, 0.12], opacity: 1.0, seed: Some(9) }),
+            stroke: Some(PathStroke {
+                brush_id: "comic-inker".into(),
+                size: 14.0,
+                color: [0.1, 0.1, 0.12],
+                opacity: 1.0,
+                seed: Some(9),
+                brush: None,
+            }),
             fill: Some(PathFill { color: [0.3, 0.55, 1.0], opacity: 0.6 }),
         };
         let _ = app.session.execute(Command::CreatePathLayer { spec: Box::new(spec) });

@@ -97,7 +97,7 @@ pub fn render_paths(specs: &[PathSpec], w: u32, h: u32, space: onepaint_color::S
             }
         }
         let Some(st) = &spec.stroke else { continue };
-        let mut brush = onepaint_brush::preset(&st.brush_id).unwrap_or_else(|| onepaint_brush::presets().remove(0));
+        let mut brush = crate::path_brush::brush_for(st);
         brush.size = st.size;
         brush.opacity = 1.0;
         brush.smoothing = 0.0;
@@ -108,7 +108,10 @@ pub fn render_paths(specs: &[PathSpec], w: u32, h: u32, space: onepaint_color::S
             if poly.len() < 2 {
                 continue;
             }
-            let mut eng = StrokeEngine::new(brush.clone(), [lin[0], lin[1], lin[2]], st.seed.unwrap_or(PATH_DEFAULT_SEED));
+            // A closed subpath has no ends to taper: a tapering nib notched
+            // it where it starts and ends (happypaint v0.217.1).
+            let b = if sub.closed { onepaint_brush::BrushPreset { taper: None, ..brush.clone() } } else { brush.clone() };
+            let mut eng = StrokeEngine::new(b, [lin[0], lin[1], lin[2]], st.seed.unwrap_or(PATH_DEFAULT_SEED));
             eng.set_space(space);
             let pt = |p: [f64; 2]| StrokePoint { x: p[0], y: p[1], pressure: 1.0, ..Default::default() };
             let mut dabs = eng.begin(pt(poly[0]));

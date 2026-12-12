@@ -91,7 +91,7 @@ impl Session {
         let l = self.doc.layer(id).ok_or_else(|| EngineError::NoSuchLayer(id.into()))?;
         let doc = self.doc.bounds();
         let px = l.pixels.read_rect(doc);
-        let alpha: Vec<f32> = px.chunks_exact(4).map(|p| p[3]).collect();
+        let alpha: Vec<f32> = px.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
         let Some(field) = height::bevel_field(&alpha, doc.w as usize, doc.h as usize, o) else { return Ok(false) };
         self.replace_height(id, Some(height::field_to_surface(&field, doc)));
         Ok(true)

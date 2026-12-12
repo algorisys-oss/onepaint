@@ -222,8 +222,8 @@ mod tests {
         let mut buf = [0.6f32, 0.6, 0.6, 1.0].repeat((TILE * TILE) as usize);
         shade_tile(&mut buf, &tex, 0.8, 0, 0, onepaint_color::Space::Linear);
         // Flecks shift the hue (the fleck colour isn't grey), and nothing passes alpha.
-        assert!(buf.chunks_exact(4).any(|p| (p[0] - p[2]).abs() > 1e-3), "flecks colour the sheet");
-        assert!(buf.chunks_exact(4).all(|p| p[..3].iter().all(|v| *v <= p[3])));
+        assert!(buf.as_chunks::<4>().0.iter().any(|p| (p[0] - p[2]).abs() > 1e-3), "flecks colour the sheet");
+        assert!(buf.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|v| *v <= p[3])));
         let mut opaque_white = [1.0f32; 4].repeat((TILE * TILE) as usize);
         shade_tile(&mut opaque_white, &tex, 0.8, 0, 0, onepaint_color::Space::Linear);
         assert!(opaque_white.iter().all(|v| *v <= 1.0));
@@ -234,10 +234,10 @@ mod tests {
         let tex = PaperTexture::new(&rough(), 300.0).unwrap();
         let mut buf = [0.8f32, 0.8, 0.8, 1.0].repeat((TILE * TILE) as usize);
         shade_tile(&mut buf, &tex, 0.85, 0, 0, onepaint_color::Space::Linear);
-        let rs: Vec<f32> = buf.chunks_exact(4).map(|p| p[0]).collect();
+        let rs: Vec<f32> = buf.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
         let (lo, hi) = rs.iter().fold((1.0f32, 0.0f32), |(l, h), &v| (l.min(v), h.max(v)));
         assert!(hi <= 0.8 + 1e-6 && lo < 0.75 && lo > 0.3, "darken only, a few %: {lo}..{hi}");
-        assert!(buf.chunks_exact(4).all(|p| p[3] == 1.0));
+        assert!(buf.as_chunks::<4>().0.iter().all(|p| p[3] == 1.0));
         // Transparent pixels stay transparent.
         let mut clear = vec![0.0f32; (TILE * TILE * 4) as usize];
         shade_tile(&mut clear, &tex, 0.85, 0, 0, onepaint_color::Space::Linear);

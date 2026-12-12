@@ -183,8 +183,15 @@ impl Prepared {
                 let mut h = rgb2hsv(w.map(c01));
                 h[0] = (h[0] + p.hue.unwrap_or(0.0) / 360.0).rem_euclid(1.0);
                 h[1] = c01(h[1] * (1.0 + p.saturation.unwrap_or(0.0)));
-                h[2] = c01(h[2] * (1.0 + p.brightness.unwrap_or(0.0)));
-                hsv2rgb(h)
+                let v = p.brightness.unwrap_or(0.0);
+                if p.hs_mix_light == Some(true) {
+                    // Photoshop's Lightness: toward white above 0, black below.
+                    let o = hsv2rgb(h);
+                    if v >= 0.0 { o.map(|c| c + (1.0 - c) * v) } else { o.map(|c| c * (1.0 + v)) }
+                } else {
+                    h[2] = c01(h[2] * (1.0 + v));
+                    hsv2rgb(h)
+                }
             }
             Kind::BlackWhite => colour::black_white(w.map(c01), p),
             Kind::Invert => w.map(|v| c01(1.0 - v)),

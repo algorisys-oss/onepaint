@@ -170,16 +170,16 @@ impl Tile {
 
     pub fn is_empty(&self) -> bool {
         match &self.data {
-            Data::F16(d) => d.chunks_exact(4).all(|p| p[3].to_f32() <= 0.0),
-            Data::Unorm8(d) => d.chunks_exact(4).all(|p| p[3] == 0),
+            Data::F16(d) => d.as_chunks::<4>().0.iter().all(|p| p[3].to_f32() <= 0.0),
+            Data::Unorm8(d) => d.as_chunks::<4>().0.iter().all(|p| p[3] == 0),
         }
     }
 
     /// Whether every pixel's alpha is exactly 1.
     pub fn is_opaque(&self) -> bool {
         match &self.data {
-            Data::F16(d) => d.chunks_exact(4).all(|p| p[3] == f16::ONE),
-            Data::Unorm8(d) => d.chunks_exact(4).all(|p| p[3] == 255),
+            Data::F16(d) => d.as_chunks::<4>().0.iter().all(|p| p[3] == f16::ONE),
+            Data::Unorm8(d) => d.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
         }
     }
 

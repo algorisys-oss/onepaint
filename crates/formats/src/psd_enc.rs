@@ -85,7 +85,7 @@ impl Enc {
         let n = self.colours();
         let count = px.len() / 4;
         let mut planes = vec![Vec::with_capacity(count); n + 1];
-        for p in px.chunks_exact(4) {
+        for p in px.as_chunks::<4>().0.iter() {
             if self.mode == 3 && self.depth == 8 {
                 // 8-bit RGB as it always was written: the document's own 8-bit rounding.
                 let c = space.to_srgb8([p[0], p[1], p[2], p[3]]);

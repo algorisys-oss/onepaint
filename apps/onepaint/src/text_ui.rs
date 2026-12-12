@@ -9,7 +9,7 @@ use onepaint_color::Rgba;
 use onepaint_engine::{Command, Tool};
 use onepaint_text::balloon::{BalloonShape, default_balloon, tail_angle, tail_from_angle};
 use onepaint_text::runs::{StyleEdit, apply_style, apply_to_object, normalize_color, replace_text, spec_runs, style_at};
-use onepaint_text::{Align, FONT_STACKS, Renderer, TextSpec};
+use onepaint_text::{Align, Renderer, TextSpec, font_stacks};
 use onepaint_ui_kit::{Tokens, theme, widgets};
 use std::ops::Range;
 
@@ -212,13 +212,13 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sel_id: Id, current: &str) -> Outcom
             edit = Some(StyleEdit::ScaleSize(1.1));
         }
         let family = state.family.as_deref().unwrap_or("");
-        let name = match FONT_STACKS.iter().find(|f| f.1 == family) {
+        let name = match font_stacks().find(|f| f.1 == family) {
             Some(f) => f.0,
             None if state.family.is_none() => "Mixed",
             None => "Custom",
         };
         egui::ComboBox::from_id_salt("font").selected_text(name).width(96.0).show_ui(ui, |ui| {
-            for (name, stack) in FONT_STACKS {
+            for (name, stack) in font_stacks() {
                 if ui.selectable_label(family == stack, name).clicked() {
                     edit = Some(StyleEdit::Font(stack.to_string()));
                 }

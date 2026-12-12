@@ -72,6 +72,7 @@ pub fn effect_lines(app: &mut App, focus: bool) {
             color: [c.r, c.g, c.b],
             opacity: 1.0,
             seed: Some(seed),
+            brush: Some(onepaint_engine::path_brush::snapshot(b)),
         }),
         fill: None,
     };
@@ -144,7 +145,16 @@ pub fn params_ui(ui: &mut Ui, kind: Kind, p: &mut Params, curve_tab: &mut usize,
         Kind::HueSaturation => {
             ch |= slider(ui, "Hue", &mut p.hue, 0.0, -180.0..=180.0, 1.0, "°");
             ch |= slider(ui, "Saturation", &mut p.saturation, 0.0, -100.0..=100.0, 0.01, "");
-            ch |= slider(ui, "Value", &mut p.brightness, 0.0, -100.0..=100.0, 0.01, "");
+            ch |= slider(ui, "Brightness", &mut p.brightness, 0.0, -100.0..=100.0, 0.01, "");
+            // A layer from before happypaint v0.241.12 keeps its old
+            // Brightness, so the drawing looks as it did; one click moves it.
+            if p.hs_mix_light != Some(true) {
+                ui.label(RichText::new("This layer uses the older Brightness, which cannot lighten pure colours.").color(t.fg_muted));
+                if widgets::secondary_button(ui, "Use new Brightness", 150.0).clicked() {
+                    p.hs_mix_light = Some(true);
+                    ch = true;
+                }
+            }
         }
         Kind::Invert => {
             ui.label(RichText::new("No settings.").color(t.fg_muted));

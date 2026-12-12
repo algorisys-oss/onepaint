@@ -28,12 +28,20 @@ struct SheetDrag {
 pub fn show(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     if !is_tracks_doc(&app.session.doc().root) {
-        if widgets::secondary_button(ui, "Convert to tracks", 130.0)
-            .on_hover_text("One row per track, each with its own drawings and timing")
-            .clicked()
-        {
-            notify(app, ui, Command::ConvertToTracks);
-        }
+        ui.horizontal(|ui| {
+            if widgets::secondary_button(ui, "+ Track", 80.0)
+                .on_hover_text("Make these frames one track and add an empty track above, e.g. a clean pass over a rough one")
+                .clicked()
+            {
+                notify(app, ui, Command::StartTracks);
+            }
+            if widgets::secondary_button(ui, "Convert to tracks", 130.0)
+                .on_hover_text("One row per track, each with its own drawings and timing")
+                .clicked()
+            {
+                notify(app, ui, Command::ConvertToTracks);
+            }
+        });
         return;
     }
     let tracks = tracks_of(&app.session.doc().root);

@@ -7,6 +7,7 @@
 pub mod bezier;
 pub mod fisheye;
 pub mod guide_lines;
+pub mod pressure_profile;
 pub mod shape;
 pub mod snap;
 pub mod speed_lines;

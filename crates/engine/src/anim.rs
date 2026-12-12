@@ -223,11 +223,14 @@ pub fn tracks_of(root: &[Node]) -> Vec<Track> {
         .collect()
 }
 
-/// Flipbook frames: top-level non-role nodes, bottom-first.
+/// Flipbook frames: top-level non-role nodes, bottom-first. A hidden node
+/// leaves the timeline (playback, export, onion skins, the slot count) and
+/// comes back in place when shown, instead of playing as a blank frame
+/// (happypaint v0.241.19). Tracks mode keeps a hidden sheet as a gap.
 pub fn flipbook_frames(root: &[Node]) -> Vec<Frame> {
     let mut slot = 0;
     root.iter()
-        .filter(|n| role_of(n).is_none())
+        .filter(|n| role_of(n).is_none() && n.visible())
         .map(|n| {
             let hold = hold_of(n);
             let f = Frame { id: n.id().to_string(), start: slot, hold };
@@ -596,7 +599,7 @@ impl Session {
         let mut flat = onepaint_compose::flatten(&view, None);
         if let Some(bg) = background {
             let b = self.doc.space().pixel(bg);
-            for p in flat.chunks_exact_mut(4) {
+            for p in flat.as_chunks_mut::<4>().0.iter_mut() {
                 let k = 1.0 - p[3];
                 for c in 0..4 {
                     p[c] += b[c] * k;

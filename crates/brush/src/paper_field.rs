@@ -766,7 +766,7 @@ mod tests {
                 }
             }
         }
-        let min_fleck = |k| paper_looks(k, 0, 0, T, T, T).chunks_exact(2).map(|p| p[1]).fold(1.0f32, f32::min);
+        let min_fleck = |k| paper_looks(k, 0, 0, T, T, T).as_chunks::<2>().0.iter().map(|p| p[1]).fold(1.0f32, f32::min);
         assert!(min_fleck(PaperKind::Khadi) < 0.4);
         assert!(min_fleck(PaperKind::Kraft) < 0.4);
         assert_eq!(min_fleck(PaperKind::Cold), 0.5);

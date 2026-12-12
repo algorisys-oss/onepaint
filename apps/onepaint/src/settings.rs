@@ -69,6 +69,14 @@ pub struct Settings {
     pub max_history_steps: usize,
     /// When the recovery copy is written (happypaint `autosave`, v0.205.0).
     pub autosave: crate::autosave::Mode,
+    /// Saves carry a full-size picture of the drawing (happypaint v0.241.28).
+    pub save_picture: bool,
+    /// The whole interface's size, 0.75–2 (happypaint v0.228.4): egui's
+    /// zoom factor, so the canvas still draws at the screen's resolution.
+    pub ui_scale: f32,
+    /// The sizes drawings were last made at, newest first (happypaint
+    /// `addRecentSize`, v0.228.4).
+    pub recent_sizes: Vec<[u32; 2]>,
     /// Brushes picked from the library, newest first, per tool (happypaint
     /// `happypaint-brush-recent`, v0.205.1).
     pub brush_recent: std::collections::BTreeMap<String, Vec<String>>,
@@ -113,6 +121,9 @@ impl Default for Settings {
             cursor_tip_shape: true,
             max_history_steps: DEFAULT_HISTORY_STEPS,
             autosave: crate::autosave::Mode::Pause,
+            save_picture: true,
+            ui_scale: 1.0,
+            recent_sizes: Vec::new(),
             brush_recent: Default::default(),
             brush_folded: Vec::new(),
             keybindings: Default::default(),
@@ -153,6 +164,9 @@ impl Settings {
         self.max_open_tabs = self.max_open_tabs.clamp(MIN_OPEN_TABS, MAX_OPEN_TABS);
         self.cursor_thickness = self.cursor_thickness.clamp(1, 4);
         self.max_history_steps = self.max_history_steps.clamp(5, 1000);
+        self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE) } else { 1.0 };
+        self.recent_sizes.retain(|s| (16..=16384).contains(&s[0]) && (16..=16384).contains(&s[1]));
+        self.recent_sizes.truncate(MAX_RECENT_SIZES);
         crate::brush_library::tidy_recent(&mut self.brush_recent);
         self.mix = std::mem::take(&mut self.mix).sanitized();
         self.side_sliders_float = self.side_sliders_float.coerced();
@@ -186,6 +200,7 @@ impl Settings {
             screen_zoom: (self.brush_size_scaling == SizeScaling::Screen).then_some(zoom),
             view_zoom: zoom,
             max_history_steps: self.max_history_steps,
+            save_picture: self.save_picture,
         }
     }
 }
@@ -196,120 +211,232 @@ fn row(ui: &mut Ui, title: &str, sub: &str) {
     ui.label(RichText::new(sub).font(theme::medium(10.5)).color(t.fg_faint));
 }
 
+/// Text of Settings rows, for the search box: titles, descriptions and
+/// control labels.
+const AUTOSAVE: (&str, &str) = (
+    "Auto-save",
+    "When a recovery copy of unsaved work is written, for after a crash. It runs alongside painting. On Manual, only Save writes anything.",
+);
+const PICTURE: (&str, &str) = (
+    "Full-size picture",
+    "Each save also stores the whole drawing as a picture, so other apps, and versions that can't read its layers, can still show it. Off makes files smaller.",
+);
+const TABS: (&str, &str) = ("Document tabs", "One tab per open drawing in the top bar.");
+const MAX_TABS: (&str, &str) = ("Maximum open tabs", "Opening past this closes the least recently used saved tab.");
+const MAX_SIZE: (&str, &str) = ("Maximum brush size", "The size slider's ceiling, in document px (10–10000).");
+const SCALING: (&str, &str) = ("Brush size scaling", "Relative to the canvas (zoom changes it) or to the screen.");
+const FORCE: (&str, &str) = ("Pen pressure", "Pressure drives size or opacity for every brush, whatever its own settings.");
+const RESPONSE: (&str, &str) = (
+    "Pressure response",
+    "How hard you press, for every brush. If you have to press hard to get a full line, lower Full pressure at, or press Calibrate and draw a few strokes at your normal pressure. Each brush's own Pressure setting still applies on top.",
+);
+const DIP: (&str, &str) = (
+    "Rejoin broken pen strokes",
+    "For pens that drop contact mid-stroke on a light touch. On, a brief lift followed by a nearby re-contact continues the same stroke; close, quick marks may then join into one.",
+);
+const SIDE: (&str, &str) =
+    ("Size & opacity sliders", "Procreate's sidebar beside the canvas: brush size, opacity, undo and redo. Drag its grip to move it.");
+const PLACEMENT: (&str, &str) = (
+    "Placement",
+    "An edge (right suits left-handed painting), floating anywhere, or inside the tool panel. Pulling the grip away from an edge also floats it.",
+);
+const CURSOR: (&str, &str) = ("Cursor style", "Ring, cross, both or a dot.");
+const CURSOR_COLOR: (&str, &str) = ("Draw the cursor in the paint colour", "");
+const SCROLLBARS: (&str, &str) =
+    ("Scrollbars on the canvas", "Shown when the drawing runs past the view: drag to pan, click the track to page.");
+const TITLE_BAR: (&str, &str) = ("Use the system title bar", "Takes effect when onepaint starts again.");
+const TIP: (&str, &str) = ("Trace the tip", "A leaf brush shows a leaf, not a circle. Round and square tips are unaffected.");
+const THICKNESS: (&str, &str) = ("Cursor thickness", "");
+const STEPS: (&str, &str) = ("Undo steps", "Fewer free memory on big canvases; the memory budget still applies.");
+
+pub const MIN_UI_SCALE: f32 = 0.75;
+pub const MAX_UI_SCALE: f32 = 2.0;
+/// How many recently used canvas sizes are kept.
+pub const MAX_RECENT_SIZES: usize = 6;
+
+/// Record a size a drawing was just made at: it goes first, an equal size
+/// moves up instead of repeating, and the list keeps [`MAX_RECENT_SIZES`].
+pub fn add_recent_size(list: &mut Vec<[u32; 2]>, size: [u32; 2]) {
+    list.retain(|s| *s != size);
+    list.insert(0, size);
+    list.truncate(MAX_RECENT_SIZES);
+}
+
+const UI_SIZE: (&str, &str) = (
+    "Interface size",
+    "Buttons, panels, menus and text larger or smaller together, for big or high-resolution screens and pen displays. The canvas keeps drawing at full resolution.",
+);
+
+/// Whether a row matches the search (happypaint v0.241.12): by its name or
+/// description, case-insensitively; an empty search shows everything.
+pub fn matches(query: &str, row: (&str, &str)) -> bool {
+    let q = query.trim().to_lowercase();
+    q.is_empty() || row.0.to_lowercase().contains(&q) || row.1.to_lowercase().contains(&q)
+}
+
 /// The Settings dialog.
 pub fn dialog(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     ui.set_width(700.0);
     ui.label(RichText::new("Settings").font(theme::semibold(15.0)).color(t.fg));
+    ui.add(egui::TextEdit::singleline(&mut app.settings_query).desired_width(f32::INFINITY).hint_text("Search settings and shortcuts…"));
     let before = app.settings.clone();
+    let q = app.settings_query.clone();
+    let hit = |row: (&str, &str)| matches(&q, row);
+    let any = |rows: &[(&str, &str)]| rows.iter().any(|r| hit(*r));
     let s = &mut app.settings;
-    egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 160.0).show(ui, |ui| {
+    let docs = [AUTOSAVE, PICTURE, TABS, MAX_TABS];
+    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, SIDE, PLACEMENT];
+    let cursor = [CURSOR, CURSOR_COLOR, SCROLLBARS, TITLE_BAR, TIP, THICKNESS];
+    let interface = [UI_SIZE];
+    let keys = shortcut_hits(&q, &s.keybindings);
+    if !any(&docs) && !any(&brush) && !any(&cursor) && !any(&interface) && !hit(STEPS) && keys == 0 {
+        ui.label(RichText::new("No setting matches.").color(t.fg_muted));
+    }
+    egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 190.0).show(ui, |ui| {
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            widgets::section_label(ui, "Documents");
-            row(
-                ui,
-                "Auto-save",
-                "When a recovery copy of unsaved work is written, for after a crash. It runs alongside painting. On Manual, only Save writes anything.",
-            );
-            egui::ComboBox::from_id_salt("autosave-mode").selected_text(s.autosave.label()).width(180.0).show_ui(ui, |ui| {
-                for m in crate::autosave::Mode::ALL {
-                    ui.selectable_value(&mut s.autosave, m, m.label());
-                }
-            });
-            row(ui, "Document tabs", "One tab per open drawing in the top bar.");
-            widgets::toggle(ui, &mut s.document_tabs, "Show document tabs");
-            row(ui, "Maximum open tabs", "Opening past this closes the least recently used saved tab.");
-            let mut tabs = s.max_open_tabs as f32;
-            if widgets::slider_row(ui, "Tabs", &mut tabs, MIN_OPEN_TABS as f32..=MAX_OPEN_TABS as f32, |v| format!("{v:.0}")).changed() {
-                s.max_open_tabs = tabs.round() as usize;
+            if any(&docs) {
+                widgets::section_label(ui, "Documents");
             }
-            widgets::hairline(ui);
-
-            widgets::section_label(ui, "Brush");
-            row(ui, "Maximum brush size", "The size slider's ceiling, in document px (10–10000).");
-            let mut max = s.max_brush_size as f32;
-            if widgets::slider_row(ui, "Max size", &mut max, 10.0..=BRUSH_SIZE_HARD_MAX as f32, |v| format!("{v:.0} px")).changed() {
-                s.max_brush_size = max.round() as f64;
-            }
-            row(ui, "Brush size scaling", "Relative to the canvas (zoom changes it) or to the screen.");
-            let cur = usize::from(s.brush_size_scaling == SizeScaling::Screen);
-            if let Some(i) = crate::chrome::segmented(ui, &["Relative to canvas", "Relative to screen"], cur) {
-                s.brush_size_scaling = if i == 1 { SizeScaling::Screen } else { SizeScaling::Canvas };
-            }
-            row(ui, "Pen pressure", "Pressure drives size or opacity for every brush, whatever its own settings.");
-            widgets::toggle(ui, &mut s.force_size_pressure, "Always use pressure for size");
-            widgets::toggle(ui, &mut s.force_opacity_pressure, "Always use pressure for opacity");
-            row(
-                ui,
-                "Pressure response",
-                "How hard you press, for every brush. If you have to press hard to get a full line, lower Full pressure at, or press Calibrate and draw a few strokes at your normal pressure. Each brush's own Pressure setting still applies on top.",
-            );
-            crate::pen_pressure_ui::setting(ui, &mut s.pen_curve);
-            row(
-                ui,
-                "Rejoin broken pen strokes",
-                "For pens that drop contact mid-stroke on a light touch. On, a brief lift followed by a nearby re-contact continues the same stroke; close, quick marks may then join into one.",
-            );
-            let label = if s.pen_dip_recovery { "On" } else { "Off" };
-            widgets::toggle(ui, &mut s.pen_dip_recovery, label);
-            row(
-                ui,
-                "Size & opacity sliders",
-                "Procreate's sidebar beside the canvas: brush size, opacity, undo and redo. Drag its grip to move it.",
-            );
-            let on_label = if s.side_sliders { "On" } else { "Off" };
-            widgets::toggle(ui, &mut s.side_sliders, on_label);
-            row(
-                ui,
-                "Placement",
-                "An edge (right suits left-handed painting), floating anywhere, or inside the tool panel. Pulling the grip away from an edge also floats it.",
-            );
-            ui.add_enabled_ui(s.side_sliders, |ui| {
-                let mut mode = s.side_sliders_mode;
-                egui::ComboBox::from_id_salt("side-sliders-mode").selected_text(mode.label()).width(180.0).show_ui(ui, |ui| {
-                    for m in crate::side_sliders::Mode::ALL {
-                        ui.selectable_value(&mut mode, m, m.label());
+            if hit(AUTOSAVE) {
+                row(ui, AUTOSAVE.0, AUTOSAVE.1);
+                egui::ComboBox::from_id_salt("autosave-mode").selected_text(s.autosave.label()).width(180.0).show_ui(ui, |ui| {
+                    for m in crate::autosave::Mode::ALL {
+                        ui.selectable_value(&mut s.autosave, m, m.label());
                     }
                 });
-                if mode != s.side_sliders_mode {
-                    s.side_sliders_mode = mode;
-                    s.side_sliders_offset = 0.0;
+            }
+            if hit(PICTURE) {
+                row(ui, PICTURE.0, PICTURE.1);
+                widgets::toggle(ui, &mut s.save_picture, "Save a full-size picture");
+            }
+            if hit(TABS) {
+                row(ui, TABS.0, TABS.1);
+                widgets::toggle(ui, &mut s.document_tabs, "Show document tabs");
+            }
+            if hit(MAX_TABS) {
+                row(ui, MAX_TABS.0, MAX_TABS.1);
+                let mut tabs = s.max_open_tabs as f32;
+                if widgets::slider_row(ui, "Tabs", &mut tabs, MIN_OPEN_TABS as f32..=MAX_OPEN_TABS as f32, |v| format!("{v:.0}")).changed()
+                {
+                    s.max_open_tabs = tabs.round() as usize;
                 }
-            });
+            }
+            if any(&docs) {
+                widgets::hairline(ui);
+            }
+
+            if any(&brush) {
+                widgets::section_label(ui, "Brush");
+            }
+            if hit(MAX_SIZE) {
+                row(ui, MAX_SIZE.0, MAX_SIZE.1);
+                let mut max = s.max_brush_size as f32;
+                if widgets::slider_row(ui, "Max size", &mut max, 10.0..=BRUSH_SIZE_HARD_MAX as f32, |v| format!("{v:.0} px")).changed() {
+                    s.max_brush_size = max.round() as f64;
+                }
+            }
+            if hit(SCALING) {
+                row(ui, SCALING.0, SCALING.1);
+                let cur = usize::from(s.brush_size_scaling == SizeScaling::Screen);
+                if let Some(i) = crate::chrome::segmented(ui, &["Relative to canvas", "Relative to screen"], cur) {
+                    s.brush_size_scaling = if i == 1 { SizeScaling::Screen } else { SizeScaling::Canvas };
+                }
+            }
+            if hit(FORCE) {
+                row(ui, FORCE.0, FORCE.1);
+                widgets::toggle(ui, &mut s.force_size_pressure, "Always use pressure for size");
+                widgets::toggle(ui, &mut s.force_opacity_pressure, "Always use pressure for opacity");
+            }
+            if hit(RESPONSE) {
+                row(ui, RESPONSE.0, RESPONSE.1);
+                crate::pen_pressure_ui::setting(ui, &mut s.pen_curve);
+            }
+            if hit(DIP) {
+                row(ui, DIP.0, DIP.1);
+                let label = if s.pen_dip_recovery { "On" } else { "Off" };
+                widgets::toggle(ui, &mut s.pen_dip_recovery, label);
+            }
+            if hit(SIDE) {
+                row(ui, SIDE.0, SIDE.1);
+                let on_label = if s.side_sliders { "On" } else { "Off" };
+                widgets::toggle(ui, &mut s.side_sliders, on_label);
+            }
+            if hit(PLACEMENT) {
+                row(ui, PLACEMENT.0, PLACEMENT.1);
+                ui.add_enabled_ui(s.side_sliders, |ui| {
+                    let mut mode = s.side_sliders_mode;
+                    egui::ComboBox::from_id_salt("side-sliders-mode").selected_text(mode.label()).width(180.0).show_ui(ui, |ui| {
+                        for m in crate::side_sliders::Mode::ALL {
+                            ui.selectable_value(&mut mode, m, m.label());
+                        }
+                    });
+                    if mode != s.side_sliders_mode {
+                        s.side_sliders_mode = mode;
+                        s.side_sliders_offset = 0.0;
+                    }
+                });
+            }
 
             let ui = &mut cols[1];
-            widgets::section_label(ui, "Cursor");
-            let styles = [CursorStyle::Ring, CursorStyle::Crosshair, CursorStyle::Both, CursorStyle::Dot];
-            let cur = styles.iter().position(|c| *c == s.brush_cursor).unwrap_or(0);
-            if let Some(i) = crate::chrome::segmented(ui, &["Ring", "Cross", "Both", "Dot"], cur) {
-                s.brush_cursor = styles[i];
+            if hit(UI_SIZE) {
+                widgets::section_label(ui, "Interface");
+                row(ui, UI_SIZE.0, UI_SIZE.1);
+                let mut pct = s.ui_scale * 100.0;
+                if widgets::slider_row(ui, "Size", &mut pct, MIN_UI_SCALE * 100.0..=MAX_UI_SCALE * 100.0, |v| format!("{v:.0} %")).changed()
+                {
+                    // Whole 5 % steps, applied when the slider is let go.
+                    s.ui_scale = (pct / 5.0).round() * 5.0 / 100.0;
+                }
+                widgets::hairline(ui);
             }
-            widgets::toggle(ui, &mut s.cursor_use_color, "Draw the cursor in the paint colour");
-            widgets::toggle(ui, &mut s.scrollbars, "Scrollbars on the canvas")
-                .on_hover_text("Shown when the drawing runs past the view: drag to pan, click the track to page.");
-            if !cfg!(target_os = "macos") {
-                widgets::toggle(ui, &mut s.system_title_bar, "Use the system title bar")
-                    .on_hover_text("Takes effect when onepaint starts again.");
+            if any(&cursor) {
+                widgets::section_label(ui, "Cursor");
             }
-            widgets::toggle(ui, &mut s.cursor_tip_shape, "Trace the tip")
-                .on_hover_text("A leaf brush shows a leaf, not a circle. Round and square tips are unaffected.");
-            let mut th = s.cursor_thickness as f32;
-            if widgets::slider_row(ui, "Thickness", &mut th, 1.0..=4.0, |v| format!("{v:.0} px")).changed() {
-                s.cursor_thickness = th.round() as u8;
+            if hit(CURSOR) {
+                let styles = [CursorStyle::Ring, CursorStyle::Crosshair, CursorStyle::Both, CursorStyle::Dot];
+                let cur = styles.iter().position(|c| *c == s.brush_cursor).unwrap_or(0);
+                if let Some(i) = crate::chrome::segmented(ui, &["Ring", "Cross", "Both", "Dot"], cur) {
+                    s.brush_cursor = styles[i];
+                }
             }
-            widgets::hairline(ui);
+            if hit(CURSOR_COLOR) {
+                widgets::toggle(ui, &mut s.cursor_use_color, CURSOR_COLOR.0);
+            }
+            if hit(SCROLLBARS) {
+                widgets::toggle(ui, &mut s.scrollbars, SCROLLBARS.0).on_hover_text(SCROLLBARS.1);
+            }
+            if !cfg!(target_os = "macos") && hit(TITLE_BAR) {
+                widgets::toggle(ui, &mut s.system_title_bar, TITLE_BAR.0).on_hover_text(TITLE_BAR.1);
+            }
+            if hit(TIP) {
+                widgets::toggle(ui, &mut s.cursor_tip_shape, TIP.0).on_hover_text(TIP.1);
+            }
+            if hit(THICKNESS) {
+                let mut th = s.cursor_thickness as f32;
+                if widgets::slider_row(ui, "Thickness", &mut th, 1.0..=4.0, |v| format!("{v:.0} px")).changed() {
+                    s.cursor_thickness = th.round() as u8;
+                }
+            }
+            if any(&cursor) {
+                widgets::hairline(ui);
+            }
 
-            widgets::section_label(ui, "History");
-            row(ui, "Undo steps", "Fewer free memory on big canvases; the memory budget still applies.");
-            let mut steps = s.max_history_steps as f32;
-            if widgets::slider_row(ui, "Steps", &mut steps, 5.0..=1000.0, |v| format!("{v:.0}")).changed() {
-                s.max_history_steps = steps.round() as usize;
+            if hit(STEPS) {
+                widgets::section_label(ui, "History");
+                row(ui, STEPS.0, STEPS.1);
+                let mut steps = s.max_history_steps as f32;
+                if widgets::slider_row(ui, "Steps", &mut steps, 5.0..=1000.0, |v| format!("{v:.0}")).changed() {
+                    s.max_history_steps = steps.round() as usize;
+                }
             }
         });
-        ui.add_space(8.0);
-        widgets::hairline(ui);
-        shortcuts(ui, &mut s.keybindings, &mut app.capture);
+        if keys > 0 {
+            ui.add_space(8.0);
+            widgets::hairline(ui);
+            shortcuts(ui, &mut s.keybindings, &mut app.capture, &q);
+        }
     });
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -331,8 +458,21 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// A shortcut row matches by its action's name or its keys.
+fn shortcut_matches(query: &str, a: crate::keymap::Action, ov: &crate::keymap::Overrides) -> bool {
+    // As shown ("Shift + H") and as typed ("shift+h").
+    let keys =
+        crate::keymap::combos_for(a, ov).iter().map(|c| format!("{} {c}", crate::keymap::format_combo(c))).collect::<Vec<_>>().join(" ");
+    matches(query, (a.label(), &keys))
+}
+
+/// How many shortcuts match the search.
+fn shortcut_hits(query: &str, ov: &crate::keymap::Overrides) -> usize {
+    crate::keymap::Action::ALL.iter().filter(|a| shortcut_matches(query, **a, ov)).count()
+}
+
 /// Settings ▸ Keyboard shortcuts (`settings-dialog.tsx:104-143`).
-fn shortcuts(ui: &mut Ui, ov: &mut crate::keymap::Overrides, capture: &mut Option<crate::keymap::Action>) {
+fn shortcuts(ui: &mut Ui, ov: &mut crate::keymap::Overrides, capture: &mut Option<crate::keymap::Action>, query: &str) {
     use crate::keymap::{Action, Category, combos_for, duplicated, format_combo};
     let t = Tokens::get(ui.ctx());
     widgets::section_label(ui, "Keyboard shortcuts");
@@ -343,9 +483,14 @@ fn shortcuts(ui: &mut Ui, ov: &mut crate::keymap::Overrides, capture: &mut Optio
     ui.columns(2, |cols| {
         for (i, cat) in Category::ALL.iter().enumerate() {
             let ui = &mut cols[usize::from(i >= 2)];
+            let shown: Vec<Action> =
+                Action::ALL.iter().copied().filter(|a| a.category() == *cat && shortcut_matches(query, *a, ov)).collect();
+            if shown.is_empty() {
+                continue;
+            }
             ui.label(RichText::new(cat.label()).font(theme::semibold(12.5)).color(t.fg));
             egui::Grid::new(("keys", cat.label())).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                for a in Action::ALL.iter().copied().filter(|a| a.category() == *cat) {
+                for a in shown {
                     ui.label(RichText::new(a.label()).color(t.fg_muted));
                     ui.horizontal(|ui| {
                         if dups.contains(&a) {
@@ -390,6 +535,36 @@ fn shortcuts(ui: &mut Ui, ov: &mut crate::keymap::Overrides, capture: &mut Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// happypaint v0.241.12: the search matches a setting's name or
+    /// description, and a shortcut's action or keys, case-insensitively.
+    /// happypaint `saved-presets.test.ts` (v0.228.4).
+    #[test]
+    fn recent_sizes_go_first_without_repeats_and_keep_six() {
+        let mut list = Vec::new();
+        add_recent_size(&mut list, [100, 200]);
+        add_recent_size(&mut list, [2480, 3508]);
+        add_recent_size(&mut list, [100, 200]);
+        assert_eq!(list, [[100, 200], [2480, 3508]]);
+        for i in 0..10 {
+            add_recent_size(&mut list, [10 + i, 10]);
+        }
+        assert_eq!(list.len(), MAX_RECENT_SIZES);
+        assert_eq!(list[0], [19, 10]);
+    }
+
+    #[test]
+    fn settings_search_matches_names_descriptions_and_keys() {
+        assert!(matches("", STEPS) && matches("  ", STEPS));
+        assert!(matches("UNDO", STEPS), "by name");
+        assert!(matches("memory budget", STEPS), "by description");
+        assert!(!matches("undo", AUTOSAVE));
+        let ov = crate::keymap::Overrides::new();
+        assert!(shortcut_hits("mirror", &ov) >= 2, "by action");
+        assert!(shortcut_hits("shift+h", &ov) > 0, "by keys");
+        assert_eq!(shortcut_hits("no such thing anywhere", &ov), 0);
+        assert_eq!(shortcut_hits("", &ov), crate::keymap::Action::ALL.len());
+    }
 
     #[test]
     fn load_clamps_and_falls_back_to_defaults() {

@@ -47,6 +47,7 @@ fn present_pass_draws_document_checker_and_stage() {
     gpu.set_view(
         &queue,
         &ViewParams {
+            flip: [false; 2],
             origin: [0.0, 0.0],
             size: [64.0, 64.0],
             offset: [0.0, 0.0],
@@ -206,6 +207,7 @@ fn sheets_present_like_one_texture() {
     // Magnified over the seam at (512, 256), at 1:1, and zoomed out at level 1.
     for (scale, offset, lod) in [(3.0, [-636.0, 21.0], 0), (1.0, [0.0, 0.0], 0), (0.37, [5.0, -3.0], 1)] {
         let params = ViewParams {
+            flip: [false; 2],
             origin: [0.0, 0.0],
             size: [320.0, 240.0],
             offset,
@@ -244,6 +246,7 @@ fn view_modes_in_the_present_pass_match_the_cpu() {
         }
     }
     let params = ViewParams {
+        flip: [false; 2],
         origin: [0.0, 0.0],
         size: [256.0, 256.0],
         offset: [0.0, 0.0],

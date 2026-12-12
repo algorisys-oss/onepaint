@@ -25,7 +25,7 @@ pub fn extract_palette(rgba: &[u8], max: usize) -> Vec<String> {
     if max < 1 {
         return Vec::new();
     }
-    let rgb: Vec<[u8; 3]> = rgba.chunks_exact(4).filter(|p| p[3] >= 128).map(|p| [p[0], p[1], p[2]]).collect();
+    let rgb: Vec<[u8; 3]> = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).map(|p| [p[0], p[1], p[2]]).collect();
     if rgb.is_empty() {
         return Vec::new();
     }

@@ -36,8 +36,8 @@ pub fn decode_png_rgba8(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), FormatError
     let n = (w * h) as usize;
     let out = match info.color_type {
         png::ColorType::Rgba => px.to_vec(),
-        png::ColorType::Rgb => px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => px.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Rgb => px.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => px.as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
         png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return Err(FormatError::Image("unexpanded palette png".into())),
     };
@@ -78,7 +78,7 @@ pub fn flatten_to_srgb8(px: &[f32]) -> Vec<u8> {
 
 /// [`flatten_to_srgb8`] for pixels in a document `space` (spec 50).
 pub fn flatten_to_srgb8_in(px: &[f32], space: onepaint_color::Space) -> Vec<u8> {
-    px.chunks_exact(4).flat_map(|p| space.to_srgb8([p[0], p[1], p[2], p[3]])).collect()
+    px.as_chunks::<4>().0.iter().flat_map(|p| space.to_srgb8([p[0], p[1], p[2], p[3]])).collect()
 }
 
 /// Downscaled thumbnail fitted inside `max_w × max_h` (never upscaled), over white, as JPEG q80.
@@ -165,7 +165,7 @@ pub fn image_to_surface(img: &DecodedImage, x: i32, y: i32) -> onepaint_raster::
 pub fn image_to_surface_in(img: &DecodedImage, x: i32, y: i32, space: onepaint_color::Space) -> onepaint_raster::Surface {
     let mut s = onepaint_raster::Surface::new();
     let mut data = Vec::with_capacity(img.rgba.len());
-    for p in img.rgba.chunks_exact(4) {
+    for p in img.rgba.as_chunks::<4>().0.iter() {
         data.extend_from_slice(&space.from_srgb8([p[0], p[1], p[2], p[3]]));
     }
     s.write_rect(onepaint_raster::Rect::new(x, y, img.width as i32, img.height as i32), &data);

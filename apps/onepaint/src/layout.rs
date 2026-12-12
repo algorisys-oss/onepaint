@@ -217,6 +217,10 @@ pub struct Layout {
     /// Open docked or floating panels (popovers keep their own state).
     #[serde(deserialize_with = "lenient_map")]
     pub open: BTreeMap<PanelId, bool>,
+    /// Pinned panels stay put: no drag, dock, undock or resize; fold and
+    /// close still work (happypaint v0.241.12).
+    #[serde(deserialize_with = "lenient_map")]
+    pub pinned: BTreeMap<PanelId, bool>,
     /// The tool bar docked as a rail on this side; `None` floats it. Stored
     /// as "left", "right" or "float"; missing or null reads as left
     /// (happypaint `dock-store.ts`: the rail is the default).
@@ -250,6 +254,7 @@ impl Default for Layout {
             collapsed: BTreeMap::new(),
             float_collapsed: BTreeMap::new(),
             open,
+            pinned: BTreeMap::new(),
             tools_dock: Some(DockSide::Left),
             tabbed: [false; 2],
             active_tab: [None; 2],
@@ -480,6 +485,20 @@ impl Layout {
 
     pub fn weight(&self, id: PanelId) -> f32 {
         self.weights.get(&id).copied().unwrap_or(1.0)
+    }
+
+    pub fn is_pinned(&self, id: PanelId) -> bool {
+        self.pinned.get(&id).copied().unwrap_or(false)
+    }
+
+    pub fn toggle_pinned(&mut self, id: PanelId) {
+        let on = !self.is_pinned(id);
+        self.pinned.insert(id, on);
+    }
+
+    /// A floating group stays put while any of its panels is pinned.
+    pub fn group_pinned(&self, key: &str) -> bool {
+        self.groups.get(key).is_some_and(|g| g.members.iter().any(|m| self.is_pinned(*m)))
     }
 
     pub fn is_collapsed(&self, id: PanelId) -> bool {
@@ -720,6 +739,32 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// happypaint v0.241.12: pins are remembered with the layout, and a
+    /// floating group stays put while any of its panels is pinned.
+    #[test]
+    fn pins_are_remembered_and_hold_their_group() {
+        let mut l = Layout::default();
+        assert!(!l.is_pinned(PanelId::Layers));
+        l.toggle_pinned(PanelId::Layers);
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert!(back.is_pinned(PanelId::Layers));
+        l.groups.insert(
+            "g".into(),
+            FloatGroup {
+                x: 0.0,
+                y: 0.0,
+                w: None,
+                h: None,
+                members: vec![PanelId::Layers, PanelId::Properties],
+                active: None,
+                collapsed: false,
+            },
+        );
+        assert!(l.group_pinned("g"));
+        l.toggle_pinned(PanelId::Layers);
+        assert!(!l.group_pinned("g"));
+    }
 
     /// happypaint `float-group-dock.test.ts` (v0.211.9): a floating group
     /// docks and undocks as one unit.

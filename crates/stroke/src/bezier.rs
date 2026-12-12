@@ -73,6 +73,11 @@ pub struct PathStroke {
     pub opacity: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
+    /// The brush's settings as the stroke was drawn (happypaint v0.241.26):
+    /// it draws with these, whatever `brush_id` names later. `None` on
+    /// strokes from before; they are given one on open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

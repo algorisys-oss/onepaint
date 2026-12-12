@@ -86,7 +86,9 @@ pub fn flat_to_rgba8(px: &[f32], w: u32, h: u32, nw: u32, nh: u32, opaque: bool)
 
 fn to_rgba8(px: &[f32], (w, h): (u32, u32), (nw, nh): (u32, u32), opaque: bool, p3: bool) -> Vec<u8> {
     let src: Vec<[f32; 4]> = px
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let q = if p3 { std::array::from_fn(|i| SRGB_TO_P3[i].iter().zip(p).map(|(m, v)| m * v).sum()) } else { [p[0], p[1], p[2]] };
             let c = premul_linear_to_srgb8([q[0], q[1], q[2], p[3]]);
@@ -145,7 +147,7 @@ pub fn export_flat_with(px: &[f32], w: u32, h: u32, o: &ExportOptions, press: &P
         }
         ExportFormat::Jpeg => {
             use image::codecs::jpeg::{JpegEncoder, PixelDensity};
-            let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             let mut out = Vec::new();
             let mut enc = JpegEncoder::new_with_quality(&mut out, o.quality.clamp(1, 100));
             enc.set_pixel_density(PixelDensity::dpi(o.dpi.round().clamp(1.0, 65535.0) as u16));
@@ -166,7 +168,7 @@ pub fn export_flat_with(px: &[f32], w: u32, h: u32, o: &ExportOptions, press: &P
                 // One "r g b" group per pixel, at most 70 characters a line (netpbm.ts:200-211).
                 let mut s = format!("P3\n{nw} {nh}\n255\n");
                 let mut line = String::new();
-                for p in rgba.chunks_exact(4) {
+                for p in rgba.as_chunks::<4>().0.iter() {
                     let px = format!("{} {} {}", p[0], p[1], p[2]);
                     if line.len() + px.len() + 1 > 70 {
                         s.push_str(&line);
@@ -185,7 +187,7 @@ pub fn export_flat_with(px: &[f32], w: u32, h: u32, o: &ExportOptions, press: &P
                 s.into_bytes()
             } else {
                 let mut out = format!("P6\n{nw} {nh}\n255\n").into_bytes();
-                out.extend(rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+                out.extend(rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]));
                 out
             }
         }

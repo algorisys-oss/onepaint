@@ -134,7 +134,7 @@ fn a_session_dries_the_same_on_the_gpu() {
     };
     let (cpu, gpu) = (run(false), run(true));
     let d = cpu.iter().zip(&gpu).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
-    let painted = gpu.chunks_exact(4).filter(|p| p[3] > 0.05).count();
+    let painted = gpu.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.05).count();
     let n = cpu.len() as f32;
     let mean = cpu.iter().zip(&gpu).map(|(a, b)| (a - b).abs()).sum::<f32>() / n;
     let (mc, mg) = (cpu.iter().sum::<f32>() / n, gpu.iter().sum::<f32>() / n);
@@ -184,7 +184,7 @@ fn a_wash_fill_dries_the_same_on_the_gpu() {
     let n = cpu.len() as f32;
     let mean = cpu.iter().zip(&gpu).map(|(a, b)| (a - b).abs()).sum::<f32>() / n;
     let d = cpu.iter().zip(&gpu).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
-    let painted = gpu.chunks_exact(4).filter(|p| p[3] > 0.05).count();
+    let painted = gpu.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.05).count();
     eprintln!("wash Δ max {d:.2e} mean {mean:.2e}, {painted} px painted");
     // The step-level tests hold 1e-3. A wash keeps half the canvas wet for
     // about a thousand steps, and the GPU's and CPU's float orders drift

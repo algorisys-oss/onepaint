@@ -23,12 +23,23 @@ pub struct Loading {
     /// (a book opened, a new drawing, a tab switch), the result is dropped.
     pub target: (usize, String),
     started: Instant,
-    rx: mpsc::Receiver<Result<Document, String>>,
+    rx: mpsc::Receiver<Result<Opened, String>>,
+}
+
+/// What the worker made of the file.
+pub struct Opened {
+    doc: Document,
+    /// Set when the drawing itself couldn't be opened and `doc` is the
+    /// full-size picture it carries instead (happypaint v0.241.28): why.
+    picture_of: Option<String>,
 }
 
 /// How a load ended.
 pub enum Outcome {
     Loaded(Document),
+    /// The drawing couldn't be opened (a later version made it); its saved
+    /// picture opened instead, with the reason.
+    Picture(Document, String),
     Cancelled,
     Failed(String),
 }
@@ -43,12 +54,18 @@ impl Loading {
         std::thread::spawn(move || {
             let doc = std::fs::read(&job).map_err(|e| e.to_string()).and_then(|b| {
                 p.check().map_err(|e| e.to_string())?;
-                match kind {
+                let doc = match kind {
                     FileKind::Native => onepaint_engine::decode_happypaint(&b, &p),
                     FileKind::Psd => onepaint_engine::decode_psd(&b, &n, &p),
                     FileKind::Image | FileKind::Book => onepaint_engine::decode_image(&b, &n),
+                };
+                match doc {
+                    Ok(doc) => Ok(Opened { doc, picture_of: None }),
+                    Err(e) if kind == FileKind::Native && !p.is_cancelled() => {
+                        saved_picture(&b, &n).ok_or_else(|| e.to_string()).map(|doc| Opened { doc, picture_of: Some(e.to_string()) })
+                    }
+                    Err(e) => Err(e.to_string()),
                 }
-                .map_err(|e| e.to_string())
             });
             // The receiver is gone if the app moved on; nothing to do then.
             let _ = tx.send(doc);
@@ -76,7 +93,7 @@ impl Loading {
 
     /// A load that only ends when the returned sender sends or is dropped (tests).
     #[cfg(test)]
-    pub fn stalled(name: &str) -> (Self, mpsc::Sender<Result<Document, String>>) {
+    pub fn stalled(name: &str) -> (Self, mpsc::Sender<Result<Opened, String>>) {
         let (tx, rx) = mpsc::channel();
         let path = PathBuf::from(format!("{name}.happypaint"));
         let l = Self {
@@ -92,9 +109,10 @@ impl Loading {
         (l, tx)
     }
 
-    fn outcome(&self, r: Result<Document, String>) -> Outcome {
+    fn outcome(&self, r: Result<Opened, String>) -> Outcome {
         match r {
-            Ok(doc) if !self.progress.is_cancelled() => Outcome::Loaded(doc),
+            Ok(Opened { doc, picture_of: Some(why) }) if !self.progress.is_cancelled() => Outcome::Picture(doc, why),
+            Ok(Opened { doc, .. }) if !self.progress.is_cancelled() => Outcome::Loaded(doc),
             Ok(_) => Outcome::Cancelled,
             Err(_) if self.progress.is_cancelled() => Outcome::Cancelled,
             Err(e) => Outcome::Failed(e),
@@ -104,6 +122,15 @@ impl Loading {
     pub fn visible(&self) -> bool {
         self.started.elapsed() >= SHOW_AFTER
     }
+}
+
+/// The full-size picture a drawing carries, as a one-layer document named
+/// after the drawing.
+fn saved_picture(bytes: &[u8], name: &str) -> Option<Document> {
+    let pic = onepaint_formats::read_saved_picture(bytes)?;
+    let mut doc = onepaint_engine::decode_image(&pic.png, name).ok()?;
+    doc.name = format!("{} (picture)", pic.name.as_deref().unwrap_or(name));
+    Some(doc)
 }
 
 /// The modal progress card; it blocks the canvas until the load ends.

@@ -238,3 +238,26 @@ fn airbrush_sprays_while_held() {
     let n = e.airbrush_tick(1000.0).len();
     assert_eq!(n, 25, "rate 25 dabs/s");
 }
+
+/// happypaint v0.241.12 (`dab-diameter.test.ts`): the hover ring's size comes
+/// from the dab loop's size paths, so it can't drift from the mark.
+#[test]
+fn dab_diameter_at_follows_the_dab_loop() {
+    let brush = |sp: f64, curve: f64| BrushPreset {
+        size: 100.0,
+        size_pressure: sp,
+        pressure_curve: curve,
+        dynamics: None,
+        ..preset("hard-round").unwrap()
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    assert!(close(dab_diameter_at(&brush(0.0, 1.0), 0.2), 100.0), "no size pressure: full size");
+    assert!(close(dab_diameter_at(&brush(0.95, 1.0), 0.3), 100.0 * (0.05 + 0.95 * 0.3)));
+    assert!(close(dab_diameter_at(&brush(1.0, 1.0), 0.0), 15.0), "floored at 15 %");
+    assert!(close(dab_diameter_at(&brush(1.0, 2.0), 0.5), 25.0), "the pressure curve shapes it");
+    let dynamics: Dynamics =
+        serde_json::from_value(serde_json::json!({"size": [{"sensor": "pressure", "curve": [{"x": 0, "y": 0.2}, {"x": 1, "y": 1}]}]}))
+            .unwrap();
+    let b = BrushPreset { dynamics: Some(dynamics), ..brush(0.9, 1.0) };
+    assert!((dab_diameter_at(&b, 0.5) - 60.0).abs() < 1e-3, "size bindings win: {}", dab_diameter_at(&b, 0.5));
+}

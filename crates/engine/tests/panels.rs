@@ -216,8 +216,9 @@ fn a_document_with_no_panels_writes_no_panel_key() {
     let mut s = Session::new(64, 64, None);
     s.execute(Command::AddGroup).unwrap();
     let bytes = s.save_happypaint().unwrap();
-    let len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    let manifest = onepaint_formats::inflate_raw(&bytes[12..12 + len]).unwrap();
+    // Generation 12: a 20-byte header, the manifest length at 12..16.
+    let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let manifest = onepaint_formats::inflate_raw(&bytes[20..20 + len]).unwrap();
     let text = String::from_utf8(manifest).unwrap();
     assert!(text.contains("\"nodes\""), "the scan is not vacuous");
     assert!(!text.contains("\"panel\""));

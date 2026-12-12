@@ -126,6 +126,7 @@ const BOKEH_RANGE: Control = pct("bokehRange", "Bokeh range", 0.75);
 const SHAPES: &[(&str, &str)] = &[("dot", "Dot"), ("line", "Line"), ("cross", "Cross"), ("sand", "Sand")];
 const DENSITIES: &[(&str, &str)] = &[("flat", "Flat"), ("gradient", "Gradient"), ("luminance", "Luminance")];
 const RADIAL: &[(&str, &str)] = &[("zoom", "Zoom"), ("spin", "Spin")];
+const GLITCH_DIRS: &[(&str, &str)] = &[("horizontal", "Horizontal"), ("vertical", "Vertical")];
 const POLAR: &[(&str, &str)] = &[("to-polar", "Rectangular to polar"), ("to-rect", "Polar to rectangular")];
 const LINE: &[(&str, &str)] = &[("xdog", "Ink (XDoG)"), ("sobel", "Edges (Sobel)")];
 const GRAD_SHAPES: &[(&str, &str)] =
@@ -332,7 +333,17 @@ pub fn controls(kind: Kind) -> &'static [Control] {
             const { &[pct("threshold", "Threshold", 0.6), pct("amount", "Intensity", 0.5), px("radius", "Radius", 1.0, 50.0, 15.0)] }
         }
         Kind::ChromaticAberration => const { &[pct("amount", "Amount", 0.3)] },
-        Kind::Glitch => const { &[pct("amount", "Amount", 0.5)] },
+        Kind::Glitch => {
+            const {
+                &[
+                    pct("amount", "Amount", 0.5),
+                    Control::Choice { key: "glitchDir", label: "Direction", options: GLITCH_DIRS, default: "horizontal" },
+                    num("glitchBands", "Bands", 2.0, 96.0, 24.0),
+                    pct("glitchSplit", "Colour split", 0.2),
+                    Control::Seed { key: "genSeed", label: "Shuffle" },
+                ]
+            }
+        }
         Kind::LineArt => {
             const {
                 &[

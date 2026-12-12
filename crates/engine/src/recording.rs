@@ -20,6 +20,9 @@ pub enum RecEvent {
         /// A Shift+click line: no smoothing, stabilizer or taper.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         straight: bool,
+        /// A closed outline: no taper.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
     },
     Extend {
         t: f64,
@@ -139,7 +142,7 @@ fn load_tiles(doc: &mut Document, bytes: &[u8]) -> Result<(), EngineError> {
         if data.len() != onepaint_raster::TILE_PX * 8 {
             return Err(bad());
         }
-        let tile = Tile::from_f16(data.chunks_exact(2).map(|b| half::f16::from_bits(u16::from_le_bytes([b[0], b[1]]))).collect());
+        let tile = Tile::from_f16(data.as_chunks::<2>().0.iter().map(|b| half::f16::from_bits(u16::from_le_bytes([b[0], b[1]]))).collect());
         if let Some(l) = doc.layer_mut(&id) {
             let target = match kind {
                 1 => l.mask.get_or_insert_with(Surface::new),
@@ -257,12 +260,14 @@ impl Session {
             RecEvent::Cmd { cmd, .. } => {
                 let _ = self.execute((**cmd).clone());
             }
-            RecEvent::Begin { p, zoom, straight, .. } => {
+            RecEvent::Begin { p, zoom, straight, closed, .. } => {
                 let live = self.prefs.view_zoom;
                 self.prefs.view_zoom = zoom.unwrap_or(1.0);
                 self.straight = *straight;
+                self.closed = *closed;
                 self.stroke_begin(*p);
                 self.straight = false;
+                self.closed = false;
                 self.prefs.view_zoom = live;
             }
             RecEvent::Extend { pts, .. } => self.stroke_extend(pts),

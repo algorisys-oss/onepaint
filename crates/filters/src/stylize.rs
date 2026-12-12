@@ -4,7 +4,7 @@
 //! mixes it in by the selection.
 
 use crate::params::Params;
-use crate::tex::{LUMA, Px, Src, Tex, dot3, fract, gauss_to, ign, len2, mix, render, repremul, smoothstep, to_work, unpremul};
+use crate::tex::{LUMA, Px, Src, Tex, dot3, fract, from_work, gauss_to, ign, len2, mix, render, repremul, smoothstep, to_work, unpremul};
 use onepaint_color::Space;
 
 /// BLOOM_BRIGHT_SRC (AR:1710): straight light map of what clears the threshold.
@@ -20,15 +20,23 @@ pub(crate) fn bloom_bright(t: Tex, thr: f32) -> Vec<f32> {
 }
 
 /// BLOOM_COMBINE_SRC (AR:1726): screen `glow` (any size spanning the same
-/// extent) over the source in the work space; alpha is kept.
+/// extent) over the painted pixels in the work space, and let it spill into
+/// the transparent ones as a premultiplied light pixel (alpha = its brightest
+/// channel), so Bloom on a layer of highlights over transparency glows
+/// (happypaint v0.215.12). At full opacity it is the plain screen.
 pub(crate) fn bloom_combine(src: Tex, glow: Tex, intensity: f32, sp: Space) -> Vec<f32> {
     render(src.w, src.h, |i, j| {
         let s = src.get(i, j);
         let uv = [(i as f32 + 0.5) / src.w as f32, (j as f32 + 0.5) / src.h as f32];
         let g = glow.uv(uv[0], uv[1]);
+        let a = s[3];
         let base = to_work(unpremul(s), sp);
         let gl = to_work([g[0], g[1], g[2]].map(|v| v.clamp(0.0, 1.0)), sp).map(|v| v * intensity);
-        repremul([0, 1, 2].map(|k| 1.0 - (1.0 - base[k]) * (1.0 - gl[k])), s[3], sp)
+        let lit = repremul([0, 1, 2].map(|k| 1.0 - (1.0 - base[k]) * (1.0 - gl[k])), a, sp);
+        let spill = from_work(gl.map(|v| v.clamp(0.0, 1.0)), sp).map(|v| v.clamp(0.0, 1.0));
+        let sa = spill[0].max(spill[1]).max(spill[2]);
+        let k = 1.0 - a;
+        [lit[0] + spill[0] * k, lit[1] + spill[1] * k, lit[2] + spill[2] * k, lit[3] + sa * k]
     })
 }
 
@@ -83,24 +91,33 @@ pub(crate) fn halftone(p: &Params, s: Src) -> Vec<f32> {
     })
 }
 
-/// GLITCH_SRC (AR:1145), seed 23.
+/// GLITCH_SRC (happypaint v0.241.1). It works in "tear space" (`st`, the
+/// uv with x and y swapped for vertical tears): `band = ⌊st.y · bands⌋`; a
+/// band tears when `rand(band) < 0.1 + 0.6·amount` and shifts by
+/// `(rand(band+1) − 0.5)·2 · amount · 0.25` along `st.x` (wrapped); R and B
+/// are read `± split · 0.03 · rand(band+5)` apart. Unset seed (23) and split
+/// (0.4 × amount) are the old ones, so saved layers keep them.
 pub(crate) fn glitch(p: &Params, s: Src) -> Vec<f32> {
     let sp = s.f.space;
     let amount = p.amount.unwrap_or(0.0);
-    let seed = 23.0f32;
+    let seed = p.gen_seed.unwrap_or(23.0);
+    let vertical = p.glitch_dir.as_deref() == Some("vertical");
+    let bands = p.glitch_bands.unwrap_or(24.0).clamp(2.0, 200.0).max(1.0);
+    let split = p.glitch_split.unwrap_or(amount * 0.4).clamp(0.0, 1.0);
     let rand = |x: f32| fract((x * 12.9898 + seed).sin() * 43_758.547);
+    let swap = |v: [f32; 2]| if vertical { [v[1], v[0]] } else { v };
     let size = s.f.size();
     render(s.t.w, s.t.h, |i, j| {
         let q = s.centre(i, j);
-        let v_uv = [q[0] / size[0], q[1] / size[1]];
-        let band = (v_uv[1] * 24.0).floor();
-        let r = rand(band);
-        let shift = if r > 0.7 { rand(band + 1.0) - 0.5 } else { 0.0 } * amount * 0.12;
-        let uv = [fract(v_uv[0] + shift), v_uv[1]];
-        let ca = amount * 0.012 * rand(band + 5.0);
-        let sr = s.uv([uv[0] + ca, uv[1]]);
+        let st = swap([q[0] / size[0], q[1] / size[1]]);
+        let band = (st[1] * bands).floor();
+        let torn = if amount > 0.0 { 0.1 + 0.6 * amount } else { 0.0 };
+        let shift = if rand(band) < torn { (rand(band + 1.0) - 0.5) * 2.0 } else { 0.0 } * amount * 0.25;
+        let uv = swap([fract(st[0] + shift), st[1]]);
+        let ca = swap([split * 0.03 * rand(band + 5.0), 0.0]);
+        let sr = s.uv([uv[0] + ca[0], uv[1] + ca[1]]);
         let sg = s.uv(uv);
-        let sb = s.uv([uv[0] - ca, uv[1]]);
+        let sb = s.uv([uv[0] - ca[0], uv[1] - ca[1]]);
         repremul([straight_work(sr, sp)[0], straight_work(sg, sp)[1], straight_work(sb, sp)[2]], sg[3], sp)
     })
 }

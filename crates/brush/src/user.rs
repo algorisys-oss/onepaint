@@ -183,9 +183,44 @@ pub(crate) fn user_preset(id: &str) -> Option<BrushPreset> {
 }
 
 pub(crate) fn user_tip(id: &str) -> Option<Arc<Mask>> {
-    read(|l| l.tips.get(id).cloned()).flatten()
+    read(|l| l.tips.get(id).cloned()).flatten().or_else(|| drawing().read().ok()?.tips.get(id).cloned())
 }
 
 pub(crate) fn user_grain(id: &str) -> Option<Arc<Mask>> {
-    read(|l| l.grains.get(id).map(|g| g.mask.clone())).flatten()
+    read(|l| l.grains.get(id).map(|g| g.mask.clone())).flatten().or_else(|| drawing().read().ok()?.grains.get(id).map(|g| g.mask.clone()))
+}
+
+/// Tips and grains that came with opened drawings (happypaint v0.241.26,
+/// `registerBrushAssets`): they resolve like the library's, for this run
+/// only, and never join the saved library.
+fn drawing() -> &'static RwLock<UserLibrary> {
+    static D: OnceLock<RwLock<UserLibrary>> = OnceLock::new();
+    D.get_or_init(Default::default)
+}
+
+/// A user tip's or grain's mask and name, from the library or a drawing.
+pub fn user_asset(id: &str) -> Option<(Arc<Mask>, Option<String>)> {
+    if id.starts_with(USER_GRAIN_PREFIX) {
+        let find = |l: &UserLibrary| l.grains.get(id).map(|g| (g.mask.clone(), Some(g.name.clone())));
+        return read(find).flatten().or_else(|| find(&*drawing().read().ok()?));
+    }
+    user_tip(id).map(|m| (m, None))
+}
+
+/// Register a drawing's tip or grain: raw square 8-bit coverage (tip) or
+/// height (grain). Skipped when the id is already known, or the data isn't
+/// a square. Returns whether it was added.
+pub fn register_drawing_asset(grain: bool, id: &str, name: Option<&str>, data: &[u8]) -> bool {
+    let n = (data.len() as f64).sqrt() as usize;
+    if data.is_empty() || n * n != data.len() || user_asset(id).is_some() {
+        return false;
+    }
+    let Ok(mut d) = drawing().write() else { return false };
+    let mask = Arc::new(Mask::from_u8(n, data));
+    if grain {
+        d.grains.insert(id.into(), UserGrain { name: name.unwrap_or(id).into(), mask });
+    } else {
+        d.tips.insert(id.into(), mask);
+    }
+    true
 }

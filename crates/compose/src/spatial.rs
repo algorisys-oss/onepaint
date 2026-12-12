@@ -45,7 +45,7 @@ pub fn apply(src: &Surface, doc: Rect, frame: Frame, kind: Kind, params: &Params
             .par_iter()
             .filter_map(|&(tx, ty)| {
                 let mut buf = src.tile(tx, ty)?.to_f32();
-                for (p, px) in buf.chunks_exact_mut(4).enumerate() {
+                for (p, px) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let (x, y) = (tx * TILE + p as i32 % TILE, ty * TILE + p as i32 / TILE);
                     let o = prepared.color_px([px[0], px[1], px[2], px[3]], x, y);
                     px.copy_from_slice(&o);

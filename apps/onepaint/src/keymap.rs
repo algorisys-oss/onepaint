@@ -98,6 +98,8 @@ actions! {
     ToggleGuidesEdit = "toggle-guides-edit", "Edit guides (draw / move / angle)", View, ["shift+g"];
     ToggleMeasure = "toggle-measure", "Measure (distance & angle)", View, ["shift+d"];
     RotateReset = "rotate-reset", "Reset canvas rotation", View, ["5"];
+    MirrorH = "mirror-h", "Mirror canvas left–right", View, ["shift+h"];
+    MirrorV = "mirror-v", "Mirror canvas top–bottom", View, ["shift+v"];
     ToggleLayersPanel = "toggle-layers-panel", "Layers panel", View, ["alt+l"];
     ToggleBrushPanel = "toggle-brush-panel", "Brush settings panel", View, ["alt+b"];
     ToggleReference = "toggle-reference", "Reference window", View, ["alt+r"];
@@ -386,9 +388,9 @@ mod tests {
         assert_eq!(action_for(Key::T, CTRL, &ov), Some(Action::ToolMove));
         // An override replaces the defaults; clashes go to the earlier action.
         let mut ov = Overrides::new();
-        ov.insert("tool-move".into(), "shift+v".into());
+        ov.insert("tool-move".into(), "shift+j".into());
         assert_eq!(action_for(Key::T, CTRL, &ov), None);
-        assert_eq!(action_for(Key::V, Modifiers::SHIFT, &ov), Some(Action::ToolMove));
+        assert_eq!(action_for(Key::J, Modifiers::SHIFT, &ov), Some(Action::ToolMove));
         ov.insert("tool-smudge".into(), "b".into());
         assert_eq!(action_for(Key::B, Modifiers::NONE, &ov), Some(Action::ToolBrush));
         assert_eq!(duplicated(&ov), vec![Action::ToolBrush, Action::ToolSmudge]);

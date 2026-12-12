@@ -513,8 +513,16 @@ fn adjust(op: Op, s: vec4<f32>, pos: vec2<i32>) -> vec4<f32> {
             var h = rgb2hsv(c01(w));
             h.x = fract(h.x + p0.x / 360.0);
             h.y = clamp(h.y * (1.0 + p0.y), 0.0, 1.0);
-            h.z = clamp(h.z * (1.0 + p0.z), 0.0, 1.0);
-            o = hsv2rgb(h);
+            if (p0.w > 0.5) {
+                // Photoshop's Lightness (happypaint v0.241.12): toward white
+                // above 0, toward black below.
+                o = hsv2rgb(h);
+                o = select(o * (1.0 + p0.z), mix(o, vec3<f32>(1.0), p0.z), p0.z >= 0.0);
+            } else {
+                // Legacy: layers saved before keep their look.
+                h.z = clamp(h.z * (1.0 + p0.z), 0.0, 1.0);
+                o = hsv2rgb(h);
+            }
         }
         case 3u: {
             // Black & White (filters colour.rs `black_white`): p0 amount and

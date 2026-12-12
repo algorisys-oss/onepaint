@@ -249,7 +249,7 @@ impl Space {
         if self == to {
             return;
         }
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0.iter_mut() {
             let q = [p[0], p[1], p[2], p[3]];
             let c = if to == Space::Linear { prem_srgb_to_lin(q) } else { prem_lin_to_srgb(q) };
             p.copy_from_slice(&c);

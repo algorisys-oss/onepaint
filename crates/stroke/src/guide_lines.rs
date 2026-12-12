@@ -33,6 +33,16 @@ impl GuideLine {
         self.locked == Some(true)
     }
 
+    /// The guide after the canvas is reframed: `x' = x·sx + dx`,
+    /// `y' = y·sy + dy` (Canvas Size and Crop shift, Image Size scales).
+    /// Under a non-uniform scale the direction stretches too, so a diagonal
+    /// guide stays on the same artwork (happypaint v0.228.2).
+    pub fn reframed(&self, sx: f64, sy: f64, dx: f64, dy: f64) -> Self {
+        let d = self.direction();
+        let angle = if sx == sy { self.angle } else { normalize_angle((d[1] * sy).atan2(d[0] * sx)) };
+        Self { x: self.x * sx + dx, y: self.y * sy + dy, angle, ..self.clone() }
+    }
+
     pub fn direction(&self) -> Pt {
         [self.angle.cos(), self.angle.sin()]
     }

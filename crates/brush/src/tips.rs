@@ -189,7 +189,7 @@ pub fn paper_look(id: &str) -> Option<Arc<PaperLook>> {
     }
     let n = crate::paper_field::TILE_UNITS;
     let rg = crate::paper_field::paper_look_tile(g.kind, n);
-    let (m, f): (Vec<u8>, Vec<u8>) = rg.chunks_exact(2).map(|p| (p[0], p[1])).unzip();
+    let (m, f): (Vec<u8>, Vec<u8>) = rg.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).unzip();
     let l = Arc::new(PaperLook {
         mottle_tile: Mask::from_u8(n, &m),
         fleck_tile: Mask::from_u8(n, &f),

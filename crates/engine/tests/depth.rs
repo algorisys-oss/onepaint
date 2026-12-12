@@ -95,7 +95,7 @@ fn an_8bit_stroke_core_matches_the_float_one() {
     let id = b.active().to_string();
     let layer = b.doc().layer(&id).unwrap();
     let mut checked = 0;
-    for (i, (p, q)) in fa.chunks_exact(4).zip(fb.chunks_exact(4)).enumerate() {
+    for (i, (p, q)) in fa.as_chunks::<4>().0.iter().zip(fb.as_chunks::<4>().0.iter()).enumerate() {
         let (x, y) = ((i % 600) as i32, (i / 600) as i32);
         if layer.pixels.get(x, y)[3] < 1.0 {
             continue;

@@ -343,14 +343,71 @@ fn toast(app: &mut App, ctx: &egui::Context, screen: egui::Rect) {
         });
 }
 
+/// The New drawing size presets.
+const SIZE_PRESETS: [(&str, u32, u32); 5] =
+    [("Screen", 1920, 1080), ("Square", 2048, 2048), ("Sketch", 2048, 1536), ("A4 · 300 dpi", 2480, 3508), ("4K", 3840, 2160)];
+
+/// New drawing, in two columns (happypaint v0.215.14): sizes on the left
+/// (the last six used, then the presets, then a typed size); paper, colour
+/// depth and the memory note on the right.
 fn new_doc(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    ui.set_width(320.0);
+    let wide = ui.ctx().content_rect().width() > 760.0;
+    ui.set_width(if wide { 640.0 } else { 320.0 });
     ui.label(RichText::new("New canvas").font(theme::semibold(16.0)).color(t.fg));
     ui.add_space(8.0);
-    for (name, w, h) in
-        [("Screen", 1920, 1080), ("Square", 2048, 2048), ("Sketch", 2048, 1536), ("A4 · 300 dpi", 2480, 3508), ("4K", 3840, 2160)]
-    {
+    if wide {
+        ui.columns(2, |cols| {
+            new_doc_sizes(app, &mut cols[0]);
+            new_doc_options(app, &mut cols[1]);
+        });
+    } else {
+        new_doc_sizes(app, ui);
+        ui.add_space(8.0);
+        new_doc_options(app, ui);
+    }
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        if widgets::primary_button(ui, "Create", 120.0).clicked() {
+            let [w, h] = app.new_doc;
+            crate::settings::add_recent_size(&mut app.settings.recent_sizes, [w, h]);
+            app.settings.save();
+            app.request(crate::Pending::New(w, h), ui.ctx());
+        }
+        if widgets::secondary_button(ui, "Cancel", 90.0).clicked() {
+            app.popover = None;
+        }
+    });
+}
+
+fn new_doc_sizes(app: &mut App, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    // Recent sizes, newest first; one matching a preset carries its name;
+    // ✕ forgets one (happypaint v0.228.4).
+    if !app.settings.recent_sizes.is_empty() {
+        widgets::section_label(ui, "Recent");
+        let mut forget = None;
+        for (i, [w, h]) in app.settings.recent_sizes.clone().into_iter().enumerate() {
+            let name = SIZE_PRESETS.iter().find(|p| p.1 == w && p.2 == h).map_or("", |p| p.0);
+            ui.horizontal(|ui| {
+                let sel = app.new_doc == [w, h];
+                let label = if name.is_empty() { format!("{w}×{h}") } else { name.to_string() };
+                if widgets::menu_item(ui, if sel { Some("check") } else { None }, &label, &format!("{w}×{h}")).clicked() {
+                    app.new_doc = [w, h];
+                }
+                if onepaint_ui_kit::icons::button(ui, "x", 18.0, false, &format!("Forget {w}×{h}")).clicked() {
+                    forget = Some(i);
+                }
+            });
+        }
+        if let Some(i) = forget {
+            app.settings.recent_sizes.remove(i);
+            app.settings.save();
+        }
+        ui.add_space(6.0);
+    }
+    widgets::section_label(ui, "Presets");
+    for (name, w, h) in SIZE_PRESETS {
         let sel = app.new_doc == [w, h];
         if widgets::menu_item(ui, if sel { Some("check") } else { None }, name, &format!("{w}×{h}")).clicked() {
             app.new_doc = [w, h];
@@ -363,7 +420,10 @@ fn new_doc(app: &mut App, ui: &mut Ui) {
         ui.label("×");
         ui.add(egui::DragValue::new(&mut app.new_doc[1]).range(16..=16384).suffix(" px"));
     });
-    ui.add_space(8.0);
+}
+
+fn new_doc_options(app: &mut App, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
     ui.label(RichText::new("Paper").color(t.fg_muted));
     let cur = onepaint_doc::PAPER_PRESETS.get(app.new_paper).map_or("smooth", |p| p.id);
     if let Some(id) = paper_picker(ui, cur) {
@@ -393,16 +453,6 @@ fn new_doc(app: &mut App, ui: &mut Ui) {
         crate::memory::Level::Over => t.danger,
     };
     ui.add(egui::Label::new(RichText::new(advice).font(theme::medium(10.5)).color(color)).wrap());
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        if widgets::primary_button(ui, "Create", 120.0).clicked() {
-            let [w, h] = app.new_doc;
-            app.request(crate::Pending::New(w, h), ui.ctx());
-        }
-        if widgets::secondary_button(ui, "Cancel", 90.0).clicked() {
-            app.popover = None;
-        }
-    });
 }
 
 fn brushes(app: &mut App, ui: &mut Ui) {

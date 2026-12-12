@@ -18,7 +18,7 @@ fn curve() -> PathSpec {
             closed: false,
             anchors: vec![first, a(100.0, 50.0, Some(([-20.0, -10.0], [20.0, 10.0])), AnchorKind::Smooth), PathAnchor::corner(200.0, 0.0)],
         }],
-        stroke: Some(PathStroke { brush_id: "ink".into(), size: 10.0, color: [1.0, 0.0, 0.0], opacity: 1.0, seed: None }),
+        stroke: Some(PathStroke { brush_id: "ink".into(), size: 10.0, color: [1.0, 0.0, 0.0], opacity: 1.0, seed: None, brush: None }),
         fill: None,
     }
 }

@@ -197,6 +197,9 @@ pub enum Command {
         column: usize,
     },
     AddTrack,
+    /// The flipbook's "+ Track": the frames become one track and an empty
+    /// track opens above it (happypaint `startTracks`, v0.241.19).
+    StartTracks,
     DeleteTrack {
         id: NodeId,
     },

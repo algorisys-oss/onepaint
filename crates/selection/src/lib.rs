@@ -395,7 +395,7 @@ pub fn rasterize_polygons(w: u32, h: u32, contours: &[Vec<Pt>]) -> Mask {
             }
         }
         xs.sort_by(f64::total_cmp);
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0.iter() {
             let s = (pair[0].round() as i64).max(0);
             let e = (pair[1].round() as i64 - 1).min(w as i64 - 1);
             for x in s..=e {

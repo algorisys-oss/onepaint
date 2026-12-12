@@ -48,7 +48,7 @@ pub fn feathered_tile(mask: &Surface, feather: f32, tx: i32, ty: i32, doc: [u32;
     }
     // The mask's R channel over the window, one tile at a time.
     let planes: Vec<Option<Vec<f32>>> =
-        tiles.iter().map(|t| t.as_ref().map(|t| t.to_f32().chunks_exact(4).map(|p| p[0]).collect())).collect();
+        tiles.iter().map(|t| t.as_ref().map(|t| t.to_f32().as_chunks::<4>().0.iter().map(|p| p[0]).collect())).collect();
     let m = |x: i32, y: i32| -> f32 {
         let (x, y) = (x.clamp(0, dw - 1), y.clamp(0, dh - 1));
         let (i, j) = ((x.div_euclid(TILE) - wx0) as usize, (y.div_euclid(TILE) - wy0) as usize);

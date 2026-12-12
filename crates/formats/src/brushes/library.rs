@@ -84,7 +84,7 @@ fn read_mask(root: &Path, file: &str) -> Option<TipMask> {
     if img.width != img.height || img.width == 0 {
         return None;
     }
-    let red: Vec<u8> = img.rgba.chunks_exact(4).map(|p| p[0]).collect();
+    let red: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
     Some(TipMask::from_u8(img.width as usize, &red))
 }
 

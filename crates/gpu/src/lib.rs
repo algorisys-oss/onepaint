@@ -40,6 +40,9 @@ pub struct ViewParams {
     pub checker_b: [f32; 4],
     /// Seconds, for the marching-ants animation.
     pub time: f32,
+    /// The view is mirrored left–right, top–bottom (after the rotation is
+    /// undone; see `engine::view`).
+    pub flip: [bool; 2],
 }
 
 #[repr(C)]
@@ -533,7 +536,7 @@ impl CanvasGpu {
             view: self.view[0],
             lo: self.view[1],
             hi: self.view[2],
-            space: [if self.gamma { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            space: [if self.gamma { 1.0 } else { 0.0 }, f32::from(u8::from(v.flip[0])), f32::from(u8::from(v.flip[1])), 0.0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
     }

@@ -58,7 +58,7 @@ pub fn keeps_transparency(format: crate::export::ExportFormat, psd: bool, cmyk: 
 /// Flatten straight-alpha RGBA8 onto opaque white, in place: what the JPEG,
 /// PPM and TIFF exporters get.
 pub fn flatten_on_white(rgba: &mut [u8]) {
-    for p in rgba.chunks_exact_mut(4) {
+    for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
         let a = p[3] as f32 / 255.0;
         for c in &mut p[..3] {
             *c = (*c as f32 * a + 255.0 * (1.0 - a)).round() as u8;
@@ -71,7 +71,7 @@ pub fn flatten_on_white(rgba: &mut [u8]) {
 /// pixel becomes what the press prints, media-relative, as Print preview
 /// shows it. Alpha is left alone.
 pub fn proof(press: &onepaint_color::cmyk::Press, rgba: &mut [u8]) {
-    for p in rgba.chunks_exact_mut(4) {
+    for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
         let rgb = [p[0], p[1], p[2]].map(|v| v as f64 / 255.0);
         let (out, _) = onepaint_color::cmyk::proof_with(press, rgb, false, false);
         for c in 0..3 {

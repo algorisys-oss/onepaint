@@ -376,11 +376,15 @@ fn blur_out(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let ink = 1.0 - clamp(e, 0.0, 1.0);
                 v = vec4<f32>(vec3<f32>(prm.k0.w * ink), ink);
             } else if (prm.mode == 4u) {
-                // BLOOM_COMBINE_SRC: screen the glow over the source; alpha kept.
+                // BLOOM_COMBINE_SRC: screen the glow over the painted pixels
+                // and spill it into transparent ones as a premultiplied
+                // light pixel (happypaint v0.215.12).
                 let s = textureLoad(orig, l, 0);
                 let base = to_work(unpremul(s));
                 let gl = to_work(clamp(v.xyz, vec3<f32>(0.0), vec3<f32>(1.0))) * prm.amount;
-                v = repremul(1.0 - (1.0 - base) * (1.0 - gl), s.w);
+                let g = clamp(from_work(clamp(gl, vec3<f32>(0.0), vec3<f32>(1.0))), vec3<f32>(0.0), vec3<f32>(1.0));
+                let spill = vec4<f32>(g, max(g.x, max(g.y, g.z))) * (1.0 - s.w);
+                v = repremul(1.0 - (1.0 - base) * (1.0 - gl), s.w) + spill;
             }
         }
     }

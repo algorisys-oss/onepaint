@@ -330,3 +330,47 @@ fn regions_match_the_whole_document() {
         }
     }
 }
+
+/// happypaint v0.241.1: Amount tears more bands further; Direction, Bands,
+/// Colour split and the seed each change the picture; a split alone counts.
+#[test]
+fn glitch_controls_each_change_the_picture() {
+    let src = ramp(W, H);
+    let run = |p: Params| apply_spatial(Kind::Glitch, &p, &src, W, H);
+    let changed = |o: &[f32]| o.chunks(4).zip(src.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| (x - y).abs() > 1e-4)).count();
+    let base = Params { amount: Some(1.0), ..Default::default() };
+    let full = run(base.clone());
+    let quarter = run(Params { amount: Some(0.25), ..base.clone() });
+    assert!(changed(&full) > changed(&quarter), "{} vs {}", changed(&full), changed(&quarter));
+    for (what, p) in [
+        ("direction", Params { glitch_dir: Some("vertical".into()), ..base.clone() }),
+        ("bands", Params { glitch_bands: Some(6.0), ..base.clone() }),
+        ("split", Params { glitch_split: Some(1.0), ..base.clone() }),
+        ("seed", Params { gen_seed: Some(57.0), ..base.clone() }),
+    ] {
+        assert!(!all_close(&run(p), &full, 1e-4), "{what} changes the picture");
+    }
+    // Unset split and seed are the old ones: 0.4 × amount and 23.
+    assert_eq!(full, run(Params { glitch_split: Some(0.4), gen_seed: Some(23.0), ..base.clone() }));
+    // A split alone, with no tears, still glitches; neither is the identity.
+    let split_only = Params { amount: Some(0.0), glitch_split: Some(0.5), ..Default::default() };
+    assert!(!is_identity(Kind::Glitch, &split_only));
+    assert!(is_identity(Kind::Glitch, &Params { amount: Some(0.0), ..Default::default() }));
+}
+
+/// happypaint v0.215.12: Bloom on bright strokes over transparency glows into
+/// the transparent pixels around them; a fully opaque layer is unchanged.
+#[test]
+fn bloom_spills_glow_into_transparent_pixels() {
+    let src: Vec<f32> = (0..W * H)
+        .flat_map(|i| {
+            let (x, y) = (i % W, i / W);
+            if (28..36).contains(&x) && (20..28).contains(&y) { [1.0, 1.0, 1.0, 1.0] } else { [0.0; 4] }
+        })
+        .collect();
+    let out = apply_spatial(Kind::Bloom, &default_params(Kind::Bloom), &src, W, H);
+    let halo = px(&out, W, 25, 24);
+    assert!(halo[3] > 0.02 && halo[0] > 0.02, "a glow next to the light: {halo:?}");
+    assert!(halo[0] <= halo[3] + 1e-6, "premultiplied");
+    assert_eq!(px(&out, W, 0, 0)[3], 0.0, "far away stays clear");
+}

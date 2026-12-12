@@ -14,6 +14,7 @@ mod depth_ops;
 mod filter_ops;
 pub mod guides;
 pub use command::{Command, WashFillOptions};
+mod drawing_fonts;
 mod frame_ops;
 mod happy_replay;
 mod height_ops;
@@ -22,6 +23,7 @@ mod mask_ops;
 mod paint_ops;
 mod panel_ops;
 mod paper_ops;
+pub mod path_brush;
 pub mod path_ops;
 pub mod recording;
 mod saved_selection_ops;
@@ -377,6 +379,10 @@ pub struct Preferences {
     pub view_zoom: f64,
     /// Undo steps kept (5..=1000; default 200).
     pub max_history_steps: usize,
+    /// Saves carry a full-size picture of the drawing, so other apps and
+    /// versions that can't read the layers can still show it (happypaint
+    /// v0.241.28, "Save a full-size picture"; default on).
+    pub save_picture: bool,
 }
 
 pub const BRUSH_SIZE_HARD_MAX: f64 = 10000.0;
@@ -390,6 +396,7 @@ impl Default for Preferences {
             screen_zoom: None,
             view_zoom: 1.0,
             max_history_steps: onepaint_history::DEFAULT_MAX_ENTRIES,
+            save_picture: true,
         }
     }
 }
@@ -433,6 +440,10 @@ pub struct SaveJob {
     /// filters applied, spatial adjustments rendered).
     shown: Option<onepaint_doc::Document>,
     cache: std::sync::Arc<std::sync::Mutex<onepaint_formats::ChunkCache>>,
+    /// Carry the full-size picture ([`Preferences::save_picture`]).
+    picture: bool,
+    /// Custom tips and grains the path brushes use (happypaint v0.241.26).
+    assets: Vec<onepaint_formats::Asset>,
 }
 
 impl SaveJob {
@@ -441,9 +452,24 @@ impl SaveJob {
     pub fn run(self) -> Result<Vec<u8>, EngineError> {
         let mut flat = onepaint_compose::flatten(self.shown.as_ref().unwrap_or(&self.doc), None);
         self.doc.space().convert(&mut flat, onepaint_color::Space::Linear);
-        let thumb = onepaint_formats::thumbnail_jpeg(&flat, self.doc.width, self.doc.height, 320, 240).ok();
+        let (w, h) = (self.doc.width, self.doc.height);
+        let thumb = onepaint_formats::thumbnail_jpeg(&flat, w, h, 320, 240).ok();
+        // What Export PNG makes at 100 %: DPI and colour profile included.
+        let picture = self
+            .picture
+            .then(|| {
+                let o = onepaint_formats::export::ExportOptions {
+                    dpi: self.doc.dpi,
+                    display_p3: self.doc.color_space == "display-p3",
+                    ..Default::default()
+                };
+                onepaint_formats::export::export_flat(&flat, w, h, &o).ok().map(|(png, _, _)| png)
+            })
+            .flatten();
+        let pictures =
+            onepaint_formats::SaveParts { thumbnail_jpeg: thumb.as_deref(), composite_png: picture.as_deref(), assets: &self.assets };
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(onepaint_formats::write_happypaint_cached(&self.doc, thumb.as_deref(), APP_VERSION, &mut cache)?)
+        Ok(onepaint_formats::write_happypaint_parts(&self.doc, &pictures, APP_VERSION, &mut cache)?)
     }
 }
 
@@ -466,6 +492,9 @@ pub struct Session {
     stroke: Option<ActiveStroke>,
     /// The stroke being begun is a Shift+click line (`stroke_line`).
     straight: bool,
+    /// The live stroke is a closed outline (a Shape-tool or QuickShape loop):
+    /// it starts and ends at one point, so it has no ends to taper.
+    closed: bool,
     /// Where the last brush or eraser stroke ended (doc px), for Shift+click.
     last_stroke_end: Option<[f64; 2]>,
     events: Vec<Event>,
@@ -532,7 +561,9 @@ fn tile_bytes(t: &Option<Arc<Tile>>) -> usize {
 /// Decode a `.happypaint` file without a session, so it can run on a worker
 /// thread (spec 41); hand the result to [`Session::open_document`].
 pub fn decode_happypaint(bytes: &[u8], progress: &Progress) -> Result<Document, EngineError> {
-    Ok(onepaint_formats::read_happypaint_with(bytes, progress)?)
+    // A later onepaint's file is refused before any pixel is decoded, so
+    // this version never saves over what it may not fully understand.
+    Ok(onepaint_formats::read_happypaint_as(bytes, progress, Some(APP_VERSION))?)
 }
 
 /// Decode a PSD/PSB as [`decode_happypaint`] does.
@@ -559,7 +590,10 @@ impl Session {
         Self::from_document(Document::new(width, height, background))
     }
 
-    pub fn from_document(doc: Document) -> Self {
+    pub fn from_document(mut doc: Document) -> Self {
+        path_brush::register_assets(&doc);
+        path_brush::freeze(&mut doc);
+        drawing_fonts::register(&mut doc);
         let active = doc.layer_ids().last().cloned().or_else(|| doc.root.last().map(|n| n.id().to_string())).unwrap_or_default();
         let mut s = Self {
             doc,
@@ -572,6 +606,7 @@ impl Session {
             prefs: Preferences::default(),
             stroke: None,
             straight: false,
+            closed: false,
             last_stroke_end: None,
             events: Vec::new(),
             dirty: BTreeSet::new(),
@@ -704,12 +739,15 @@ impl Session {
         MemoryUse { pixels, history: self.history.bytes() }
     }
 
+    /// With a filter panel open, Undo always does something: it steps the
+    /// panel back, or closes it.
     pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        self.filter.is_some() || self.history.can_undo()
     }
 
+    /// With a filter panel open, Redo steps only the panel.
     pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        if self.filter.is_some() { self.filter_can_step(false) } else { self.history.can_redo() }
     }
 
     pub fn is_stroking(&self) -> bool {
@@ -803,16 +841,41 @@ impl Session {
     /// Eyedropper: the composite colour at a canvas pixel, or `None` outside the
     /// canvas or where it is fully transparent (happypaint `pickColor`).
     pub fn sample_color(&self, x: i32, y: i32) -> Option<Rgba> {
-        if x < 0 || y < 0 || x as u32 >= self.doc.width || y as u32 >= self.doc.height {
+        self.sample_color_sized(x, y, 1)
+    }
+
+    /// [`Self::sample_color`] averaged over a `size` × `size` square about the
+    /// pixel, clipped to the canvas (happypaint v0.240.4: point, 3 × 3, 5 × 5
+    /// or 11 × 11). The mean is of premultiplied pixels, so transparent ones
+    /// don't grey it; `None` when the whole square is transparent.
+    pub fn sample_color_sized(&self, x: i32, y: i32, size: u32) -> Option<Rgba> {
+        let (w, h) = (self.doc.width as i32, self.doc.height as i32);
+        if x < 0 || y < 0 || x >= w || y >= h {
             return None;
         }
-        let (tx, ty) = onepaint_raster::tile_of(x, y);
-        let b = composite_tile(&self.display_doc(), tx, ty, self.overlay().as_ref());
-        let i = (((y - ty * TILE) * TILE + (x - tx * TILE)) * 4) as usize;
-        if b[i + 3] <= 0.0 {
+        let half = (size.max(1) as i32 - 1) / 2;
+        let r = Rect::new((x - half).max(0), (y - half).max(0), 0, 0);
+        let r = Rect::new(r.x, r.y, (x + half + 1).min(w) - r.x, (y + half + 1).min(h) - r.y);
+        let shown = self.display_doc();
+        let overlay = self.overlay();
+        let mut sum = [0.0f64; 4];
+        for (tx, ty) in r.tiles() {
+            let b = composite_tile(&shown, tx, ty, overlay.as_ref());
+            let Some(part) = r.intersect(&Rect::from_tile(tx, ty)) else { continue };
+            for py in part.y..part.bottom() {
+                for px in part.x..part.right() {
+                    let i = (((py - ty * TILE) * TILE + (px - tx * TILE)) * 4) as usize;
+                    for (k, v) in sum.iter_mut().enumerate() {
+                        *v += f64::from(b[i + k]);
+                    }
+                }
+            }
+        }
+        if sum[3] <= 0.0 {
             return None;
         }
-        let mut c = self.doc.space().color([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let n = f64::from(r.w * r.h);
+        let mut c = self.doc.space().color(sum.map(|v| (v / n) as f32));
         c.a = 1.0;
         Some(c)
     }
@@ -852,7 +915,12 @@ impl Session {
 
     /// Open a document decoded off the UI thread by one of the `decode_*`
     /// functions (spec 41), replacing the current document.
-    pub fn open_document(&mut self, doc: Document) {
+    pub fn open_document(&mut self, mut doc: Document) {
+        // The tips and grains it carries resolve for this run; strokes from
+        // before path brushes were kept take the brush their id names now.
+        path_brush::register_assets(&doc);
+        path_brush::freeze(&mut doc);
+        drawing_fonts::register(&mut doc);
         self.replace_document(doc);
     }
 
@@ -893,7 +961,8 @@ impl Session {
             std::borrow::Cow::Owned(d) => Some(d),
             std::borrow::Cow::Borrowed(_) => None,
         };
-        SaveJob { doc: self.doc.clone(), shown, cache: self.save_cache.clone() }
+        let assets = path_brush::assets_for_save(&self.doc);
+        SaveJob { doc: self.doc.clone(), shown, cache: self.save_cache.clone(), picture: self.prefs.save_picture, assets }
     }
 
     /// What you see (the current animation frame, without onion ghosts), encoded.
@@ -934,8 +1003,8 @@ impl Session {
         // Any live stroke is cancelled first, so a recording logs its Cancel
         // ahead of this Begin (a replay would otherwise cancel the new one).
         self.stroke_cancel();
-        let (zoom, straight) = (self.prefs.view_zoom, self.straight);
-        self.rec(|t| recording::RecEvent::Begin { t, p, zoom: Some(zoom), straight });
+        let (zoom, straight, closed) = (self.prefs.view_zoom, self.straight, self.closed);
+        self.rec(|t| recording::RecEvent::Begin { t, p, zoom: Some(zoom), straight, closed });
         self.commit_filter();
         self.commit_transform();
         if !self.mask_target() {
@@ -981,6 +1050,11 @@ impl Session {
             // the press, and tapered ends would pinch every joint of a chain.
             brush.smoothing = 0.0;
             brush.stabilizer = None;
+            brush.taper = None;
+        }
+        if self.closed {
+            // A tapering nib (G-pen) thinned both ends of a loop to a notch
+            // where it starts and ends (happypaint v0.217.1).
             brush.taper = None;
         }
         let lin = if to_mask {
@@ -1036,6 +1110,15 @@ impl Session {
     /// smoothing, stabilizer or taper (Photoshop's Shift+click, happypaint
     /// v0.204.14). Called again while the line is live, it re-aims it: the
     /// line restarts, so it stays one undo step at [`Self::stroke_end`].
+    /// Begin a stroke along a closed outline (a Shape-tool or QuickShape
+    /// circle, rectangle or polygon): as [`Self::stroke_begin`], with the
+    /// brush's taper off.
+    pub fn stroke_begin_closed(&mut self, p: StrokePoint) {
+        self.closed = true;
+        self.stroke_begin(p);
+        self.closed = false;
+    }
+
     pub fn stroke_line(&mut self, a: StrokePoint, b: StrokePoint) {
         self.straight = true;
         self.stroke_begin(a);
@@ -1334,8 +1417,23 @@ impl Session {
         if self.filter.is_some() {
             match &cmd {
                 Command::UpdateFilter { .. } | Command::CommitFilter | Command::CancelFilter => {}
+                // Undo steps the panel's settings back; with none left it
+                // closes the panel (the layer goes back as it was) and
+                // undoes the document as usual. Redo only steps the panel
+                // (happypaint v0.215.12).
                 Command::Undo => {
-                    self.cancel_filter();
+                    if !self.filter_step(true) {
+                        self.cancel_filter();
+                        self.undo();
+                    }
+                    return Ok(());
+                }
+                Command::Redo => {
+                    self.filter_step(false);
+                    return Ok(());
+                }
+                Command::SetActiveLayer { id } if self.retarget_filter(id) => {
+                    self.sync_playhead_to_active();
                     return Ok(());
                 }
                 _ => self.commit_filter(),
@@ -1386,7 +1484,7 @@ impl Session {
             Command::ScaleImage { width, height } => self.scale_image(width, height),
             Command::BeginFilter { kind } => self.begin_filter(&kind),
             Command::UpdateFilter { params } => {
-                self.update_filter(params);
+                self.edit_filter(params);
                 Ok(())
             }
             Command::CommitFilter => {
@@ -1468,6 +1566,7 @@ impl Session {
             Command::MoveSheet { id, column } => self.move_sheet(&id, column),
             Command::AddSheet { track, column } => self.add_sheet(&track, column),
             Command::AddTrack => self.add_track(),
+            Command::StartTracks => self.start_tracks(),
             Command::DeleteTrack { id } => self.delete_track(&id),
             Command::MoveTrack { id, delta } => self.move_track(&id, delta),
             Command::SetFrameRole { id, role } => self.set_frame_meta(&id, "animRole", role.map(serde_json::Value::String)),

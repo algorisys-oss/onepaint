@@ -476,7 +476,8 @@ fn to_work3(c: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(lin2srgb(c.x), lin2srgb(c.y), lin2srgb(c.z));
 }
 
-// `bloom_combine`: screen the rays over the backdrop in the work space.
+// `bloom_combine`: screen the rays over the backdrop in the work space,
+// spilling into transparent pixels.
 @compute @workgroup_size(8, 8, 1)
 fn rays_final(@builtin(global_invocation_id) gid: vec3<u32>) {
     let l = vec2<i32>(gid.xy);
@@ -488,5 +489,9 @@ fn rays_final(@builtin(global_invocation_id) gid: vec3<u32>) {
     let g = g_uv(g_in, uv);
     let base = work(s);
     let gl = to_work3(clamp(g.xyz, vec3<f32>(0.0), vec3<f32>(1.0))) * prm.k1.w;
-    textureStore(dst, l, repremul(1.0 - (1.0 - base) * (1.0 - gl), s.w));
+    // The glow spills into transparent pixels as a premultiplied light pixel
+    // (happypaint v0.215.12).
+    let sp = clamp(repremul(clamp(gl, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0).xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+    let spill = vec4<f32>(sp, max(sp.x, max(sp.y, sp.z))) * (1.0 - s.w);
+    textureStore(dst, l, repremul(1.0 - (1.0 - base) * (1.0 - gl), s.w) + spill);
 }

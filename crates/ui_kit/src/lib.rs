@@ -4,6 +4,7 @@
 //! See `docs/design-system.md`.
 
 pub mod command_palette;
+pub mod eval_expr;
 pub mod gradient_editor;
 pub mod gradient_stops;
 pub mod icons;

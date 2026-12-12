@@ -91,7 +91,7 @@ pub fn apply(buf: &mut Surface, doc: Rect, fx: Settle, grain: Option<&SettleGrai
         .filter_map(|&(tx, ty)| {
             let inner = Rect::from_tile(tx, ty).intersect(&doc)?;
             let wr = Rect::new(inner.x - REACH, inner.y - REACH, inner.w + 2 * REACH, inner.h + 2 * REACH).intersect(&doc)?;
-            let a = src.read_rect(wr).chunks_exact(4).map(|p| p[3]).collect();
+            let a = src.read_rect(wr).as_chunks::<4>().0.iter().map(|p| p[3]).collect();
             let win = Window { r: wr, a };
             let mut t = src.tile(tx, ty)?.to_f32();
             for y in inner.y..inner.bottom() {

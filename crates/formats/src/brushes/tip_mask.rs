@@ -115,7 +115,7 @@ pub fn image_to_tip_mask(rgba: &[u8], w: usize, h: usize, polarity: Polarity) ->
             // Meaningful transparency → the shape rides alpha and is usually
             // light; otherwise the majority tone is the background.
             let (mut sum, mut opaque, mut clear) = (0.0, 0usize, 0usize);
-            for p in px.chunks_exact(4) {
+            for p in px.as_chunks::<4>().0.iter() {
                 if p[3] < 16 {
                     clear += 1;
                 } else {
@@ -128,7 +128,9 @@ pub fn image_to_tip_mask(rgba: &[u8], w: usize, h: usize, polarity: Polarity) ->
         }
     };
     let cov: Vec<u8> = px
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let a = p[3] as f64 / 255.0;
             if a <= 0.0 {
@@ -169,7 +171,7 @@ pub fn gray_to_grain(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
 
 /// An image's R channel resized to `size`² (`.happybrush` `pngToBytes`).
 pub fn image_red_square(rgba: &[u8], w: usize, h: usize, size: usize) -> Option<Vec<u8>> {
-    let red: Vec<u8> = rgba.get(..w * h * 4)?.chunks_exact(4).map(|p| if p[3] == 0 { 0 } else { p[0] }).collect();
+    let red: Vec<u8> = rgba.get(..w * h * 4)?.as_chunks::<4>().0.iter().map(|p| if p[3] == 0 { 0 } else { p[0] }).collect();
     Some(resize_gray(&red, w, h, size, size))
 }
 

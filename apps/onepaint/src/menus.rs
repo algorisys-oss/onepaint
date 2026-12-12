@@ -26,7 +26,7 @@ macro_rules! cmds {
 cmds! {
     Gallery, NewCanvas, Open, Save, SaveAs, SaveBook, Export, PlaceImage, PasteImage, Paper,
     Undo, Redo, Cut, Copy, Paste, CopyToLayer, CutToLayer, FillForeground, FillBackground, Clear, Settings,
-    ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset,
+    ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
     ShowGuides, Rulers, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
     PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText,
@@ -141,6 +141,8 @@ pub fn build(app: &App) -> Vec<Menu> {
         Item(item(Cmd::RotateLeft, "Rotate canvas left").shortcut(key(app, Action::RotateLeft))),
         Item(item(Cmd::RotateRight, "Rotate canvas right").shortcut(key(app, Action::RotateRight))),
         Item(item(Cmd::RotateReset, "Reset rotation").shortcut(key(app, Action::RotateReset))),
+        Item(item(Cmd::MirrorH, "Mirror left–right").shortcut(key(app, Action::MirrorH)).checked(app.canvas.view.flip[0])),
+        Item(item(Cmd::MirrorV, "Mirror top–bottom").shortcut(key(app, Action::MirrorV)).checked(app.canvas.view.flip[1])),
         Sep,
         Item(item(Cmd::Grayscale, "Grayscale (value check)").shortcut("Ctrl+Y").checked(v.grayscale)),
         on(Cmd::PrintPreview, "Print preview (CMYK proof)", v.proof),
@@ -369,6 +371,13 @@ pub fn rotate(app: &mut App, deg: Option<f64>) {
     app.canvas.view.rotate_at(c, by);
 }
 
+/// Mirror the view about its centre (happypaint v0.241.0): the drawing
+/// itself is untouched.
+pub fn mirror(app: &mut App, axis: usize) {
+    let c = [app.canvas.view.view_size[0] / 2.0, app.canvas.view.view_size[1] / 2.0];
+    app.canvas.view.mirror_at(c, axis);
+}
+
 pub fn swap_colors(app: &mut App) {
     let (fg, bg) = (app.session.color(), app.canvas.options.background);
     app.set_color(bg);
@@ -474,6 +483,8 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::RotateLeft => rotate(app, Some(-15.0)),
         Cmd::RotateRight => rotate(app, Some(15.0)),
         Cmd::RotateReset => rotate(app, None),
+        Cmd::MirrorH => mirror(app, 0),
+        Cmd::MirrorV => mirror(app, 1),
         Cmd::Grayscale | Cmd::PrintPreview | Cmd::PaperWhite | Cmd::BlackInk | Cmd::GamutWarning => {
             let mut v = app.canvas.view_modes();
             match cmd {

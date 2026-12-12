@@ -55,7 +55,7 @@ impl Session {
                 }
             }
         }
-        data.chunks_exact(4).any(|p| p[3] > 0.0).then_some(Region { rect, data, space: self.doc.space() })
+        data.as_chunks::<4>().0.iter().any(|p| p[3] > 0.0).then_some(Region { rect, data, space: self.doc.space() })
     }
 
     fn insert_layer_with(&mut self, name: &str, pixels: Surface) {
@@ -95,7 +95,8 @@ impl Session {
         let surface = if s >= 1.0 {
             onepaint_formats::image_to_surface_in(img, ox as i32, oy as i32, self.doc.space())
         } else {
-            let src: Vec<f32> = img.rgba.chunks_exact(4).flat_map(|p| self.doc.space().from_srgb8([p[0], p[1], p[2], p[3]])).collect();
+            let src: Vec<f32> =
+                img.rgba.as_chunks::<4>().0.iter().flat_map(|p| self.doc.space().from_srgb8([p[0], p[1], p[2], p[3]])).collect();
             let bounds = Rect::new(0, 0, img.width as i32, img.height as i32);
             let m = transform::Affine::scale(s, s).then(&transform::Affine::translate(ox, oy));
             transform::resample(src, bounds, m, self.transform_clip(), false)

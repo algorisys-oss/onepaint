@@ -151,6 +151,15 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
             }
         }
         Tool::Fill => fill(app, ui),
+        Tool::Eyedropper => {
+            const SIZES: [(u32, &str); 4] = [(1, "Point"), (3, "3×3 average"), (5, "5×5 average"), (11, "11×11 average")];
+            let o = &mut app.canvas.options;
+            let names: Vec<&str> = SIZES.iter().map(|s| s.1).collect();
+            let cur = SIZES.iter().position(|s| s.0 == o.eyedropper_sample).unwrap_or(2);
+            if let Some(i) = dropdown(ui, "Sample", &names, cur, false) {
+                o.eyedropper_sample = SIZES[i].0;
+            }
+        }
         Tool::Gradient => {
             use onepaint_filters::gradient::Shape;
             let o = &mut app.canvas.options;

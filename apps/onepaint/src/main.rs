@@ -282,6 +282,8 @@ pub struct App {
     pub press: Option<std::sync::Arc<onepaint_color::cmyk::Press>>,
     /// Settings ▸ Keyboard shortcuts: the action waiting for a key press.
     pub capture: Option<Action>,
+    /// Settings ▸ the search box (happypaint v0.241.12).
+    pub settings_query: String,
     pub playback: timeline::Playback,
     pub reference: reference::ReferenceState,
     pub gallery: gallery::Gallery,
@@ -429,6 +431,7 @@ impl App {
             press: None,
             timing: Default::default(),
             capture: None,
+            settings_query: String::new(),
             settings: settings::Settings::load(if cfg!(test) || debug.scripted() { None } else { settings::default_path() }),
             playback: Default::default(),
             reference: Default::default(),
@@ -491,6 +494,10 @@ impl App {
             updater: update_ui::Updater::default(),
             autosave_warned: false,
         };
+        // New drawing opens on the last size used (happypaint v0.228.4).
+        if let Some(s) = app.settings.recent_sizes.first() {
+            app.new_doc = *s;
+        }
         app.press = press::restore(press::saved_path(app.settings.path.as_deref()).as_deref());
         app.canvas.set_press(app.press.clone());
         // The Gradient tool's stops and presets (tests and scripted runs keep their own).
@@ -698,6 +705,17 @@ impl App {
                 // An imported image saves as a new .happypaint, never over the source file.
                 self.path = (l.kind == FileKind::Native).then_some(l.path);
                 self.saved_history_len = Some(0);
+            }
+            loading::Outcome::Picture(doc, why) => {
+                // Only a picture of the drawing: it is new, unsaved work, so
+                // Save never writes it over the file it came from.
+                self.session.open_document(doc);
+                let d = self.session.doc();
+                self.canvas.reset_for([d.width, d.height]);
+                self.thumbs.clear();
+                self.path = None;
+                self.saved_history_len = None;
+                self.notify(format!("{why} Its saved picture opened instead, as a new drawing."), now);
             }
             loading::Outcome::Cancelled => {}
             loading::Outcome::Failed(e) => self.notify(format!("Couldn't open {}: {e}", l.path.display()), now),
@@ -1250,6 +1268,12 @@ impl App {
         // Settings ▸ Keyboard shortcuts is waiting for a key: it takes the press.
         if self.popover != Some(Popover::Settings) {
             self.capture = None;
+            self.settings_query.clear();
+        }
+        // Esc clears the settings search first; a second Esc closes.
+        if self.capture.is_none() && !self.settings_query.is_empty() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.settings_query.clear();
+            return (false, false);
         }
         if self.capture.is_some() {
             self.capture_key(ctx, now);
@@ -1418,6 +1442,12 @@ impl App {
             }
             if on(Action::RotateReset) {
                 menus::rotate(self, None);
+            }
+            if on(Action::MirrorH) {
+                menus::mirror(self, 0);
+            }
+            if on(Action::MirrorV) {
+                menus::mirror(self, 1);
             }
             if on(Action::RotateLeft) {
                 menus::rotate(self, Some(-15.0));
@@ -1626,6 +1656,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         debug::tick(self, &ctx);
+        // Settings ▸ Interface size (happypaint v0.228.4): egui's zoom, set
+        // once the pointer is let go, so a slider drag doesn't chase itself.
+        let scale = self.settings.ui_scale;
+        if (ctx.zoom_factor() - scale).abs() > 1e-3 && !ctx.input(|i| i.pointer.any_down()) {
+            ctx.set_zoom_factor(scale);
+        }
         timeline::tick(self, &ctx);
         self.gestures(&ctx);
         self.replay_tick(&ctx);

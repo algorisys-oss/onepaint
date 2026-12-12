@@ -185,7 +185,7 @@ impl Session {
         let mut out = Surface::new();
         for (tx, ty) in self.doc.bounds().tiles() {
             let mut buf = mask.tile(tx, ty).map(|t| t.to_f32()).unwrap_or_else(|| vec![0.0; onepaint_raster::TILE_PX * 4]);
-            for p in buf.chunks_exact_mut(4) {
+            for p in buf.as_chunks_mut::<4>().0.iter_mut() {
                 let v = 1.0 - p[0];
                 p.copy_from_slice(&[v, v, v, 1.0]);
             }

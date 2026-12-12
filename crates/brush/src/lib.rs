@@ -25,8 +25,8 @@ pub use tips::{
 };
 pub use user::{
     CUSTOM_CATEGORY, CUSTOM_ID_PREFIX, IMPORTED_CATEGORY, USER_GRAIN_PREFIX, USER_TIP_PREFIX, UserGrain, UserLibrary, add_custom_brush,
-    add_user_brushes, is_user_preset, remove_user_brush, rename_user_brush, set_user_library, update_user_brush, user_library,
-    user_presets,
+    add_user_brushes, is_user_preset, register_drawing_asset, remove_user_brush, rename_user_brush, set_user_library, update_user_brush,
+    user_asset, user_library, user_presets,
 };
 
 pub use preset::*;
@@ -61,6 +61,16 @@ fn base_radius(b: &BrushPreset, state: &SensorState, cp: f64) -> f64 {
         Some(d) if !d.size.is_empty() => b.size * eval_bindings(&d.size, state, d.size_combine).max(0.05) / 2.0,
         _ => radius_for(b, cp),
     }
+}
+
+/// The dab diameter (doc px, before speed and tilt) a brush stamps at a raw
+/// pen pressure, by the dab loop's own size paths (happypaint `dabDiameterAt`,
+/// v0.241.12). The hover ring uses it so it matches the mark; sensors a hover
+/// can't know take their mid-stroke values (speed 0, fade done, random ½).
+pub fn dab_diameter_at(b: &BrushPreset, pressure: f64) -> f64 {
+    let p = clamp01(pressure);
+    let state = SensorState { pressure: p, speed: 0.0, tilt: 0.0, twist: 0.0, angle: 0.5, distance: 0.0, fade: 1.0, random: 0.5 };
+    base_radius(b, &state, curved_pressure(b, p)) * 2.0
 }
 
 fn tip_roundness(b: &BrushPreset) -> f64 {

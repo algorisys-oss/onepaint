@@ -56,3 +56,35 @@ fn fit_shows_whole_document() {
         assert!(s[0] >= 0.0 && s[0] <= 1000.0 && s[1] >= 0.0 && s[1] <= 700.0, "{s:?}");
     }
 }
+
+/// happypaint v0.241.0: Mirror canvas flips the view, not the drawing.
+#[test]
+fn mirroring_flips_the_view_about_a_screen_point() {
+    let mut v = View::new([800.0, 600.0], [400.0, 200.0]);
+    v.rotation = 0.3;
+    let at = [500.0, 260.0];
+    let under = v.screen_to_doc(at);
+    let a = v.doc_to_screen([10.0, 20.0]);
+    v.mirror_at(at, 0);
+    assert!(v.is_mirrored());
+    let b = v.doc_to_screen([10.0, 20.0]);
+    let back = v.screen_to_doc(at);
+    assert!((back[0] - under[0]).abs() < 1e-9 && (back[1] - under[1]).abs() < 1e-9, "the point under the cursor stays");
+    // Mirrored left–right on screen about x = 500: same y, x reflected.
+    assert!((b[0] - (2.0 * at[0] - a[0])).abs() < 1e-9 && (b[1] - a[1]).abs() < 1e-9, "{a:?} → {b:?}");
+    // Round trips hold while mirrored.
+    let p = [123.0, 45.0];
+    let q = v.screen_to_doc(v.doc_to_screen(p));
+    assert!((q[0] - p[0]).abs() < 1e-9 && (q[1] - p[1]).abs() < 1e-9);
+    // Top–bottom too, and twice is back where it started.
+    v.mirror_at(at, 1);
+    let c = v.doc_to_screen([10.0, 20.0]);
+    assert!((c[0] - b[0]).abs() < 1e-9 && (c[1] - (2.0 * at[1] - b[1])).abs() < 1e-9);
+    v.mirror_at(at, 1);
+    v.mirror_at(at, 0);
+    assert!(!v.is_mirrored() && (v.rotation - 0.3).abs() < 1e-12);
+    let d = v.doc_to_screen([10.0, 20.0]);
+    assert!((d[0] - a[0]).abs() < 1e-9 && (d[1] - a[1]).abs() < 1e-9);
+    v.fit();
+    assert!(!v.is_mirrored());
+}
