@@ -5,6 +5,8 @@ use super::*;
 use onepaint_compose::{StrokeMode, apply_stroke_px, apply_stroke_px_at};
 use onepaint_selection::{Mask, Mode, rasterize_polygons};
 use onepaint_stroke::bezier::{PathSpec, area_contours, flatten_subpath, simulated_pressure};
+use onepaint_vector::tree::VectorNode;
+use rayon::prelude::*;
 
 pub const PATH_DEFAULT_SEED: u32 = 0x5eed;
 
@@ -67,36 +69,58 @@ fn composite_mode(dst: &mut Surface, src: &Surface, opacity: f32, mode: BlendMod
     }
 }
 
-/// Render path objects: each fill (even-odd, under), then its stroke through the brush.
-pub fn render_paths(specs: &[PathSpec], w: u32, h: u32, space: onepaint_color::Space) -> Surface {
-    let mut out = Surface::new();
-    for spec in specs {
-        if let Some(f) = &spec.fill {
-            let contours: Vec<Vec<[f64; 2]>> = spec
-                .subpaths
-                .iter()
-                .filter(|s| s.closed && s.anchors.len() >= 3)
-                .map(|s| flatten_subpath(s, 2.0))
-                .filter(|p| p.len() >= 3)
-                .collect();
-            if !contours.is_empty() {
-                let cov = rasterize_polygons(w, h, &contours);
-                let c = space.pixel(Rgba::new(f.color[0], f.color[1], f.color[2], 1.0));
-                let mut buf = Surface::new();
-                let data: Vec<f32> = cov
-                    .data()
-                    .iter()
-                    .flat_map(|&v| {
-                        let a = v as f32 / 255.0;
-                        [c[0] * a, c[1] * a, c[2] * a, a]
-                    })
-                    .collect();
-                buf.write_rect(Rect::new(0, 0, w as i32, h as i32), &data);
-                buf.prune_empty();
-                composite_onto(&mut out, &buf, f.opacity.clamp(0.0, 1.0), space);
+/// Shapes drawn by the vector renderer (sRGB 8-bit, as happypaint's Canvas
+/// 2D), as document tiles in `space`. Clipped to the canvas.
+fn vector_surface(
+    specs: &[PathSpec],
+    tree: Option<&[VectorNode]>,
+    w: u32,
+    h: u32,
+    space: onepaint_color::Space,
+    only: Option<&[usize]>,
+) -> Surface {
+    let tiles = onepaint_vector::render::render_tiles(specs, tree, [0, 0, w as i32, h as i32], TILE, only);
+    let converted: Vec<((i32, i32), Vec<f32>)> = tiles
+        .into_par_iter()
+        .map(|((tx, ty), rgba)| {
+            let mut px = vec![0.0f32; TILE_PX * 4];
+            for (i, c) in rgba.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (tx * TILE + (i as i32 % TILE), ty * TILE + (i as i32 / TILE));
+                if c[3] == 0 || x >= w as i32 || y >= h as i32 {
+                    continue;
+                }
+                px[i * 4..i * 4 + 4].copy_from_slice(&space.from_srgb8(*c));
             }
+            ((tx, ty), px)
+        })
+        .collect();
+    let mut out = Surface::new();
+    for ((tx, ty), px) in converted {
+        out.set_tile(tx, ty, Some(Arc::new(Tile::from_f32(&px))));
+    }
+    out.prune_empty();
+    out
+}
+
+/// Render path objects in order (spec 66): fills and plain strokes by the
+/// vector renderer, brush strokes through the brush engine. A layer of only
+/// vector shapes draws in one parallel pass; hidden shapes, hidden groups
+/// and clip paths don't draw.
+pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: u32, space: onepaint_color::Space) -> Surface {
+    if specs.iter().all(onepaint_vector::render::is_vector_spec) {
+        return vector_surface(specs, tree, w, h, space, None);
+    }
+    let clips = onepaint_vector::tree::ClipLookup::new(tree, specs);
+    let mut out = Surface::new();
+    for (i, spec) in specs.iter().enumerate() {
+        if clips.skips(spec) {
+            continue;
         }
-        let Some(st) = &spec.stroke else { continue };
+        if spec.fill.is_some() || onepaint_vector::render::is_plain(spec.stroke.as_ref()) {
+            let v = vector_surface(specs, tree, w, h, space, Some(&[i]));
+            composite_onto(&mut out, &v, 1.0, space);
+        }
+        let Some(st) = spec.stroke.as_ref().filter(|s| !s.is_plain()) else { continue };
         let mut brush = crate::path_brush::brush_for(st);
         brush.size = st.size;
         brush.opacity = 1.0;
@@ -136,7 +160,8 @@ pub(crate) fn write_paths(l: &mut Layer, specs: &[PathSpec], w: u32, h: u32, spa
     } else {
         l.extra.insert("paths".into(), serde_json::to_value(specs).unwrap_or_default());
     }
-    l.pixels = render_paths(specs, w, h, space);
+    let tree = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
+    l.pixels = render_paths(specs, tree.as_deref(), w, h, space);
 }
 
 impl Session {

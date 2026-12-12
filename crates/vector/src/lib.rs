@@ -1,0 +1,9 @@
+//! The vector subsystem's pure geometry (spec 66; happypaint
+//! `engine/vector/`): the shape tree, gradients and the Canvas-2D-equivalent
+//! renderer. No egui, no wgpu.
+
+pub mod gradient;
+pub mod render;
+pub mod tree;
+
+pub use onepaint_stroke::bezier::{PathSpec, Pt};

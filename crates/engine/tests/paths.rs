@@ -18,8 +18,10 @@ fn square(x0: f64, y0: f64, x1: f64, y1: f64, stroke: bool, fill: bool) -> PathS
             opacity: 1.0,
             seed: Some(7),
             brush: None,
+            ..Default::default()
         }),
-        fill: fill.then_some(PathFill { color: [0.0, 0.0, 1.0], opacity: 1.0 }),
+        fill: fill.then_some(PathFill { color: [0.0, 0.0, 1.0], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
     }
 }
 

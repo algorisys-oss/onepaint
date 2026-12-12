@@ -81,7 +81,13 @@ with the user: file-format compatibility first, then the rest.
   adjustment layers or smart filters renders them before handing off
   (`Session::prepare_save` → `flatten_doc`).
 
-## C. Vector subsystem (needs its own spec)
+## C. Vector subsystem (spec: `docs/specs/66-vectors.md`)
+
+Progress: V1 (fidelity) under way. Every happypaint vector key reads and
+writes back (`PathSpec` complete, unknown keys kept); `crates/vector`
+holds the group tree, gradients and a tiny-skia renderer drawn per tile in
+parallel (bit-identical to a whole render). happypaint's own vector layer
+redraws within render-compat tolerance.
 
 - [ ] 22. Vector layers, Select Shape, edit points, copy/paste shapes.
 - [ ] 23. Shape gradients; Pathfinder, Shape Builder, Offset Path, Outline Stroke, Align.

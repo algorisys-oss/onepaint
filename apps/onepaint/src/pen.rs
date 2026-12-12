@@ -90,8 +90,10 @@ pub fn finish(state: &mut PenState, session: &mut Session, closed: bool, fill: b
             opacity: 1.0,
             seed: Some(seed),
             brush: Some(onepaint_engine::path_brush::snapshot(b)),
+            ..Default::default()
         }),
-        fill: (fill && closed).then_some(PathFill { color: [c.r, c.g, c.b], opacity: 1.0 }),
+        fill: (fill && closed).then_some(PathFill { color: [c.r, c.g, c.b], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
     };
     let active = session.active().to_string();
     let _ = if session.is_path_layer(&active) {

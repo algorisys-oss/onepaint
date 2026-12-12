@@ -413,8 +413,10 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
                 opacity: 1.0,
                 seed: Some(9),
                 brush: None,
+                ..Default::default()
             }),
-            fill: Some(PathFill { color: [0.3, 0.55, 1.0], opacity: 0.6 }),
+            fill: Some(PathFill { color: [0.3, 0.55, 1.0], opacity: 0.6, ..Default::default() }),
+            ..Default::default()
         };
         let _ = app.session.execute(Command::CreatePathLayer { spec: Box::new(spec) });
         app.set_tool(onepaint_engine::Tool::Pen);

@@ -3047,6 +3047,7 @@ dependencies = [
  "onepaint-selection",
  "onepaint-stroke",
  "onepaint-text",
+ "onepaint-vector",
  "rayon",
  "serde",
  "serde_json",
@@ -3190,6 +3191,18 @@ dependencies = [
  "egui",
  "egui_extras",
  "onepaint-color",
+]
+
+[[package]]
+name = "onepaint-vector"
+version = "0.1.0"
+dependencies = [
+ "onepaint-filters",
+ "onepaint-stroke",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]

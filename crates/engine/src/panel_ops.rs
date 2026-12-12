@@ -42,8 +42,10 @@ fn border_specs(panels: &[PanelSpec]) -> Vec<PathSpec> {
                     opacity: 1.0,
                     seed: None,
                     brush: onepaint_brush::preset(BORDER_BRUSH).map(|b| crate::path_brush::snapshot(&b)),
+                    ..Default::default()
                 }),
                 fill: None,
+                ..Default::default()
             }),
         }
     }

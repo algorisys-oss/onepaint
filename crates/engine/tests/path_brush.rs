@@ -6,7 +6,7 @@ use onepaint_engine::path_brush::{assets_for_save, brush_for, freeze, snapshot};
 use onepaint_stroke::bezier::{PathAnchor, PathSpec, PathStroke, Subpath};
 
 fn stroke(id: &str, brush: Option<serde_json::Value>) -> PathStroke {
-    PathStroke { brush_id: id.into(), size: 8.0, color: [0.0; 3], opacity: 1.0, seed: None, brush }
+    PathStroke { brush_id: id.into(), size: 8.0, color: [0.0; 3], opacity: 1.0, seed: None, brush, ..Default::default() }
 }
 
 fn path_doc(st: PathStroke) -> onepaint_doc::Document {
@@ -15,6 +15,7 @@ fn path_doc(st: PathStroke) -> onepaint_doc::Document {
         subpaths: vec![Subpath { anchors: vec![PathAnchor::corner(4.0, 4.0), PathAnchor::corner(60.0, 60.0)], closed: false }],
         stroke: Some(st),
         fill: None,
+        ..Default::default()
     };
     let mut l = onepaint_doc::Layer::new("Path");
     l.extra.insert("paths".into(), serde_json::to_value(vec![spec]).unwrap());

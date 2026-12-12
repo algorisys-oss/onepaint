@@ -5,13 +5,12 @@ Last updated 2026-12-12. Read this first when picking the work back up.
 Current run (2026-12-12, happypaint v0.215.0 → v0.241.32): the list is in
 `docs/parity-delta-2026-12-12.md`. The user asked for the file-format items
 (section A) first, then the rest in order. Tick items there as they land.
-Done and committed: items 1–21 of section B, except item 20's impasto
-relief-lighting gap (render_compat test ignored) and the book fixture.
-Item 19: named undo steps, Undo History, Navigator, Paint/Pro workspaces,
-arithmetic number fields, 3 × 3 reference point. Item 20: Help ▸ Copy
-diagnostic report with a health log. Item 21: checked (see the delta).
-Next: section C (vector subsystem, items 22–29); it needs its own spec
-before code.
+Done and committed: items 1–21 of section B (item 20's impasto gap and
+book fixture open). Section C (vectors) has its spec,
+`docs/specs/66-vectors.md`. V1 under way: PathSpec complete, `crates/vector`
+(tree, gradient, tiny-skia renderer per tile), engine `render_paths` uses it.
+Next in V1: one undo change for paths + vectorTree, brush strokes clipped
+by clip groups; then V2 (Select Shape).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

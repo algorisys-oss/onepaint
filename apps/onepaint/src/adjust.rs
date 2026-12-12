@@ -73,8 +73,10 @@ pub fn effect_lines(app: &mut App, focus: bool) {
             opacity: 1.0,
             seed: Some(seed),
             brush: Some(onepaint_engine::path_brush::snapshot(b)),
+            ..Default::default()
         }),
         fill: None,
+        ..Default::default()
     };
     let _ = app.session.execute(Command::CreatePathLayer { spec: Box::new(spec) });
 }

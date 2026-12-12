@@ -107,3 +107,28 @@ fn font_fallback_renders_as_happypaint_did() {
 fn styles_vectors_and_text_render_as_happypaint_did() {
     check("styles-vector-text");
 }
+
+/// Spec 66 V1: a vector layer happypaint drew (a linear gradient under a
+/// plain stroke, and a translucent triangle) redrawn by onepaint matches
+/// the pixels happypaint saved for it.
+#[test]
+fn vector_shapes_redraw_as_happypaint_drew_them() {
+    let bytes = std::fs::read(Path::new(DIR).join("styles-vector-text.happypaint")).unwrap();
+    let mut s = Session::new(8, 8, None);
+    s.open_happypaint(&bytes).unwrap();
+    let id = s.doc().root.iter().map(|n| n.id().to_string()).find(|id| s.doc().layer(id).is_some_and(|l| l.name == "Vector")).unwrap();
+    let saved = s.doc().layer(&id).unwrap().pixels.clone();
+    let spec = s.paths(&id)[0].clone();
+    s.execute(onepaint_engine::Command::UpdatePathObject { id: id.clone(), index: 0, spec: Some(Box::new(spec)) }).unwrap();
+    let redrawn = &s.doc().layer(&id).unwrap().pixels;
+    let (w, h) = (s.doc().width as i32, s.doc().height as i32);
+    let r = onepaint_raster::Rect::new(0, 0, w, h);
+    let space = s.doc().space();
+    let enc = |px: Vec<f32>| -> Vec<u8> { px.as_chunks::<4>().0.iter().flat_map(|p| space.to_srgb8(*p)).collect() };
+    let (ours, theirs) = (enc(redrawn.read_rect(r)), enc(saved.read_rect(r)));
+    let painted = |v: &[u8]| v.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
+    assert!(painted(&theirs) > 20_000 && painted(&ours) > 20_000, "{} / {} px painted", painted(&ours), painted(&theirs));
+    let d = compare(&ours, &theirs);
+    eprintln!("vector redraw vs happypaint: mean {:.4}, share {:.5}, max {}", d.mean, d.share, d.max);
+    assert!(d.mean < 0.25 && d.share < 0.002, "mean diff {:.3}, {:.3} % of values off by > 3, max {}", d.mean, d.share * 100.0, d.max);
+}

@@ -63,9 +63,56 @@ pub struct Subpath {
     pub closed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// How a path's stroke is drawn (happypaint v0.218.0): through a brush, or
+/// as a plain Canvas-2D line. Absent in a file means `Brush`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrokeKind {
+    #[default]
+    Brush,
+    Plain,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineCap {
+    Butt,
+    #[default]
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineJoin {
+    Miter,
+    #[default]
+    Round,
+    Bevel,
+}
+
+/// Absent in a file means even-odd (happypaint's default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FillRule {
+    Nonzero,
+    #[default]
+    Evenodd,
+}
+
+/// Unknown keys, kept so an edit never drops what a newer app wrote.
+pub type Extra = serde_json::Map<String, serde_json::Value>;
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PathStroke {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StrokeKind>,
+    #[serde(default)]
     pub brush_id: String,
     pub size: f64,
     /// Straight RGB 0..1.
@@ -78,21 +125,156 @@ pub struct PathStroke {
     /// strokes from before; they are given one on open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brush: Option<serde_json::Value>,
+    /// Plain strokes: line ends (absent = round).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<LineCap>,
+    /// Plain strokes: corners (absent = round).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<LineJoin>,
+    /// Plain strokes: absent = 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub miter_limit: Option<f64>,
+    /// Plain strokes: dash and gap lengths in px.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<Vec<f64>>,
+    #[serde(flatten)]
+    pub extra: Extra,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PathFill {
-    pub color: [f32; 3],
-    pub opacity: f32,
+impl PathStroke {
+    pub fn is_plain(&self) -> bool {
+        self.kind == Some(StrokeKind::Plain)
+    }
+}
+
+/// x' = a·x + c·y + e, y' = b·x + d·y + f (canvas `setTransform` order).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Affine {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub e: f64,
+    pub f: f64,
+}
+
+impl Default for Affine {
+    fn default() -> Self {
+        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+    }
+}
+
+impl Affine {
+    pub fn apply(&self, p: Pt) -> Pt {
+        [self.a * p[0] + self.c * p[1] + self.e, self.b * p[0] + self.d * p[1] + self.f]
+    }
+
+    /// `self` after `first`: apply `first`, then `self`.
+    pub fn then_after(&self, first: &Affine) -> Affine {
+        let (m, n) = (self, first);
+        Affine {
+            a: m.a * n.a + m.c * n.b,
+            b: m.b * n.a + m.d * n.b,
+            c: m.a * n.c + m.c * n.d,
+            d: m.b * n.c + m.d * n.d,
+            e: m.a * n.e + m.c * n.f + m.e,
+            f: m.b * n.e + m.d * n.f + m.f,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GradientKind {
+    #[default]
+    Linear,
+    Radial,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Spread {
+    #[default]
+    Pad,
+    Reflect,
+    Repeat,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct XY {
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GradientStop {
+    pub offset: f64,
+    /// Straight RGB 0..1.
+    pub color: [f32; 3],
+    pub opacity: f32,
+    /// Where the colour is halfway to the next stop, 0..1 of the gap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid: Option<f64>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// A shape's gradient fill (happypaint `engine/vector/gradient.ts`). In
+/// gradient space a linear one runs (0,0)→(1,0) and a radial one fills the
+/// unit circle; `transform` maps that space to the document.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    pub transform: Affine,
+    pub stops: Vec<GradientStop>,
+    /// Radial: the focal point in gradient space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focal: Option<XY>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spread: Option<Spread>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PathFill {
+    pub color: [f32; 3],
+    pub opacity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Gradient>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PathSpec {
     pub subpaths: Vec<Subpath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<PathStroke>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<PathFill>,
+    /// Absent = even-odd.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_rule: Option<FillRule>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// A symbol instance's link (spec 66, V5); kept as written until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<serde_json::Value>,
+    /// Unique within the drawing; `vectorTree` refers to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl PathSpec {
+    pub fn fill_rule(&self) -> FillRule {
+        self.fill_rule.unwrap_or_default()
+    }
 }
 
 // ── Segments ──
@@ -339,17 +521,6 @@ pub fn bounds(specs: &[PathSpec]) -> Option<[f64; 4]> {
     (x1 >= x0).then_some([x0, y0, x1 - x0, y1 - y0])
 }
 
-/// x' = a·x + c·y + e, y' = b·x + d·y + f (canvas `setTransform` order).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Affine {
-    pub a: f64,
-    pub b: f64,
-    pub c: f64,
-    pub d: f64,
-    pub e: f64,
-    pub f: f64,
-}
-
 /// Map a path through an affine transform exactly; the stroke width scales by √|det|.
 pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
     let lin = |x: f64, y: f64| [m.a * x + m.c * y, m.b * x + m.d * y];
@@ -378,7 +549,14 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
         })
         .collect();
     let k = (m.a * m.d - m.b * m.c).abs().sqrt();
-    PathSpec { subpaths, stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }), fill: spec.fill.clone() }
+    // A gradient moves with its shape.
+    let fill = spec.fill.clone().map(|mut f| {
+        if let Some(g) = &mut f.gradient {
+            g.transform = m.then_after(&g.transform);
+        }
+        f
+    });
+    PathSpec { subpaths, stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }), fill, ..spec.clone() }
 }
 
 /// Every subpath as a closed contour (for selection, fill and masks).

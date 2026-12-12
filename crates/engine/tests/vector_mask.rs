@@ -21,7 +21,7 @@ fn pen_paths_convert_like_vector_mask_from_path_specs() {
         closed: false,
     };
     let lone = Subpath { anchors: vec![PathAnchor::corner(5.0, 5.0)], closed: false };
-    let v = vector_mask_from_paths(&[PathSpec { subpaths: vec![a, b, lone], stroke: None, fill: None }]).unwrap();
+    let v = vector_mask_from_paths(&[PathSpec { subpaths: vec![a, b, lone], stroke: None, fill: None, ..Default::default() }]).unwrap();
     assert_eq!(v.paths.iter().map(|p| p.knots.len()).collect::<Vec<_>>(), vec![3, 2]);
     assert_eq!(v.paths[0].knots[0], [10.0, 10.0, 10.0, 10.0, 10.0, 10.0]);
     assert_eq!(v.paths[0].knots[1], [25.0, 8.0, 30.0, 10.0, 35.0, 12.0]);

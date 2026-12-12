@@ -1,0 +1,306 @@
+//! Exact ("plain") drawing of vector shapes (happypaint
+//! `engine/vector/vector-paths.ts`, `drawVectorSpecs`). happypaint draws
+//! these with the browser's Canvas 2D in 8-bit sRGB; tiny-skia follows the
+//! same model, so a shape here looks as it does there: each fill (by the
+//! shape's rule, absent = even-odd) under its own plain stroke, with Canvas
+//! caps, joins, miter limit and dashes, gradients under their transform,
+//! clip groups and hidden shapes. Brush strokes are not drawn here: the
+//! brush engine draws those.
+//!
+//! Drawing goes tile by tile (256 px, the document's tiles) in parallel,
+//! culled by each shape's bounds, so a redraw of a damaged rectangle is
+//! bit-identical to the same part of a full one.
+
+use crate::tree::{ClipLookup, VectorNode};
+use onepaint_stroke::bezier::{
+    FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, Spread, Subpath, cubic_at, segment_controls,
+};
+use rayon::prelude::*;
+use tiny_skia as sk;
+
+pub const DEFAULT_MITER_LIMIT: f64 = 4.0;
+
+/// An exact vector stroke (not the textured brush).
+pub fn is_plain(s: Option<&PathStroke>) -> bool {
+    s.is_some_and(PathStroke::is_plain)
+}
+
+/// A shape that draws entirely as vector: its stroke, if any, is plain.
+pub fn is_vector_spec(spec: &PathSpec) -> bool {
+    spec.stroke.as_ref().is_none_or(PathStroke::is_plain)
+}
+
+/// How far a plain stroke's paint reaches past the geometry: half the
+/// width, times the miter limit at sharp corners, times √2 for square caps.
+pub fn plain_stroke_pad(s: &PathStroke) -> f64 {
+    let half = s.size.max(0.0) / 2.0;
+    let miter = if s.join == Some(LineJoin::Miter) { s.miter_limit.unwrap_or(DEFAULT_MITER_LIMIT).max(1.0) } else { 1.0 };
+    let cap = if s.cap == Some(LineCap::Square) { std::f64::consts::SQRT_2 } else { 1.0 };
+    half * miter.max(cap)
+}
+
+/// A shape's paint bounds `[x, y, w, h]` in document px, or `None` with no
+/// anchors: the box of anchors and control points (it holds every cubic),
+/// padded by the stroke's reach and 1 px of anti-aliasing.
+pub fn spec_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut add = |x: f64, y: f64| {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    };
+    for sub in &spec.subpaths {
+        for a in &sub.anchors {
+            add(a.x, a.y);
+            if a.has_in() {
+                add(a.x + a.in_handle()[0], a.y + a.in_handle()[1]);
+            }
+            if a.has_out() {
+                add(a.x + a.out_handle()[0], a.y + a.out_handle()[1]);
+            }
+        }
+    }
+    if x1 < x0 {
+        return None;
+    }
+    // A brush stroke reaches half its size; a plain one maybe further.
+    let pad = spec.stroke.as_ref().map_or(0.0, |s| if s.is_plain() { plain_stroke_pad(s) } else { s.size.max(0.0) / 2.0 }) + 1.0;
+    Some([x0 - pad, y0 - pad, x1 - x0 + 2.0 * pad, y1 - y0 + 2.0 * pad])
+}
+
+/// How far a flattened curve may stray from the true one, in px.
+pub const FLATNESS: f64 = 0.05;
+
+/// Line segments for a cubic within [`FLATNESS`] px (Wang's formula).
+fn cubic_steps(c: &[[f64; 2]; 4]) -> usize {
+    let dd = |a: [f64; 2], b: [f64; 2], d: [f64; 2]| (a[0] - 2.0 * b[0] + d[0]).hypot(a[1] - 2.0 * b[1] + d[1]);
+    let m = dd(c[0], c[1], c[2]).max(dd(c[1], c[2], c[3]));
+    let n = (0.75 * m / FLATNESS).sqrt().ceil();
+    if n.is_finite() { (n as usize).clamp(1, 1024) } else { 1 }
+}
+
+/// Subpaths as a tiny-skia path: a segment without handles is a line,
+/// otherwise a cubic; a closed subpath draws its closing segment, then
+/// closes, so its first corner is a real join (`traceSubpaths`).
+fn trace<'a>(subs: impl Iterator<Item = &'a Subpath>) -> Option<sk::Path> {
+    let mut pb = sk::PathBuilder::new();
+    for sub in subs {
+        let a = &sub.anchors;
+        let Some(first) = a.first() else { continue };
+        pb.move_to(first.x as f32, first.y as f32);
+        let n = if sub.closed { a.len() } else { a.len() - 1 };
+        for i in 0..n {
+            let (from, to) = (&a[i], &a[(i + 1) % a.len()]);
+            if !from.has_out() && !to.has_in() {
+                pb.line_to(to.x as f32, to.y as f32);
+            } else {
+                // Flattened here, not by tiny-skia: its cubic edges are
+                // chopped at the pixmap's bounds, so one tile and a whole
+                // render would disagree along a curve.
+                let c = segment_controls(from, to);
+                let n = cubic_steps(&c);
+                for k in 1..=n {
+                    let q = cubic_at(&c, k as f64 / n as f64);
+                    pb.line_to(q[0] as f32, q[1] as f32);
+                }
+            }
+        }
+        if sub.closed {
+            pb.close();
+        }
+    }
+    pb.finish()
+}
+
+/// The closed subpaths a fill (or a clip) uses.
+fn fill_path(spec: &PathSpec) -> Option<sk::Path> {
+    trace(spec.subpaths.iter().filter(|s| s.closed && s.anchors.len() >= 3))
+}
+
+fn rule(r: FillRule) -> sk::FillRule {
+    match r {
+        FillRule::Nonzero => sk::FillRule::Winding,
+        FillRule::Evenodd => sk::FillRule::EvenOdd,
+    }
+}
+
+fn colour(c: [f32; 3], a: f32) -> sk::Color {
+    let c = c.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    sk::Color::from_rgba(c[0], c[1], c[2], if a.is_finite() { a.clamp(0.0, 1.0) } else { 0.0 }).unwrap_or(sk::Color::BLACK)
+}
+
+/// The shader for a gradient fill, in document space (the draw transform is
+/// applied on top). `None` when it is squashed flat: the first stop shows.
+fn gradient_shader(g: &Gradient, opacity: f32) -> Option<sk::Shader<'static>> {
+    let m = &g.transform;
+    crate::gradient::invert(m)?;
+    let stops: Vec<sk::GradientStop> = crate::gradient::linear_stops(&g.stops)
+        .iter()
+        .map(|s| sk::GradientStop::new(s.offset.clamp(0.0, 1.0) as f32, colour(s.color, s.opacity * opacity)))
+        .collect();
+    let mode = match g.spread.unwrap_or_default() {
+        Spread::Pad => sk::SpreadMode::Pad,
+        Spread::Reflect => sk::SpreadMode::Reflect,
+        Spread::Repeat => sk::SpreadMode::Repeat,
+    };
+    let ts = sk::Transform::from_row(m.a as f32, m.b as f32, m.c as f32, m.d as f32, m.e as f32, m.f as f32);
+    match g.kind {
+        GradientKind::Linear => sk::LinearGradient::new(sk::Point::from_xy(0.0, 0.0), sk::Point::from_xy(1.0, 0.0), stops, mode, ts),
+        GradientKind::Radial => {
+            // SVG's radial family from the focal point (kept just inside
+            // the circle) out to the unit circle.
+            let (mut fx, mut fy) = g.focal.map_or((0.0, 0.0), |f| (f.x, f.y));
+            let fl = fx.hypot(fy);
+            if fl > 0.999 {
+                (fx, fy) = (fx * 0.999 / fl, fy * 0.999 / fl);
+            }
+            sk::RadialGradient::new(sk::Point::from_xy(fx as f32, fy as f32), sk::Point::from_xy(0.0, 0.0), 1.0, stops, mode, ts)
+        }
+    }
+}
+
+/// A plain stroke's style; a dash list with a negative or non-finite entry,
+/// or all zeros, draws solid; an odd list repeats once (`setLineDash`).
+fn stroke_style(s: &PathStroke) -> sk::Stroke {
+    let dash = s.dash.as_deref().unwrap_or(&[]);
+    let valid = !dash.is_empty() && dash.iter().all(|d| d.is_finite() && *d >= 0.0) && dash.iter().any(|d| *d > 0.0);
+    let dash = valid
+        .then(|| {
+            let mut d: Vec<f32> = dash.iter().map(|v| *v as f32).collect();
+            if d.len() % 2 == 1 {
+                d.extend_from_within(..);
+            }
+            sk::StrokeDash::new(d, 0.0)
+        })
+        .flatten();
+    sk::Stroke {
+        width: s.size.max(0.0) as f32,
+        miter_limit: s.miter_limit.unwrap_or(DEFAULT_MITER_LIMIT).max(1.0) as f32,
+        line_cap: match s.cap.unwrap_or_default() {
+            LineCap::Butt => sk::LineCap::Butt,
+            LineCap::Round => sk::LineCap::Round,
+            LineCap::Square => sk::LineCap::Square,
+        },
+        line_join: match s.join.unwrap_or_default() {
+            LineJoin::Miter => sk::LineJoin::Miter,
+            LineJoin::Round => sk::LineJoin::Round,
+            LineJoin::Bevel => sk::LineJoin::Bevel,
+        },
+        dash,
+    }
+}
+
+/// The intersection of `clips` (outermost first) as a mask, or `None` when
+/// a clip has no area (then nothing shows).
+fn clip_mask(clips: &[&PathSpec], w: u32, h: u32, ts: sk::Transform) -> Option<sk::Mask> {
+    let mut mask = sk::Mask::new(w, h)?;
+    for (i, c) in clips.iter().enumerate() {
+        let p = fill_path(c)?;
+        if i == 0 {
+            mask.fill_path(&p, rule(c.fill_rule()), true, ts);
+        } else {
+            mask.intersect_path(&p, rule(c.fill_rule()), true, ts);
+        }
+    }
+    Some(mask)
+}
+
+/// Draw one shape's fill and plain stroke.
+fn draw_spec(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, mask: Option<&sk::Mask>) {
+    if let Some(f) = spec.fill.as_ref().filter(|f| f.opacity > 0.0)
+        && let Some(path) = fill_path(spec)
+    {
+        let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
+        match f.gradient.as_ref().and_then(|g| gradient_shader(g, f.opacity)) {
+            Some(sh) => paint.shader = sh,
+            None => {
+                let c = f.gradient.as_ref().map(crate::gradient::first_colour);
+                let (rgb, a) = c.map_or((f.color, f.opacity), |c| ([c[0] as f32, c[1] as f32, c[2] as f32], c[3] as f32 * f.opacity));
+                paint.set_color(colour(rgb, a));
+            }
+        }
+        pm.fill_path(&path, &paint, rule(spec.fill_rule()), ts, mask);
+    }
+    if let Some(s) = spec.stroke.as_ref().filter(|s| s.is_plain() && s.size > 0.0 && s.opacity > 0.0)
+        && let Some(path) = trace(spec.subpaths.iter())
+    {
+        let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
+        paint.set_color(colour(s.color, s.opacity));
+        pm.stroke_path(&path, &paint, &stroke_style(s), ts, mask);
+    }
+}
+
+/// Draw `specs` in order into `pm`, whose pixel (0, 0) shows document
+/// point `origin`, at `scale` pixels per document px. Shapes outside it
+/// are skipped by their bounds. `only` draws just those shapes (by index),
+/// still clipped by the others.
+pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNode]>, origin: [f64; 2], scale: f64, only: Option<&[usize]>) {
+    let clips = ClipLookup::new(tree, specs);
+    let ts = sk::Transform::from_row(scale as f32, 0.0, 0.0, scale as f32, (-origin[0] * scale) as f32, (-origin[1] * scale) as f32);
+    let (w, h) = (pm.width(), pm.height());
+    let view = [origin[0], origin[1], f64::from(w) / scale, f64::from(h) / scale];
+    for (i, spec) in specs.iter().enumerate() {
+        if only.is_some_and(|o| !o.contains(&i)) || clips.skips(spec) || !is_vector_spec(spec) && spec.fill.is_none() {
+            continue;
+        }
+        let Some(b) = spec_bounds(spec) else { continue };
+        if b[0] > view[0] + view[2] || b[1] > view[1] + view[3] || b[0] + b[2] < view[0] || b[1] + b[3] < view[1] {
+            continue;
+        }
+        let chain = clips.clips_of(spec);
+        if chain.is_empty() {
+            draw_spec(pm, spec, ts, None);
+        } else if let Some(mask) = clip_mask(&chain, w, h, ts) {
+            draw_spec(pm, spec, ts, Some(&mask));
+        }
+    }
+}
+
+/// One drawn tile: its key and `TILE`² straight-alpha sRGB RGBA8 pixels.
+pub type TileRgba = ((i32, i32), Vec<u8>);
+
+/// The tiles (`tile` px square, keyed by tile column and row) that
+/// `specs` paint, at document scale, over the tile-aligned cover of `rect`
+/// (`[x, y, w, h]` doc px). Empty tiles are left out. Parallel.
+pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32; 4], tile: i32, only: Option<&[usize]>) -> Vec<TileRgba> {
+    if rect[2] <= 0 || rect[3] <= 0 || tile <= 0 {
+        return Vec::new();
+    }
+    let (tx0, ty0) = (rect[0].div_euclid(tile), rect[1].div_euclid(tile));
+    let (tx1, ty1) = ((rect[0] + rect[2] - 1).div_euclid(tile), (rect[1] + rect[3] - 1).div_euclid(tile));
+    // Only tiles some shape's bounds reach.
+    let boxes: Vec<[f64; 4]> =
+        specs.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o.contains(i))).filter_map(|(_, s)| spec_bounds(s)).collect();
+    let keys: Vec<(i32, i32)> = (ty0..=ty1)
+        .flat_map(|ty| (tx0..=tx1).map(move |tx| (tx, ty)))
+        .filter(|&(tx, ty)| {
+            let (x, y, t) = (f64::from(tx * tile), f64::from(ty * tile), f64::from(tile));
+            boxes.iter().any(|b| b[0] < x + t && b[1] < y + t && b[0] + b[2] > x && b[1] + b[3] > y)
+        })
+        .collect();
+    keys.into_par_iter()
+        .filter_map(|(tx, ty)| {
+            // Drawn with a margin and cropped: anti-aliasing at a pixmap's
+            // edge differs from the same pixels inside a bigger one.
+            const M: u32 = 4;
+            let side = tile as u32;
+            let mut pm = sk::Pixmap::new(side + 2 * M, side + 2 * M)?;
+            let origin = [f64::from(tx * tile) - f64::from(M), f64::from(ty * tile) - f64::from(M)];
+            draw(&mut pm.as_mut(), specs, tree, origin, 1.0, only);
+            let px = pm.pixels();
+            let stride = (side + 2 * M) as usize;
+            let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+            let mut any = false;
+            for y in 0..side as usize {
+                let row = (y + M as usize) * stride + M as usize;
+                for p in &px[row..row + side as usize] {
+                    any |= p.alpha() != 0;
+                    let c = p.demultiply();
+                    rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+                }
+            }
+            if !any {
+                return None;
+            }
+            Some(((tx, ty), rgba))
+        })
+        .collect()
+}

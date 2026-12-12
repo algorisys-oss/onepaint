@@ -18,8 +18,17 @@ fn curve() -> PathSpec {
             closed: false,
             anchors: vec![first, a(100.0, 50.0, Some(([-20.0, -10.0], [20.0, 10.0])), AnchorKind::Smooth), PathAnchor::corner(200.0, 0.0)],
         }],
-        stroke: Some(PathStroke { brush_id: "ink".into(), size: 10.0, color: [1.0, 0.0, 0.0], opacity: 1.0, seed: None, brush: None }),
+        stroke: Some(PathStroke {
+            brush_id: "ink".into(),
+            size: 10.0,
+            color: [1.0, 0.0, 0.0],
+            opacity: 1.0,
+            seed: None,
+            brush: None,
+            ..Default::default()
+        }),
         fill: None,
+        ..Default::default()
     }
 }
 
@@ -163,4 +172,35 @@ fn set_out_handle_only_moves_the_out_handle_alone() {
     set_out_handle_only(&mut v, 0, [20.0, 5.0]);
     assert_eq!((v[0].out_x, v[0].out_y), (Some(20.0), Some(5.0)));
     assert_eq!(v[0].in_x, None);
+}
+
+/// Spec 66: every happypaint vector key reads and writes back as it was,
+/// and keys onepaint doesn't know survive an edit.
+#[test]
+fn vector_path_spec_round_trips_every_key() {
+    let json = serde_json::json!({
+        "subpaths": [{"anchors": [{"x": 1.0, "y": 2.0, "kind": "corner"}, {"x": 5.0, "y": 2.0, "outX": 1.0, "outY": 0.0, "kind": "smooth"}], "closed": true}],
+        "stroke": {"kind": "plain", "brushId": "", "size": 3.0, "cap": "butt", "join": "miter", "miterLimit": 10.0, "dash": [4.0, 2.0], "color": [1.0, 0.0, 0.0], "opacity": 0.5, "future": 1},
+        "fill": {"color": [0.0, 0.0, 1.0], "opacity": 1.0, "gradient": {
+            "kind": "radial", "transform": {"a": 10.0, "b": 0.0, "c": 0.0, "d": 10.0, "e": 5.0, "f": 5.0},
+            "stops": [{"offset": 0.0, "color": [1.0, 1.0, 1.0], "opacity": 1.0}, {"offset": 1.0, "color": [0.0, 0.0, 0.0], "opacity": 0.0, "mid": 0.3}],
+            "focal": {"x": 0.2, "y": 0.0}, "spread": "reflect"}},
+        "fillRule": "nonzero",
+        "hidden": true,
+        "locked": true,
+        "symbol": {"id": "s1", "name": "Star", "instance": "i1", "transform": {"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0}},
+        "id": "shape-1",
+        "somethingNew": {"x": [1, 2]}
+    });
+    let spec: PathSpec = serde_json::from_value(json.clone()).unwrap();
+    let st = spec.stroke.as_ref().unwrap();
+    assert!(st.is_plain());
+    assert_eq!(st.dash.as_deref(), Some(&[4.0, 2.0][..]));
+    assert_eq!(spec.fill_rule(), onepaint_stroke::bezier::FillRule::Nonzero);
+    assert!(spec.hidden && spec.locked);
+    assert_eq!(serde_json::to_value(&spec).unwrap(), json);
+    // Absent keys keep their defaults and stay absent.
+    let bare: PathSpec = serde_json::from_value(serde_json::json!({"subpaths": []})).unwrap();
+    assert_eq!(bare.fill_rule(), onepaint_stroke::bezier::FillRule::Evenodd);
+    assert_eq!(serde_json::to_value(&bare).unwrap(), serde_json::json!({"subpaths": []}));
 }
