@@ -55,22 +55,32 @@ impl Clipboard {
 }
 
 pub fn copy(app: &mut App) -> bool {
+    if crate::vselect::copy(app, false) {
+        return true;
+    }
     let Some(r) = app.session.copy_region() else {
         return false;
     };
     let rgba = r.to_srgb8();
     app.clipboard.set_system_image(r.rect.w as usize, r.rect.h as usize, rgba);
     app.clipboard.region = Some(r);
+    app.canvas.vector.shapes_last = false;
     true
 }
 
 pub fn cut(app: &mut App) {
+    if crate::vselect::copy(app, true) {
+        return;
+    }
     if copy(app) {
         let _ = app.session.execute(Command::ClearSelected);
     }
 }
 
 pub fn paste(app: &mut App) {
+    if crate::vselect::paste(app) {
+        return;
+    }
     if let Some(img) = app.clipboard.foreign_image() {
         app.session.place_image(&img);
     } else if let Some(r) = app.clipboard.region.clone() {

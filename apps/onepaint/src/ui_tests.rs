@@ -1062,3 +1062,100 @@ fn copy_diagnostic_report_runs_from_help() {
     assert!(text.contains("diagnostic report") && text.contains("Window: 1200×800"), "{text}");
     assert!(text.contains("save-failed — disk full"), "{text}");
 }
+
+/// Spec 66 V2: on a vector layer the Shape tool adds an editable shape in
+/// the vector style; Select Shape picks, moves, scales, duplicates, copies,
+/// pastes, edits points and deletes, each one undo step.
+#[test]
+fn select_shape_edits_the_shapes_of_a_vector_layer() {
+    use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
+    let mut h = harness();
+    h.run();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let drag_doc = |h: &mut Harness<'_, App>, a: [f64; 2], b: [f64; 2]| {
+        let (a, b) = (at(h, a), at(h, b));
+        drag(h, a, b);
+    };
+    let click_doc = |h: &mut Harness<'_, App>, d: [f64; 2], m: egui::Modifiers| {
+        let p = at(h, d);
+        click_with(h, p, m);
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut().settings.vector_style = VectorStyle { stroke: StrokeStyle::Plain, width: 6.0, ..Default::default() };
+    {
+        let o = &mut h.state_mut().canvas.options;
+        o.shape_kind = onepaint_stroke::shape::ShapeKind::Rect;
+        o.shape_fill = true;
+    }
+    key(&mut h, egui::Key::U, egui::Modifiers::NONE);
+    let steps = |h: &Harness<'_, App>| h.state().session.history_len();
+    let n0 = steps(&h);
+    drag_doc(&mut h, [100.0, 100.0], [300.0, 200.0]);
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+    assert_eq!(paths(&h).len(), 1, "one shape");
+    assert_eq!(steps(&h), n0 + 1, "one undo step");
+    let s = &paths(&h)[0];
+    assert!(s.stroke.as_ref().is_some_and(|st| st.is_plain() && st.size == 6.0), "the vector style: {:?}", s.stroke);
+    assert!(s.fill.is_some());
+    let bx = |h: &Harness<'_, App>, i: usize| onepaint_engine::vector::select::geometry_box([&paths(h)[i]]).unwrap();
+    let b0 = bx(&h, 0);
+    assert!((b0[0] - 100.0).abs() < 2.0 && (b0[2] - 200.0).abs() < 2.0, "{b0:?}");
+
+    // Select Shape: a click inside picks it; a drag moves it, one step.
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    assert_eq!(h.state().session.tool(), Tool::SelectShape);
+    click_doc(&mut h, [200.0, 150.0], egui::Modifiers::NONE);
+    assert_eq!(h.state().canvas.vector.sel, [0]);
+    let n1 = steps(&h);
+    drag_doc(&mut h, [200.0, 150.0], [250.0, 170.0]);
+    assert_eq!(steps(&h), n1 + 1);
+    let b1 = bx(&h, 0);
+    assert!((b1[0] - b0[0] - 50.0).abs() < 2.0 && (b1[1] - b0[1] - 20.0).abs() < 2.0, "moved: {b1:?}");
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    h.run();
+    assert!((bx(&h, 0)[0] - b0[0]).abs() < 1e-6, "one undo puts it back");
+    assert_eq!(h.state().canvas.vector.sel, [0], "undo keeps the selection");
+
+    // The south-east handle scales from the north-west corner.
+    drag_doc(&mut h, [300.0, 200.0], [400.0, 250.0]);
+    let b2 = bx(&h, 0);
+    assert!((b2[0] - 100.0).abs() < 2.0 && (b2[2] - 300.0).abs() < 3.0 && (b2[3] - 150.0).abs() < 3.0, "scaled: {b2:?}");
+
+    // Duplicate: a copy 10 px along, selected.
+    key(&mut h, egui::Key::J, egui::Modifiers::COMMAND);
+    assert_eq!(paths(&h).len(), 2);
+    assert_eq!(h.state().canvas.vector.sel, [1]);
+    assert!((bx(&h, 1)[0] - bx(&h, 0)[0] - 10.0).abs() < 1e-6);
+    // Copy and paste: another 10 px along.
+    key(&mut h, egui::Key::C, egui::Modifiers::COMMAND);
+    key(&mut h, egui::Key::V, egui::Modifiers::COMMAND);
+    h.run();
+    assert_eq!(paths(&h).len(), 3);
+    assert_eq!(h.state().canvas.vector.sel, [2]);
+    assert!((bx(&h, 2)[0] - bx(&h, 1)[0] - 10.0).abs() < 1e-6);
+
+    // Edit points: Enter, then drag the first (top-left) corner.
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(h.state().canvas.vector.nodes);
+    let a0 = paths(&h)[2].subpaths[0].anchors[0];
+    drag_doc(&mut h, [a0.x, a0.y], [a0.x - 30.0, a0.y - 40.0]);
+    let a1 = paths(&h)[2].subpaths[0].anchors[0];
+    assert!((a1.x - a0.x + 30.0).abs() < 1.0 && (a1.y - a0.y + 40.0).abs() < 1.0, "the anchor moved: {a1:?}");
+    let (q, r) = (paths(&h)[2].subpaths[0].anchors[1], paths(&h)[1].subpaths[0].anchors[1]);
+    assert!((q.x - r.x - 10.0).abs() < 1e-6 && (q.y - r.y - 10.0).abs() < 1e-6, "the rest stays");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!h.state().canvas.vector.nodes);
+
+    // A marquee from empty canvas takes all three; Delete removes them and
+    // the layer stays a vector layer.
+    drag_doc(&mut h, [50.0, 50.0], [600.0, 600.0]);
+    assert_eq!(h.state().canvas.vector.sel, [0, 1, 2]);
+    key(&mut h, egui::Key::Delete, egui::Modifiers::NONE);
+    assert!(paths(&h).is_empty());
+    assert!(h.state().session.is_path_layer(&id));
+}

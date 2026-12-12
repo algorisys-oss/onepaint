@@ -1,8 +1,9 @@
 //! Pen tool (spec 22): build bezier paths by clicking and dragging, edit the
 //! active path layer's anchors and handles, and the path menu.
 
+use onepaint_engine::vector::style::VectorStyle;
 use onepaint_engine::{Command, Session};
-use onepaint_stroke::bezier::{AnchorKind, PathAnchor, PathFill, PathSpec, PathStroke, Subpath};
+use onepaint_stroke::bezier::{AnchorKind, PathAnchor, PathSpec, Subpath};
 
 pub type Pt = [f64; 2];
 
@@ -74,25 +75,26 @@ pub fn pull_handle(anchors: &mut [PathAnchor], index: usize, d: Pt, constrain: b
 
 /// Commit the path being built as a new path layer (or an object on the
 /// active path layer), stroked with the current brush and colour.
-pub fn finish(state: &mut PenState, session: &mut Session, closed: bool, fill: bool, seed: u32) {
+/// Finish the path being built, styled by the vector style (a brush or a
+/// plain stroke; the fill from the foreground or background swatch).
+pub fn finish(
+    state: &mut PenState,
+    session: &mut Session,
+    closed: bool,
+    fill: bool,
+    seed: u32,
+    style: &VectorStyle,
+    bg: onepaint_color::Rgba,
+) {
     let Some(anchors) = state.building.take() else { return };
     if anchors.len() < 2 {
         return;
     }
-    let c = session.color();
-    let b = session.current_brush();
+    let mk = crate::vselect::NewShapeStyle::of(session, *style, fill && closed, bg, seed);
     let spec = PathSpec {
         subpaths: vec![Subpath { anchors, closed }],
-        stroke: Some(PathStroke {
-            brush_id: b.id.clone(),
-            size: b.size,
-            color: [c.r, c.g, c.b],
-            opacity: 1.0,
-            seed: Some(seed),
-            brush: Some(onepaint_engine::path_brush::snapshot(b)),
-            ..Default::default()
-        }),
-        fill: (fill && closed).then_some(PathFill { color: [c.r, c.g, c.b], opacity: 1.0, ..Default::default() }),
+        stroke: Some(onepaint_engine::vector::style::stroke_for_new_path(&mk.style, &mk.brush, mk.fg)),
+        fill: onepaint_engine::vector::style::fill_for_new_path(&mk.style, mk.fill, mk.fg, mk.bg, 1.0),
         ..Default::default()
     };
     let active = session.active().to_string();

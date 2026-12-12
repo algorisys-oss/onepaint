@@ -46,6 +46,7 @@ const ITEMS: &[Item] = &[
     Item::Tool(Tool::Liquify, "waves", "Liquify"),
     Item::Tool(Tool::Text, "type", "Text (T)"),
     Item::Tool(Tool::Pen, "pen-tool", "Pen (P)"),
+    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
     Item::Tool(Tool::Shape, "square", "Shape (U)"),
     Item::Tool(Tool::Panel, "layout-panel-top", "Panel (manga)"),
     Item::Tool(Tool::Hand, "hand", PAN_LABEL),

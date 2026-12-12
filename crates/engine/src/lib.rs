@@ -88,12 +88,15 @@ pub enum Tool {
     Hand,
     /// Comic panels: draw, cut, reshape and move frames (spec 30).
     Panel,
+    /// Select Shape: pick, move, scale, rotate and point-edit the shapes of
+    /// a vector layer (spec 66).
+    SelectShape,
 }
 
 impl Tool {
     /// Every tool, in declaration order. `index` is an exhaustive match, so
     /// adding a variant fails to compile until it is listed here too.
-    pub const ALL: [Tool; 19] = [
+    pub const ALL: [Tool; 20] = [
         Tool::Brush,
         Tool::Eraser,
         Tool::Fill,
@@ -113,6 +116,7 @@ impl Tool {
         Tool::Pen,
         Tool::Hand,
         Tool::Panel,
+        Tool::SelectShape,
     ];
 
     /// The tool's position in [`Tool::ALL`].
@@ -137,6 +141,7 @@ impl Tool {
             Tool::Pen => 16,
             Tool::Hand => 17,
             Tool::Panel => 18,
+            Tool::SelectShape => 19,
         }
     }
 }

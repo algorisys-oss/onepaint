@@ -80,6 +80,9 @@ pub struct Settings {
     /// The Transform fields' reference point, shared by the Transform &
     /// Align panel and Pro's options row (happypaint v0.216.1).
     pub transform_ref: onepaint_engine::transform_numeric::RefPoint,
+    /// How the Pen and Shape tool style new vector shapes (happypaint
+    /// `happypaint:vector-style`).
+    pub vector_style: onepaint_engine::vector::style::VectorStyle,
     /// Brushes picked from the library, newest first, per tool (happypaint
     /// `happypaint-brush-recent`, v0.205.1).
     pub brush_recent: std::collections::BTreeMap<String, Vec<String>>,
@@ -128,6 +131,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             recent_sizes: Vec::new(),
             transform_ref: Default::default(),
+            vector_style: Default::default(),
             brush_recent: Default::default(),
             brush_folded: Vec::new(),
             keybindings: Default::default(),

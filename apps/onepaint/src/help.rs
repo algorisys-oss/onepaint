@@ -110,6 +110,30 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Vector shapes",
+        &[
+            ("New vector layer", "Layer ▸ New vector layer. On it the Shape tool (U) and the Pen (P) add shapes that stay editable"),
+            (
+                "Style",
+                "Brush or Plain stroke; Plain has a width, ends, corners and dashes. The fill comes from the foreground or background swatch",
+            ),
+            (
+                "Select Shape (A)",
+                "Click a shape to pick it, Shift-click to add or remove, drag on empty canvas to pick what the box touches",
+            ),
+            ("Move, copy", "Drag a picked shape; Alt-drag moves a copy. Ctrl/⌘+J duplicates, Ctrl/⌘+C / X / V copy, cut and paste shapes"),
+            (
+                "Scale, rotate",
+                "Drag a corner or edge handle (Shift keeps the aspect, Alt scales from the centre), or the knob above (Shift: 15° steps)",
+            ),
+            (
+                "Edit points",
+                "Enter or double-click. Drag a point or handle; Alt-click a point: corner ⇄ smooth; Alt-click the outline: add a point; Ctrl/⌘-click: delete it. Esc steps out",
+            ),
+            ("Arrange, group", "The Arrange menu restacks; Ctrl/⌘+G groups, Ctrl/⌘+Shift+G ungroups. Delete removes the picked shapes"),
+        ],
+    ),
+    (
         "Properties",
         &[
             ("What it shows", "The selected adjustment or fill layer's settings"),

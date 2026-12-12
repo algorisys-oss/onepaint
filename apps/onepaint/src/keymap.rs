@@ -71,6 +71,7 @@ actions! {
     ToolText = "tool-text", "Text", Tools, ["t"];
     ToolPen = "tool-pen", "Pen (vector path)", Tools, ["p"];
     ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon)", Tools, ["u"];
+    ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
     ToolSelectLasso = "tool-select-lasso", "Lasso select", Tools, ["l"];
     ToolSelectWand = "tool-select-wand", "Magic wand select", Tools, ["w"];

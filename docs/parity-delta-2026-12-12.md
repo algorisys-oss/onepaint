@@ -90,7 +90,7 @@ parallel (bit-identical to a whole render). happypaint's own vector layer
 redraws within render-compat tolerance. The group tree follows every
 edit (one undo step with the shapes); clip groups clip brush strokes too.
 
-- [ ] 22. Vector layers, Select Shape, edit points, copy/paste shapes.
+- [~] 22. Vector layers, Select Shape, edit points, copy/paste shapes. (Done but for the paint-tool notice and drag labels.)
 - [ ] 23. Shape gradients; Pathfinder, Shape Builder, Offset Path, Outline Stroke, Align.
 - [ ] 24. Groups, isolation, clipping masks, compound paths; Layers-panel shape rows.
 - [ ] 25. Smart guides; symbols; artboards.

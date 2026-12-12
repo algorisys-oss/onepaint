@@ -10,7 +10,12 @@ book fixture open). Section C (vectors) has its spec,
 `docs/specs/66-vectors.md`. V1 under way: PathSpec complete, `crates/vector`
 (tree, gradient, tiny-skia renderer per tile), engine `render_paths` uses it.
 paths + vectorTree change together (reconcile_tree, one undo step); clip
-groups clip brush strokes. V1 done. Next: V2 (Select Shape, node editing).
+groups clip brush strokes. V1 done. V2 mostly done: Tool::SelectShape
+(apps/onepaint/src/vselect.rs), CreateVectorLayer / SetPathObjects, the
+vector style (settings.vector_style), Shape tool on vector layers.
+ONEPAINT_VECTOR=1|nodes is the visual check (run with WAYLAND_DISPLAY= so
+it goes through XWayland; under Wayland the hidden window never paints).
+Left in V2: paint-tool notice on vector layers, drag labels. Then V3.
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

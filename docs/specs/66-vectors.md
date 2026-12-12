@@ -1,6 +1,10 @@
 # Spec 66: the vector subsystem (happypaint v0.218.0–v0.241.17)
 
-Status: V1 done (2026-12-13). V2 (Select Shape, node editing) is next.
+Status: V1 done (2026-12-13). V2 in progress: vector layers, Select
+Shape (pick, Shift-toggle, marquee, move, Alt-copy, scale and rotate
+handles, point editing, delete, duplicate, copy/paste, arrange, group),
+the Shape tool on vector layers, the vector style bar. Left in V2: the
+notice for paint tools on a vector layer, drag labels (Δx/Δy, W×H, angle).
 
 happypaint grew an Illustrator-style vector layer on top of the Pen tool's
 path layers. onepaint already has the Pen tool, path layers

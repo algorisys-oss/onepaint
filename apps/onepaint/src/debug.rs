@@ -13,6 +13,8 @@
 //!   stroke from a patch loaded off the smears), plus a radial-symmetry stroke.
 //! - `ONEPAINT_GUIDES=1` turns on the grid, 2-point perspective and H/V snap.
 //! - `ONEPAINT_PEN=1` adds a curved, filled path layer and selects the pen.
+//! - `ONEPAINT_VECTOR=1` adds a vector layer (gradient rectangle, ellipse, dashed line) with two shapes
+//!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -55,6 +57,9 @@ pub struct Debug {
     smudge: bool,
     guides: bool,
     pen: bool,
+    /// `ONEPAINT_VECTOR`: a vector layer with shapes selected (`nodes`: one
+    /// shape's points).
+    vector: Option<String>,
     anim: bool,
     tracks: bool,
     pegs: bool,
@@ -79,6 +84,7 @@ impl Debug {
             || self.smudge
             || self.guides
             || self.pen
+            || self.vector.is_some()
             || self.anim
             || self.impasto
             || self.wet
@@ -122,6 +128,7 @@ impl Debug {
             smudge: var("ONEPAINT_SMUDGE").is_some(),
             guides: var("ONEPAINT_GUIDES").is_some(),
             pen: var("ONEPAINT_PEN").is_some(),
+            vector: var("ONEPAINT_VECTOR"),
             anim: var("ONEPAINT_ANIM").is_some(),
             tracks: var("ONEPAINT_ANIM").is_some_and(|v| v == "tracks"),
             pegs: var("ONEPAINT_ANIM").is_some_and(|v| v == "pegs"),
@@ -400,6 +407,11 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         app.canvas.persp_editing = true;
         app.canvas.measure = Some(([w * 0.2, h * 0.75], [w * 0.55, h * 0.6]));
     }
+    if frame == 3
+        && let Some(mode) = app.debug.vector.clone()
+    {
+        vector_scene(app, mode == "nodes");
+    }
     if frame == 3 && app.debug.pen {
         use onepaint_stroke::bezier::*;
         let (w, h) = (app.session.doc().width as f64, app.session.doc().height as f64);
@@ -580,4 +592,54 @@ fn dock_demo(app: &mut App, mode: &str) {
     for id in [PanelId::Layers, PanelId::Properties, PanelId::Brush, PanelId::Align] {
         l.set_open(id, true);
     }
+}
+
+/// A vector layer: a gradient rectangle under a plain stroke, an ellipse
+/// and a dashed line, two of them selected (or the ellipse's points).
+fn vector_scene(app: &mut App, nodes: bool) {
+    use onepaint_stroke::bezier::{Affine, Gradient, GradientKind, GradientStop, LineCap, PathFill, PathSpec, PathStroke, StrokeKind};
+    use onepaint_stroke::shape::{Shape, shape_to_subpath};
+    let (w, h) = (app.session.doc().width as f64, app.session.doc().height as f64);
+    let plain = |size: f64, color: [f32; 3]| PathStroke {
+        kind: Some(StrokeKind::Plain),
+        brush_id: "plain".into(),
+        size,
+        color,
+        opacity: 1.0,
+        ..Default::default()
+    };
+    let stop = |offset: f64, color: [f32; 3]| GradientStop { offset, color, opacity: 1.0, ..Default::default() };
+    let rect = Shape::Rect { cx: w * 0.3, cy: h * 0.35, hw: w * 0.16, hh: h * 0.12, rot: 0.0 };
+    let gradient = Gradient {
+        kind: GradientKind::Linear,
+        transform: Affine { a: w * 0.32, b: 0.0, c: 0.0, d: h * 0.24, e: w * 0.14, f: h * 0.23 },
+        stops: vec![stop(0.0, [0.95, 0.35, 0.3]), stop(1.0, [0.25, 0.35, 0.95])],
+        ..Default::default()
+    };
+    let specs = vec![
+        PathSpec {
+            subpaths: vec![shape_to_subpath(&rect)],
+            fill: Some(PathFill { color: [1.0, 0.5, 0.2], opacity: 1.0, gradient: Some(gradient), ..Default::default() }),
+            stroke: Some(plain(6.0, [0.1, 0.1, 0.12])),
+            ..Default::default()
+        },
+        PathSpec {
+            subpaths: vec![shape_to_subpath(&Shape::Ellipse { cx: w * 0.62, cy: h * 0.55, rx: w * 0.14, ry: h * 0.1, rot: 0.3 })],
+            fill: Some(PathFill { color: [0.2, 0.7, 0.45], opacity: 0.85, ..Default::default() }),
+            ..Default::default()
+        },
+        PathSpec {
+            subpaths: vec![shape_to_subpath(&Shape::Line { a: [w * 0.15, h * 0.75], b: [w * 0.85, h * 0.8] })],
+            stroke: Some(PathStroke { cap: Some(LineCap::Round), dash: Some(vec![24.0, 16.0]), ..plain(8.0, [0.15, 0.15, 0.2]) }),
+            ..Default::default()
+        },
+    ];
+    let _ = app.session.execute(Command::CreateVectorLayer { name: None });
+    let id = app.session.active().to_string();
+    let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
+    app.set_tool(onepaint_engine::Tool::SelectShape);
+    app.canvas.vector.sync(&app.session);
+    app.canvas.vector.sel = if nodes { vec![1] } else { vec![0, 1] };
+    app.canvas.vector.nodes = nodes;
+    app.canvas.vector.set_layer(&id);
 }

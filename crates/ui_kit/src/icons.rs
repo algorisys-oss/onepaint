@@ -74,6 +74,7 @@ pub static ICONS: &[(&str, &[u8])] = icons![
     "flip-horizontal-2",
     "waves",
     "pen-tool",
+    "mouse-pointer-2",
     "chevron-left",
     "skip-forward",
     "skip-back",

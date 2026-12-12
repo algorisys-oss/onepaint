@@ -34,7 +34,7 @@ cmds! {
     Zen, SideSliders, SlidersLeft, SlidersRight, SlidersTop, SlidersBottom, SlidersFloat, SlidersTools,
     HorizontalToolbar, ResetLayout, Theme,
     CanvasSize, ImageSize, MergeVisible, Flatten,
-    NewLayer, NewGroup, Duplicate, Delete, Group, Ungroup, MergeDown, Clip, AlphaLock, Lock, LayerStyle,
+    NewLayer, NewVectorLayer, NewGroup, Duplicate, Delete, Group, Ungroup, MergeDown, Clip, AlphaLock, Lock, LayerStyle,
     AddMask, MaskFromSelection, InvertMask, DeleteMask, ApplyMask,
     FillSolid, FillGradient, FillPattern, ConvertToPaint,
     SelectAll, Deselect, InvertSelection, Expand, Contract, Smooth,
@@ -250,6 +250,7 @@ pub fn build(app: &App) -> Vec<Menu> {
     let mask = layer.is_some_and(|l| l.mask.is_some());
     let mut layer_menu = vec![
         row(Cmd::NewLayer, "New layer"),
+        row(Cmd::NewVectorLayer, "New vector layer"),
         row(Cmd::NewGroup, "New group"),
         Item(item(Cmd::Duplicate, if group { "Duplicate group" } else { "Duplicate" }).enabled(has)),
         Item(item(Cmd::Delete, if group { "Delete group" } else { "Delete" }).enabled(has)),
@@ -585,6 +586,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::MergeVisible => exec(app, Command::MergeVisible),
         Cmd::Flatten => exec(app, Command::FlattenImage),
         Cmd::NewLayer => exec(app, Command::AddLayer),
+        Cmd::NewVectorLayer => exec(app, Command::CreateVectorLayer { name: None }),
         Cmd::NewGroup => exec(app, Command::AddGroup),
         Cmd::Duplicate => exec(app, Command::DuplicateLayer { id: active }),
         Cmd::Delete => exec(app, Command::DeleteLayer { id: active }),

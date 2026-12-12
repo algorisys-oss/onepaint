@@ -361,6 +361,8 @@ enum Drag {
     },
     /// Panel tool: a create, cut, reshape or move gesture (spec 30).
     Panel(crate::panel_ui::PanelDrag),
+    /// Select Shape, or the Shape tool on a vector layer (spec 66).
+    Vector(crate::vselect::VDrag),
     /// Pen: dragging an anchor or handle of the active path layer.
     PenEdit {
         obj: usize,
@@ -502,6 +504,8 @@ pub struct Canvas {
     /// The last measurement (doc px), shown until the next one or Escape.
     pub measure: Option<(Pt, Pt)>,
     pub pen: crate::pen::PenState,
+    /// Select Shape's selection, the shape clipboard and the vector style.
+    pub vector: crate::vselect::VectorState,
     pub gestures: crate::gestures::Gestures,
     /// Recognised gestures for the app to act on (undo, redo, UI, clipboard).
     pub gesture_out: Vec<crate::gestures::Gesture>,
@@ -569,6 +573,7 @@ impl Canvas {
             measuring: false,
             measure: None,
             pen: Default::default(),
+            vector: Default::default(),
             gestures: Default::default(),
             gesture_out: Vec::new(),
             gesture_queue: Vec::new(),
@@ -628,11 +633,27 @@ impl Canvas {
         if let Some(b) = self.pen.building.as_mut() {
             let first = b[0];
             if b.len() >= 2 && (first.x - d[0]).hypot(first.y - d[1]) <= tol {
-                crate::pen::finish(&mut self.pen, session, true, self.options.pen_fill, (time_ms as u32).wrapping_mul(2_654_435_761));
+                crate::pen::finish(
+                    &mut self.pen,
+                    session,
+                    true,
+                    self.options.pen_fill,
+                    (time_ms as u32).wrapping_mul(2_654_435_761),
+                    &self.vector.style,
+                    self.options.background,
+                );
                 return Drag::None;
             }
             if double && b.len() >= 2 {
-                crate::pen::finish(&mut self.pen, session, false, self.options.pen_fill, (time_ms as u32).wrapping_mul(2_654_435_761));
+                crate::pen::finish(
+                    &mut self.pen,
+                    session,
+                    false,
+                    self.options.pen_fill,
+                    (time_ms as u32).wrapping_mul(2_654_435_761),
+                    &self.vector.style,
+                    self.options.background,
+                );
                 return Drag::None;
             }
             // A press on the anchor just placed (Alt optional, as in
@@ -1011,7 +1032,15 @@ impl Canvas {
                 session.gradient_update(d, d, self.gradient.shape, &stops);
                 Drag::Gradient { start: d }
             }
+            Tool::Shape if session.is_editable_vector_layer(session.active()) => {
+                let o = self.options;
+                let seed = (time_ms as u64 % 0x7fff_ffff) as u32;
+                self.vector.maker = Some(crate::vselect::NewShapeStyle::of(session, self.vector.style, o.shape_fill, o.background, seed));
+                let base = session.paths(session.active());
+                Drag::Vector(crate::vselect::VDrag::NewShape { start: d, base, live: false, has: false })
+            }
             Tool::Shape => Drag::ShapeTool { start: d, shape: None },
+            Tool::SelectShape => Drag::Vector(crate::vselect::press(&mut self.vector, session, d, p, m, self.view.scale)),
             Tool::Text => match session.text_at(d[0], d[1]) {
                 Some((id, i)) => {
                     let spec = session.texts(&id)[i].clone();
@@ -1445,6 +1474,15 @@ impl Canvas {
                             });
                         }
                         Drag::Panel(pd) => crate::panel_ui::drag(pd, session, d),
+                        Drag::Vector(vd) => {
+                            let m = ui.input(|i| i.modifiers);
+                            let (o, maker) = (self.options, self.vector.maker.clone());
+                            let make = |a: Pt, b: Pt| {
+                                let o2 = DragOpts { constrain: m.shift, from_center: m.alt, sides: o.shape_sides };
+                                drag_shape(o.shape_kind, a, b, o2).and_then(|sh| maker.as_ref().map(|mk| mk.spec(&sh)))
+                            };
+                            crate::vselect::drag(vd, &mut self.vector, session, d, p, m, make);
+                        }
                         Drag::FilterHandle { layer, handle } => {
                             if let Some((_, params, _)) = filter_target(session) {
                                 let doc = [f64::from(self.doc_size[0]), f64::from(self.doc_size[1])];
@@ -1558,6 +1596,10 @@ impl Canvas {
                             let _ = session.execute(Command::SealHistory);
                         }
                         Drag::Panel(pd) => crate::panel_ui::release(pd, session, &self.panel_options),
+                        Drag::Vector(vd) => {
+                            let time = ui.input(|i| i.time);
+                            crate::vselect::release(vd, &mut self.vector, session, self.last_pos.unwrap_or_default(), time);
+                        }
                         // A layer's handle drag is one undo step.
                         Drag::FilterHandle { layer: Some(_), .. } => {
                             let _ = session.execute(Command::SealHistory);
@@ -2217,6 +2259,11 @@ impl Canvas {
         self.guide_overlays(ui, rect, session);
         self.symmetry_axes(ui, rect, session);
         self.pen_overlay(ui, rect, session, hover);
+        if matches!(session.tool(), Tool::SelectShape | Tool::Shape) {
+            let idle = crate::vselect::VDrag::Idle;
+            let vd = if let Drag::Vector(v) = &self.drag { v } else { &idle };
+            crate::vselect::overlay(ui, &self.vector, vd, session, self.view.scale, |d| self.to_screen(rect, d));
+        }
         if session.tool() == Tool::Panel {
             let pd = if let Drag::Panel(p) = &self.drag { Some(p) } else { None };
             crate::panel_ui::overlay(ui, session, pd, |d| self.to_screen(rect, d));

@@ -57,6 +57,7 @@ pub(crate) fn tool_label(t: Tool) -> &'static str {
         Tool::Pen => "Pen",
         Tool::Hand => "Pan",
         Tool::Panel => "Panel",
+        Tool::SelectShape => "Select Shape",
     }
 }
 

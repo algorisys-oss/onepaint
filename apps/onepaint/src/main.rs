@@ -67,6 +67,7 @@ mod track_grid;
 mod ui_tests;
 mod update;
 mod update_ui;
+mod vselect;
 
 use canvas::Canvas;
 use egui::{Key, KeyboardShortcut, Modifiers};
@@ -1373,6 +1374,8 @@ impl App {
             self.canvas.view.zoom_at(c, 0.8);
         }
         if !typing {
+            // Select Shape takes Delete, Enter, Escape, Ctrl+J and Ctrl+G first.
+            vselect::keys(self, ctx);
             if sc(cmd | Modifiers::SHIFT, Key::J) {
                 let _ = self.session.execute(Command::LayerViaCopy { cut: true });
             }
@@ -1402,7 +1405,8 @@ impl App {
             if self.canvas.pen.building.is_some() {
                 if sc(Modifiers::NONE, Key::Enter) {
                     let fill = self.canvas.options.pen_fill;
-                    pen::finish(&mut self.canvas.pen, &mut self.session, false, fill, ctx.input(|i| (i.time * 1000.0) as u32));
+                    let (st, bg) = (self.canvas.vector.style, self.canvas.options.background);
+                    pen::finish(&mut self.canvas.pen, &mut self.session, false, fill, ctx.input(|i| (i.time * 1000.0) as u32), &st, bg);
                 }
                 if sc(Modifiers::NONE, Key::Escape) {
                     self.canvas.pen.building = None;
@@ -1584,6 +1588,9 @@ impl App {
             if on(Action::ToolPen) {
                 self.set_tool(Tool::Pen);
             }
+            if on(Action::ToolSelectShape) {
+                self.set_tool(Tool::SelectShape);
+            }
             if self.session.anim_settings().enabled {
                 if on(Action::AnimPrevFrame) {
                     timeline::step(self, -1);
@@ -1727,6 +1734,8 @@ impl eframe::App for App {
             self.session.set_preferences(prefs);
         }
         self.canvas.pen_curve = self.settings.pen_curve;
+        self.canvas.vector.style = self.settings.vector_style.sane();
+        self.canvas.vector.sync(&self.session);
         self.canvas.cursor = canvas::CursorPrefs {
             style: self.settings.brush_cursor,
             use_color: self.settings.cursor_use_color,

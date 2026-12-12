@@ -1,0 +1,802 @@
+//! Select Shape (spec 66 V2, happypaint `vselect`): pick, marquee, move,
+//! Alt-copy, scale and rotate the shapes of a vector layer, edit one
+//! shape's points, delete, duplicate, arrange, copy and paste. Also the
+//! Shape tool on a vector layer, which adds an editable shape.
+//!
+//! The selection is UI state, as in happypaint: never saved, cleared when
+//! the layer or tool changes, kept (and trimmed) across undo. Every gesture
+//! is one undo step: live frames coalesce and the release seals them.
+
+use crate::App;
+use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
+use onepaint_engine::vector::{edit, select, style, tree};
+use onepaint_engine::{Command, Session, Tool};
+use onepaint_stroke::bezier::{Affine, PathSpec, affine, flatten_subpath};
+use onepaint_ui_kit::Tokens;
+use std::collections::HashSet;
+
+type Pt = [f64; 2];
+
+/// Screen px: hit slack around an outline, handle and point grab radius,
+/// the rotate knob's distance above the box, a drag's start threshold,
+/// double-click distance (happypaint paint-canvas.tsx).
+const SLACK: f64 = 6.0;
+const GRAB: f64 = 8.0;
+const KNOB: f64 = 26.0;
+const DRAG_SLOP: f32 = 3.0;
+const DOUBLE_PX: f32 = 8.0;
+const DOUBLE_S: f64 = 0.4;
+/// Duplicate and paste offset, doc px.
+const STEP: f64 = 10.0;
+
+/// Copied shapes: a cut pastes back in place first, a copy 10 px along.
+#[derive(Clone, Debug, Default)]
+pub struct ShapeClip {
+    pub specs: Vec<PathSpec>,
+    pub pastes: u32,
+}
+
+/// The selection and the vector style.
+#[derive(Default)]
+pub struct VectorState {
+    /// The style for new shapes and the bar (kept in settings).
+    pub style: style::VectorStyle,
+    layer: Option<String>,
+    /// Indices into the layer's shapes, sorted.
+    pub sel: Vec<usize>,
+    /// Editing the one selected shape's points.
+    pub nodes: bool,
+    last_click: Option<(f64, Pos2, usize)>,
+    pub clip: Option<ShapeClip>,
+    /// The shape clipboard was written after the pixel one.
+    pub shapes_last: bool,
+    seen: Option<(String, Tool)>,
+    /// What the Shape tool's drag on a vector layer makes.
+    pub maker: Option<NewShapeStyle>,
+}
+
+impl VectorState {
+    /// Drop the selection when the layer or tool changed; trim indices
+    /// past the end (after an undo).
+    pub fn sync(&mut self, session: &Session) {
+        let now = (session.active().to_string(), session.tool());
+        if self.seen.as_ref() != Some(&now) {
+            self.seen = Some(now);
+            self.clear();
+        }
+        let n = session.paths(session.active()).len();
+        if self.layer.as_deref() != Some(session.active()) {
+            self.sel.clear();
+        }
+        self.sel.retain(|&i| i < n);
+        if self.sel.len() != 1 {
+            self.nodes = false;
+        }
+    }
+
+    /// The layer the selection belongs to (the debug scene sets it).
+    pub fn set_layer(&mut self, id: &str) {
+        self.layer = Some(id.to_string());
+    }
+
+    pub fn clear(&mut self) {
+        self.sel.clear();
+        self.nodes = false;
+        self.layer = None;
+    }
+
+    fn select(&mut self, layer: &str, mut sel: Vec<usize>) {
+        sel.sort_unstable();
+        sel.dedup();
+        self.layer = Some(layer.to_string());
+        self.sel = sel;
+    }
+}
+
+/// A Select Shape (or vector Shape tool) drag in progress.
+#[derive(Debug, Default)]
+pub enum VDrag {
+    #[default]
+    Idle,
+    Marquee {
+        start: Pt,
+        end: Pt,
+        before: Vec<usize>,
+        shift: bool,
+    },
+    Move {
+        grab: Pt,
+        base: Vec<PathSpec>,
+        press: Pos2,
+        live: bool,
+        copy: bool,
+        hit: usize,
+    },
+    Scale {
+        handle: select::Handle,
+        base: Vec<PathSpec>,
+        bx: select::Box2,
+    },
+    Rotate {
+        start: Pt,
+        base: Vec<PathSpec>,
+        bx: select::Box2,
+    },
+    Node {
+        hit: select::NodeHit,
+        index: usize,
+        base: Vec<PathSpec>,
+    },
+    /// The Shape tool on a vector layer: the shape follows the drag.
+    NewShape {
+        start: Pt,
+        base: Vec<PathSpec>,
+        /// A live edit was made; `has` a shape is showing now.
+        live: bool,
+        has: bool,
+    },
+}
+
+/// Shapes the canvas may pick: hidden ones, locked ones and those in a
+/// locked or hidden group are emptied, so a click falls through them.
+fn pickable(specs: &[PathSpec], t: Option<&[tree::VectorNode]>) -> Vec<PathSpec> {
+    let locked = edit::locked_shape_ids(t);
+    let hidden = tree::clip_info(t).map(|c| c.hidden_ids).unwrap_or_default();
+    specs
+        .iter()
+        .map(|s| {
+            let id = s.id.as_deref().unwrap_or("");
+            if s.hidden || s.locked || locked.contains(id) || hidden.contains(id) {
+                PathSpec { subpaths: Vec::new(), ..s.clone() }
+            } else {
+                s.clone()
+            }
+        })
+        .collect()
+}
+
+fn commit(session: &mut Session, id: &str, specs: Vec<PathSpec>, live: bool) {
+    let _ = session.execute(Command::SetPathObjects { id: id.to_string(), specs, tree: None, live });
+}
+
+/// Give new shapes their ids before they go in, so they can be found again
+/// after the layer re-sorts its list into tree order.
+fn with_ids(mut specs: Vec<PathSpec>) -> Vec<PathSpec> {
+    tree::ensure_shape_ids(&mut specs);
+    specs
+}
+
+fn indices_of(session: &Session, id: &str, ids: &HashSet<String>) -> Vec<usize> {
+    session.paths(id).iter().enumerate().filter(|(_, p)| p.id.as_ref().is_some_and(|i| ids.contains(i))).map(|(i, _)| i).collect()
+}
+
+/// `specs` with the selected ones mapped by `m`.
+fn map_selected(specs: &[PathSpec], sel: &[usize], m: &Affine) -> Vec<PathSpec> {
+    specs.iter().enumerate().map(|(i, s)| if sel.contains(&i) { affine(s, m) } else { s.clone() }).collect()
+}
+
+fn translate(dx: f64, dy: f64) -> Affine {
+    Affine { e: dx, f: dy, ..Default::default() }
+}
+
+pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Modifiers, scale: f64) -> VDrag {
+    let id = session.active().to_string();
+    if !session.is_path_layer(&id) {
+        vs.clear();
+        return VDrag::Idle;
+    }
+    if vs.layer.as_deref() != Some(id.as_str()) {
+        vs.clear();
+        vs.layer = Some(id.clone());
+    }
+    let specs = session.paths(&id);
+    let t = session.vector_tree(&id);
+    let editable = session.is_editable_vector_layer(&id);
+    let r = GRAB / scale;
+    // Point editing: the one selected shape's points and outline.
+    if vs.nodes
+        && editable
+        && let Some(&index) = vs.sel.first()
+        && let Some(spec) = specs.get(index)
+    {
+        if let Some(hit) = select::node_at(spec, d, r) {
+            let anchor = hit.target == select::NodeTarget::Anchor;
+            if m.command && anchor {
+                if let Some(next) = select::delete_node(spec, hit.sub, hit.anchor) {
+                    let mut all = specs.clone();
+                    all[index] = next;
+                    commit(session, &id, all, false);
+                }
+                return VDrag::Idle;
+            }
+            if m.alt && anchor {
+                let mut all = specs.clone();
+                all[index] = select::convert_node(spec, hit.sub, hit.anchor);
+                commit(session, &id, all, false);
+                return VDrag::Idle;
+            }
+            return VDrag::Node { hit, index, base: specs };
+        }
+        if m.alt
+            && let Some(next) = select::insert_node(spec, d, r)
+        {
+            let mut all = specs.clone();
+            all[index] = next;
+            commit(session, &id, all, false);
+            return VDrag::Idle;
+        }
+    }
+    // The selection's handles.
+    if !vs.nodes
+        && editable
+        && let Some(bx) = select::geometry_box(vs.sel.iter().filter_map(|&i| specs.get(i)))
+        && let Some(handle) = select::handle_at(bx, d, r, KNOB / scale)
+    {
+        return match handle {
+            select::Handle::Rot => VDrag::Rotate { start: d, base: specs, bx },
+            _ => VDrag::Scale { handle, base: specs, bx },
+        };
+    }
+    let pick = pickable(&specs, t.as_deref());
+    let hit = select::hit_test(&pick, d, SLACK / scale);
+    if vs.nodes && hit != vs.sel.first().copied() {
+        vs.nodes = false;
+    }
+    let Some(hit) = hit else {
+        if !m.shift {
+            vs.sel.clear();
+        }
+        return VDrag::Marquee { start: d, end: d, before: vs.sel.clone(), shift: m.shift };
+    };
+    let unit = edit::expand_to_groups(t.as_deref(), &specs, &[hit]);
+    if m.shift {
+        let next = if unit.iter().all(|i| vs.sel.contains(i)) {
+            vs.sel.iter().copied().filter(|i| !unit.contains(i)).collect()
+        } else {
+            [vs.sel.clone(), unit].concat()
+        };
+        vs.select(&id, next);
+    } else if !vs.sel.contains(&hit) {
+        vs.select(&id, unit);
+    }
+    if !vs.sel.contains(&hit) || !editable {
+        return VDrag::Idle;
+    }
+    VDrag::Move { grab: d, base: specs, press: p, live: false, copy: m.alt, hit }
+}
+
+pub fn drag(
+    vd: &mut VDrag,
+    vs: &mut VectorState,
+    session: &mut Session,
+    d: Pt,
+    p: Pos2,
+    m: Modifiers,
+    new_shape: impl Fn(Pt, Pt) -> Option<PathSpec>,
+) {
+    let id = session.active().to_string();
+    match vd {
+        VDrag::Idle => {}
+        VDrag::Marquee { start, end, before, shift } => {
+            *end = d;
+            let specs = session.paths(&id);
+            let t = session.vector_tree(&id);
+            let pick = pickable(&specs, t.as_deref());
+            let inside: Vec<usize> =
+                select::objects_in_rect(&pick, *start, *end).into_iter().filter(|&i| !pick[i].subpaths.is_empty()).collect();
+            let inside = edit::expand_to_groups(t.as_deref(), &specs, &inside);
+            let next = if *shift { [before.clone(), inside].concat() } else { inside };
+            vs.select(&id, next);
+        }
+        VDrag::Move { grab, base, press, live, copy, .. } => {
+            if !*live && p.distance(*press) < DRAG_SLOP {
+                return;
+            }
+            *live = true;
+            let m = translate(d[0] - grab[0], d[1] - grab[1]);
+            let specs = if *copy {
+                let copies = vs.sel.iter().filter_map(|&i| base.get(i)).map(|s| PathSpec { id: None, ..affine(s, &m) });
+                base.iter().cloned().chain(copies).collect()
+            } else {
+                map_selected(base, &vs.sel, &m)
+            };
+            commit(session, &id, specs, true);
+        }
+        VDrag::Scale { handle, base, bx } => {
+            let m = select::scale_map(*bx, *handle, d, m.alt, m.shift);
+            commit(session, &id, map_selected(base, &vs.sel, &m), true);
+        }
+        VDrag::Rotate { start, base, bx } => {
+            let (map, _) = select::rotate_map(*bx, *start, d, m.shift);
+            commit(session, &id, map_selected(base, &vs.sel, &map), true);
+        }
+        VDrag::Node { hit, index, base } => {
+            let Some(spec) = base.get(*index) else { return };
+            let mut all = base.clone();
+            all[*index] = select::drag_node(spec, *hit, d, m.shift, m.alt);
+            commit(session, &id, all, true);
+        }
+        VDrag::NewShape { start, base, live, has } => match new_shape(*start, d) {
+            Some(spec) => {
+                (*live, *has) = (true, true);
+                commit(session, &id, base.iter().cloned().chain([spec]).collect(), true);
+            }
+            None if *has => {
+                *has = false;
+                commit(session, &id, base.clone(), true);
+            }
+            None => {}
+        },
+    }
+}
+
+pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, time: f64) {
+    let id = session.active().to_string();
+    match vd {
+        VDrag::Move { live: true, copy: true, base, .. } => {
+            // Select the copies: give them ids now, then find them.
+            let mut specs = session.paths(&id);
+            let fresh: Vec<usize> = (base.len()..specs.len()).collect();
+            if fresh.is_empty() {
+                let _ = session.execute(Command::SealHistory);
+                return;
+            }
+            specs = with_ids(specs);
+            let ids: HashSet<String> = fresh.iter().filter_map(|&i| specs[i].id.clone()).collect();
+            commit(session, &id, specs, true);
+            let _ = session.execute(Command::SealHistory);
+            let sel = indices_of(session, &id, &ids);
+            vs.select(&id, sel);
+        }
+        VDrag::Move { live: false, hit, .. } => {
+            // A click: a second one on the same shape edits its points
+            // (a grouped shape's group is for isolation, V4).
+            let double = vs.last_click.is_some_and(|(t, q, h)| h == hit && time - t <= DOUBLE_S && q.distance(p) <= DOUBLE_PX);
+            vs.last_click = Some((time, p, hit));
+            if double && vs.sel == [hit] {
+                vs.nodes = true;
+                vs.last_click = None;
+            }
+        }
+        VDrag::NewShape { live, has, .. } => {
+            if live && !has {
+                // The drag ended as a tap: take the half-made shape back.
+                let _ = session.execute(Command::Undo);
+            } else if live {
+                let _ = session.execute(Command::SealHistory);
+                let n = session.paths(&id).len();
+                if n > 0 {
+                    vs.select(&id, vec![n - 1]);
+                }
+            }
+        }
+        VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
+            let _ = session.execute(Command::SealHistory);
+        }
+        VDrag::Marquee { .. } | VDrag::Idle => {}
+    }
+}
+
+/// What a new shape is made with: the style, the current brush and the
+/// two swatches, taken when the drag starts.
+#[derive(Clone, Debug)]
+pub struct NewShapeStyle {
+    pub style: style::VectorStyle,
+    pub brush: style::BrushRef,
+    pub fg: [f32; 3],
+    pub bg: [f32; 3],
+    pub fill: bool,
+}
+
+impl NewShapeStyle {
+    pub fn of(session: &Session, style: style::VectorStyle, fill: bool, bg: onepaint_color::Rgba, seed: u32) -> Self {
+        let (c, b) = (session.color(), session.current_brush());
+        let brush = style::BrushRef {
+            id: b.id.clone(),
+            size: b.size,
+            opacity: 1.0,
+            seed,
+            snapshot: Some(onepaint_engine::path_brush::snapshot(b)),
+        };
+        Self { style, brush, fg: [c.r, c.g, c.b], bg: [bg.r, bg.g, bg.b], fill }
+    }
+
+    /// A Shape-tool shape as a styled path (`vectorShapeSpec`); a line
+    /// never fills.
+    pub fn spec(&self, shape: &onepaint_stroke::shape::Shape) -> PathSpec {
+        let line = matches!(shape, onepaint_stroke::shape::Shape::Line { .. });
+        PathSpec {
+            subpaths: vec![onepaint_stroke::shape::shape_to_subpath(shape)],
+            stroke: Some(style::stroke_for_new_path(&self.style, &self.brush, self.fg)),
+            fill: style::fill_for_new_path(&self.style, self.fill && !line, self.fg, self.bg, 1.0),
+            ..Default::default()
+        }
+    }
+}
+
+// ── Commands ────────────────────────────────────────────────────────────
+
+fn active_editable(app: &App) -> Option<String> {
+    let id = app.session.active().to_string();
+    app.session.is_editable_vector_layer(&id).then_some(id)
+}
+
+pub fn delete(app: &mut App) -> bool {
+    let Some(id) = active_editable(app) else { return false };
+    if app.canvas.vector.sel.is_empty() {
+        return false;
+    }
+    let sel = app.canvas.vector.sel.clone();
+    let specs = app.session.paths(&id).into_iter().enumerate().filter(|(i, _)| !sel.contains(i)).map(|(_, s)| s).collect();
+    commit(&mut app.session, &id, specs, false);
+    app.canvas.vector.clear();
+    true
+}
+
+/// Add `added` on top of the layer and select them.
+fn add_and_select(app: &mut App, id: &str, added: Vec<PathSpec>) {
+    let have = app.session.paths(id);
+    let n = have.len();
+    let all = with_ids(have.into_iter().chain(added.into_iter().map(|s| PathSpec { id: None, ..s })).collect());
+    let ids: HashSet<String> = all[n..].iter().filter_map(|s| s.id.clone()).collect();
+    commit(&mut app.session, id, all, false);
+    let sel = indices_of(&app.session, id, &ids);
+    app.canvas.vector.select(id, sel);
+    app.canvas.vector.nodes = false;
+}
+
+/// Ctrl/⌘+J: copies 10 px along, selected.
+pub fn duplicate(app: &mut App) -> bool {
+    let Some(id) = active_editable(app) else { return false };
+    let specs = app.session.paths(&id);
+    let copies: Vec<PathSpec> =
+        app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i)).map(|s| affine(s, &translate(STEP, STEP))).collect();
+    if copies.is_empty() {
+        return false;
+    }
+    add_and_select(app, &id, copies);
+    true
+}
+
+pub fn copy(app: &mut App, cut: bool) -> bool {
+    if app.session.tool() != Tool::SelectShape {
+        return false;
+    }
+    let id = app.session.active().to_string();
+    let specs = app.session.paths(&id);
+    let picked: Vec<PathSpec> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).cloned()).collect();
+    if picked.is_empty() {
+        return false;
+    }
+    app.canvas.vector.clip = Some(ShapeClip { specs: picked, pastes: if cut { 0 } else { 1 } });
+    app.canvas.vector.shapes_last = true;
+    if cut {
+        delete(app);
+    }
+    true
+}
+
+/// Paste shapes into the active vector layer, or a new one.
+pub fn paste(app: &mut App) -> bool {
+    if !app.canvas.vector.shapes_last {
+        return false;
+    }
+    let Some(clip) = app.canvas.vector.clip.as_mut() else { return false };
+    let off = STEP * f64::from(clip.pastes);
+    clip.pastes += 1;
+    let specs: Vec<PathSpec> = clip.specs.iter().map(|s| affine(s, &translate(off, off))).collect();
+    let id = match active_editable(app) {
+        Some(id) => id,
+        None => {
+            let _ = app.session.execute(Command::CreateVectorLayer { name: None });
+            app.session.active().to_string()
+        }
+    };
+    app.set_tool(Tool::SelectShape);
+    app.canvas.vector.sync(&app.session);
+    add_and_select(app, &id, specs);
+    true
+}
+
+pub fn arrange(app: &mut App, dir: edit::Arrange) {
+    let Some(id) = active_editable(app) else { return };
+    let specs = app.session.paths(&id);
+    let t = app.session.vector_tree(&id);
+    let sel = app.canvas.vector.sel.clone();
+    let ids: HashSet<String> = sel.iter().filter_map(|&i| specs.get(i).and_then(|s| s.id.clone())).collect();
+    if tree::has_groups(t.as_deref()) {
+        let Some(next) = t.as_deref().and_then(|t| edit::arrange_items(t, &ids, dir)) else { return };
+        let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: Some(next), live: false });
+    } else {
+        let (next, _) = select::arrange_objects(&specs, &sel, dir);
+        if next == specs {
+            return;
+        }
+        commit(&mut app.session, &id, next, false);
+    }
+    let sel = indices_of(&app.session, &id, &ids);
+    app.canvas.vector.select(&id, sel);
+}
+
+/// Ctrl/⌘+G and Ctrl/⌘+Shift+G.
+pub fn group(app: &mut App, ungroup: bool) -> bool {
+    let Some(id) = active_editable(app) else { return false };
+    let specs = with_ids(app.session.paths(&id));
+    let ids: HashSet<String> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).and_then(|s| s.id.clone())).collect();
+    if ids.is_empty() {
+        return false;
+    }
+    let t = edit::tree_of(app.session.vector_tree(&id).as_deref(), &specs);
+    let next = if ungroup {
+        edit::ungroup_items(&t, &ids)
+    } else {
+        let name = format!("Group {}", edit::list_groups(Some(&t)).len() + 1);
+        edit::group_items(&t, &ids, tree::Group { name, ..Default::default() }).map(|r| r.0)
+    };
+    let Some(next) = next else { return false };
+    let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: Some(next), live: false });
+    let sel = indices_of(&app.session, &id, &ids);
+    app.canvas.vector.select(&id, edit::expand_to_groups(app.session.vector_tree(&id).as_deref(), &app.session.paths(&id), &sel));
+    true
+}
+
+/// The style bar changed: restyle the selection (one undo step).
+pub fn restyle(app: &mut App) {
+    let Some(id) = active_editable(app) else { return };
+    let sel = app.canvas.vector.sel.clone();
+    if sel.is_empty() {
+        return;
+    }
+    let st = app.canvas.vector.style;
+    let specs: Vec<PathSpec> = app
+        .session
+        .paths(&id)
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if sel.contains(&i) { style::restyle_spec(s, &st, 1) } else { s.clone() })
+        .collect();
+    commit(&mut app.session, &id, specs, false);
+}
+
+/// Recolour the selection: the stroke from the foreground, the fill from
+/// the foreground or background swatch.
+pub fn recolor(app: &mut App) {
+    let Some(id) = active_editable(app) else { return };
+    let sel = app.canvas.vector.sel.clone();
+    let (c, b) = (app.session.color(), app.canvas.options.background);
+    let fill = if app.canvas.vector.style.fill_from == style::FillFrom::Bg { [b.r, b.g, b.b] } else { [c.r, c.g, c.b] };
+    let specs: Vec<PathSpec> = app
+        .session
+        .paths(&id)
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if !sel.contains(&i) {
+                return s.clone();
+            }
+            let f = if s.fill.is_some() { style::FillChange::Set(fill) } else { style::FillChange::Keep };
+            style::recolor_spec(s, Some([c.r, c.g, c.b]), f)
+        })
+        .collect();
+    commit(&mut app.session, &id, specs, false);
+}
+
+/// Fill on/off: fills every selected shape if any has none, else removes
+/// every fill.
+pub fn toggle_fill(app: &mut App) {
+    let Some(id) = active_editable(app) else { return };
+    let sel = app.canvas.vector.sel.clone();
+    let specs = app.session.paths(&id);
+    let any_bare = sel.iter().any(|&i| specs.get(i).is_some_and(|s| s.fill.is_none()));
+    let (c, b) = (app.session.color(), app.canvas.options.background);
+    let colour = if app.canvas.vector.style.fill_from == style::FillFrom::Bg { [b.r, b.g, b.b] } else { [c.r, c.g, c.b] };
+    let next: Vec<PathSpec> = specs
+        .iter()
+        .enumerate()
+        .map(|(i, s)| match (sel.contains(&i), any_bare) {
+            (false, _) => s.clone(),
+            (true, true) if s.fill.is_none() => style::recolor_spec(s, None, style::FillChange::Set(colour)),
+            (true, true) => s.clone(),
+            (true, false) => style::recolor_spec(s, None, style::FillChange::Remove),
+        })
+        .collect();
+    commit(&mut app.session, &id, next, false);
+}
+
+/// Keys while Select Shape is on: Delete, Enter (edit points), Escape
+/// (step out), Ctrl/⌘+J, Ctrl/⌘+G, Ctrl/⌘+Shift+G. Taken before the
+/// app's own bindings for the same keys.
+pub fn keys(app: &mut App, ctx: &egui::Context) {
+    if app.session.tool() != Tool::SelectShape {
+        return;
+    }
+    let sc = |m: Modifiers, k: egui::Key| ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(m, k)));
+    let has = !app.canvas.vector.sel.is_empty();
+    if has && (sc(Modifiers::NONE, egui::Key::Delete) || sc(Modifiers::NONE, egui::Key::Backspace)) {
+        delete(app);
+    }
+    if app.canvas.vector.sel.len() == 1 && !app.canvas.vector.nodes && sc(Modifiers::NONE, egui::Key::Enter) {
+        app.canvas.vector.nodes = true;
+    }
+    if (app.canvas.vector.nodes || has) && sc(Modifiers::NONE, egui::Key::Escape) {
+        if app.canvas.vector.nodes {
+            app.canvas.vector.nodes = false;
+        } else {
+            app.canvas.vector.sel.clear();
+        }
+    }
+    if has && sc(Modifiers::COMMAND | Modifiers::SHIFT, egui::Key::G) {
+        group(app, true);
+    }
+    if has && sc(Modifiers::COMMAND, egui::Key::G) {
+        group(app, false);
+    }
+    if has && sc(Modifiers::COMMAND, egui::Key::J) {
+        duplicate(app);
+    }
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────
+
+fn rect_pts(b: select::Box2, to: &impl Fn(Pt) -> Pos2) -> [Pos2; 5] {
+    let (x1, y1) = (b[0] + b[2], b[1] + b[3]);
+    let c = [[b[0], b[1]], [x1, b[1]], [x1, y1], [b[0], y1], [b[0], b[1]]];
+    c.map(to)
+}
+
+/// The selection's boxes and handles, the marquee, or one shape's points.
+pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: f64, to: impl Fn(Pt) -> Pos2) {
+    let painter = ui.painter();
+    let t = Tokens::get(ui.ctx());
+    let line = Stroke::new(1.0, t.accent);
+    let id = session.active().to_string();
+    let specs = session.paths(&id);
+    if let VDrag::Marquee { start, end, .. } = vd {
+        let r = egui::Rect::from_two_pos(to(*start), to(*end));
+        painter.rect_filled(r, 0.0, t.accent.gamma_multiply(0.08));
+        painter.add(egui::Shape::dashed_line(
+            &[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()],
+            line,
+            5.0,
+            4.0,
+        ));
+    }
+    if vs.layer.as_deref() != Some(id.as_str()) || vs.sel.is_empty() {
+        return;
+    }
+    let picked: Vec<&PathSpec> = vs.sel.iter().filter_map(|&i| specs.get(i)).collect();
+    if vs.nodes {
+        let Some(spec) = picked.first() else { return };
+        for sub in &spec.subpaths {
+            let mut pts: Vec<Pos2> = flatten_subpath(sub, 1.0 / scale.max(1e-3)).into_iter().map(&to).collect();
+            if sub.closed
+                && let Some(f) = pts.first().copied()
+            {
+                pts.push(f);
+            }
+            painter.add(egui::Shape::line(pts, line));
+            for a in &sub.anchors {
+                let at = to([a.x, a.y]);
+                for (has, h) in [(a.has_in(), a.in_handle()), (a.has_out(), a.out_handle())] {
+                    if has {
+                        let tip = to([a.x + h[0], a.y + h[1]]);
+                        painter.line_segment([at, tip], Stroke::new(1.0, t.accent.gamma_multiply(0.6)));
+                        painter.circle(tip, 3.0, t.accent, Stroke::NONE);
+                    }
+                }
+                let fill = if a.kind == onepaint_stroke::bezier::AnchorKind::Smooth { t.accent } else { Color32::WHITE };
+                painter.rect(
+                    egui::Rect::from_center_size(at, vec2(7.0, 7.0)),
+                    0.0,
+                    fill,
+                    Stroke::new(1.0, Color32::from_black_alpha(140)),
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+        return;
+    }
+    for s in &picked {
+        if let Some(b) = select::geometry_box([*s]) {
+            painter.add(egui::Shape::dashed_line(&rect_pts(b, &to), line, 4.0, 3.0));
+        }
+    }
+    let Some(b) = select::geometry_box(picked.iter().copied()) else { return };
+    let editable = session.is_editable_vector_layer(&id);
+    painter.add(egui::Shape::line(rect_pts(b, &to).to_vec(), line));
+    if !editable {
+        return;
+    }
+    let top = to(select::handle_point(b, select::Handle::N, 0.0));
+    let knob = to(select::handle_point(b, select::Handle::Rot, KNOB / scale));
+    painter.line_segment([top, knob], line);
+    painter.circle(knob, 5.0, Color32::WHITE, line);
+    for h in select::Handle::SCALE {
+        let at = to(select::handle_point(b, h, 0.0));
+        painter.rect(egui::Rect::from_center_size(at, vec2(8.0, 8.0)), 0.0, Color32::WHITE, line, egui::StrokeKind::Middle);
+    }
+}
+
+// ── The style bar ───────────────────────────────────────────────────────
+
+/// The vector style controls (Pen, Shape and Select Shape), and Select
+/// Shape's Fill, Recolour, Edit points and Arrange. With a selection the
+/// bar shows the first selected shape's style; an edit becomes the style
+/// for new shapes and restyles the selection (one undo step).
+pub fn style_bar(app: &mut App, ui: &mut Ui) {
+    use onepaint_stroke::bezier::{LineCap, LineJoin};
+    use onepaint_ui_kit::inline::{chip, dropdown, inline_number};
+    use style::{DashPreset, FillFrom, StrokeStyle};
+    let selecting = app.session.tool() == Tool::SelectShape;
+    let saved = app.settings.vector_style.sane();
+    let first =
+        selecting.then(|| app.canvas.vector.sel.first().and_then(|&i| app.session.paths(app.session.active()).get(i).cloned())).flatten();
+    let shown = first.as_ref().and_then(|s| style::style_from_spec(s, &saved)).unwrap_or(saved);
+    let mut next = shown;
+    let kinds = ["Brush", "Plain"];
+    let cur = usize::from(shown.stroke == StrokeStyle::Plain);
+    if let Some(i) = crate::chrome::segmented(ui, &kinds, cur) {
+        next.stroke = if i == 1 { StrokeStyle::Plain } else { StrokeStyle::Brush };
+    }
+    if next.stroke == StrokeStyle::Plain {
+        let mut w = next.width;
+        if inline_number(ui, "W", &mut w, style::WIDTH_MIN..=style::WIDTH_MAX, "px", 1).changed() {
+            next.width = w;
+        }
+        let caps = [LineCap::Butt, LineCap::Round, LineCap::Square];
+        let at = caps.iter().position(|c| *c == next.cap).unwrap_or(1);
+        if let Some(i) = dropdown(ui, "Ends", &["Butt", "Round", "Square"], at, true) {
+            next.cap = caps[i];
+        }
+        let joins = [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel];
+        let at = joins.iter().position(|j| *j == next.join).unwrap_or(1);
+        if let Some(i) = dropdown(ui, "Corners", &["Miter", "Round", "Bevel"], at, true) {
+            next.join = joins[i];
+        }
+        let dashes = [DashPreset::Solid, DashPreset::Dash, DashPreset::Dot];
+        let at = dashes.iter().position(|d| *d == next.dash).unwrap_or(0);
+        if let Some(i) = dropdown(ui, "Line", &["Solid", "Dashed", "Dotted"], at, true) {
+            next.dash = dashes[i];
+        }
+    }
+    let at = usize::from(next.fill_from == FillFrom::Bg);
+    if let Some(i) = dropdown(ui, "Fill from", &["Foreground", "Background"], at, true) {
+        next.fill_from = if i == 1 { FillFrom::Bg } else { FillFrom::Fg };
+    }
+    if next != shown {
+        let restyles = next.stroke != shown.stroke
+            || next.width != shown.width
+            || next.cap != shown.cap
+            || next.join != shown.join
+            || next.dash != shown.dash;
+        app.settings.vector_style = next.sane();
+        app.settings.save();
+        app.canvas.vector.style = next.sane();
+        if selecting && restyles {
+            restyle(app);
+        }
+    }
+    if !selecting {
+        return;
+    }
+    let has = !app.canvas.vector.sel.is_empty();
+    if !has {
+        return;
+    }
+    if chip(ui, "Fill", false).on_hover_text("Fill the selected shapes, or remove their fills").clicked() {
+        toggle_fill(app);
+    }
+    if chip(ui, "Recolour", false).on_hover_text("Stroke in the foreground colour; fills from the chosen swatch").clicked() {
+        recolor(app);
+    }
+    if app.canvas.vector.sel.len() == 1
+        && chip(ui, "Edit points", app.canvas.vector.nodes).on_hover_text("Edit points (Enter, or double-click)").clicked()
+    {
+        app.canvas.vector.nodes = !app.canvas.vector.nodes;
+    }
+    let dirs = [edit::Arrange::Front, edit::Arrange::Forward, edit::Arrange::Backward, edit::Arrange::Back];
+    let names = ["Bring to front", "Bring forward", "Send backward", "Send to back"];
+    if let Some(i) = onepaint_ui_kit::inline::dropdown_shown(ui, "Arrange", "Arrange", &names, None, false) {
+        arrange(app, dirs[i]);
+    }
+}
