@@ -1037,3 +1037,28 @@ fn the_pro_workspace_docks_krita_panels_and_types_numbers() {
     h.run();
     assert_eq!(h.state().layout.order, crate::layout::Layout::default().order);
 }
+
+/// Help ▸ Copy diagnostic report (happypaint v0.241.13): the menu row runs
+/// it, and the text copied carries the health log and the machine.
+#[test]
+fn copy_diagnostic_report_runs_from_help() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().health.log(crate::diagnostics::kind::SAVE_FAILED, Some("disk full"));
+    h.get_by_label("Help").click();
+    h.run();
+    h.get_by_label("Copy diagnostic report").click();
+    h.step();
+    let copied = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t.contains("save-failed — disk full")));
+    let toast = h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.starts_with("Diagnostic report copied"), "{toast:?}");
+    assert!(copied, "the report went to the clipboard");
+    let text = crate::diagnostics::app_report(h.state(), &h.ctx);
+    assert!(text.contains("diagnostic report") && text.contains("Window: 1200×800"), "{text}");
+    assert!(text.contains("save-failed — disk full"), "{text}");
+}

@@ -64,8 +64,22 @@ with the user: file-format compatibility first, then the rest.
   1024 px fallback, View menu and status chip), `history_ui.rs`,
   `navigator_ui.rs`; `ui_kit::eval_expr` in every `inline_number`;
   `RefPoint` in `transform_numeric`. Divergences 80–82.
-- [~] 20. Copy diagnostic report; render-compat golden test (0.241.13). Render-compat done: `crates/engine/tests/render_compat.rs` opens happypaint's own fixtures (copied from `docs/testing/render-compat-2026-12-05/fixtures`) and holds onepaint to happypaint's tolerance; 9 of 10 pass. Open: impasto (0.67 % of values off, relief lighting; test ignored), the book fixture, and the diagnostic report.
-- [ ] 21. Saving never stalls frames (0.241.30/31) — check.
+- [~] 20. Copy diagnostic report; render-compat golden test (0.241.13).
+  Done: Help ▸ Copy diagnostic report (`apps/onepaint/src/diagnostics.rs`:
+  version, OS, window, GPU adapter and max texture, health log of GPU loss,
+  failed saves and auto-saves, memory warnings and panics; 40 entries in
+  `health.json`; no drawing names, save paths redacted, nothing sent).
+  Render-compat: `crates/engine/tests/render_compat.rs` opens happypaint's
+  own fixtures and holds onepaint to its tolerance; 9 of 10 pass. Open: the
+  impasto relief lighting (0.67 % of values off by more than 3; test
+  ignored) and the book fixture.
+- [x] 21. Saving never stalls frames (0.241.30/31). Checked: happypaint's
+  stall was a GPU readback during autosave. onepaint's pixels live on the
+  CPU; autosave clones the document (shared copy-on-write tiles) and
+  encodes on a thread, and File ▸ Save composites and encodes on a worker
+  (`saving.rs`). Left on the UI thread: a Save of a drawing with spatial
+  adjustment layers or smart filters renders them before handing off
+  (`Session::prepare_save` → `flatten_doc`).
 
 ## C. Vector subsystem (needs its own spec)
 

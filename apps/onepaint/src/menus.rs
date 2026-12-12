@@ -29,7 +29,7 @@ cmds! {
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
     ShowGuides, Rulers, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
-    PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelHistory, WorkspacePaint, WorkspacePro,
+    PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelHistory, WorkspacePaint, WorkspacePro, CopyReport,
     Record, Replay, Timelapse, ExportMp4, ExportGif, ExportPngZip,
     Zen, SideSliders, SlidersLeft, SlidersRight, SlidersTop, SlidersBottom, SlidersFloat, SlidersTools,
     HorizontalToolbar, ResetLayout, Theme,
@@ -316,6 +316,7 @@ pub fn build(app: &App) -> Vec<Menu> {
         row(Cmd::Manual, "Manual"),
         row(Cmd::CheckUpdates, "Check for updates…"),
         row(Cmd::Licence, "Licence…"),
+        row(Cmd::CopyReport, "Copy diagnostic report"),
         row(Cmd::About, "About onepaint"),
     ];
     [
@@ -621,6 +622,11 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::Shortcuts | Cmd::Guide => app.popover = if app.popover == Some(Popover::Help) { None } else { Some(Popover::Help) },
         Cmd::Manual => app.popover = Some(Popover::Manual),
         Cmd::About => app.popover = Some(Popover::Help),
+        Cmd::CopyReport => {
+            // Copied, never sent: the user chooses whether to share it.
+            ctx.copy_text(crate::diagnostics::app_report(app, ctx));
+            app.notify("Diagnostic report copied: no drawing, nothing sent", now);
+        }
         Cmd::CommandPalette => crate::palette::toggle(app, ctx),
         Cmd::Licence => {
             app.popover = Some(Popover::Licence);

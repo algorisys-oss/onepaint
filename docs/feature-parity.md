@@ -245,6 +245,7 @@ Source: `components/toolbar/toolbar.tsx`, `components/dock/`, `state/dock-store.
 
 ## Help
 - [x] Help ▸ Manual: the onepaint manual in the app (spec 65; no screenshots yet)
+- [x] Copy diagnostic report: version, OS, GPU and a health log of failures, copied for the user to share (v0.241.13)
 - [x] Shortcuts and gestures reference
 - [x] Command palette (Ctrl/⌘+K): search and run every tool and menu command
 - [x] Guide (happypaint's help sections): tool bar, status bar, ColorDrop,

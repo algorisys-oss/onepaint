@@ -5,6 +5,7 @@
 
 mod adjust;
 mod align_ui;
+mod diagnostics;
 mod history_ui;
 mod navigator_ui;
 mod side_sliders;
@@ -77,6 +78,8 @@ use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     env_logger::init();
+    // Crashes go in the health log for the diagnostic report.
+    diagnostics::install_panic_hook();
     // What the last self-update left behind (the replaced copy, staging).
     update::clean_up();
     let open = std::env::args().nth(1).map(PathBuf::from);
@@ -321,6 +324,10 @@ pub struct App {
     pub gpu_ok: bool,
     /// The canvas composites on the GPU (else on the CPU).
     pub gpu_compose: bool,
+    /// The GPU adapter's description and its largest texture (diagnostics).
+    pub gpu_info: Option<(String, u32)>,
+    /// Events that explain failures later (happypaint v0.241.13).
+    pub health: diagnostics::Health,
     /// Live wet media steps on the GPU when there is one (spec 35 B).
     wet_gpu: Option<onepaint_gpu::wet::SharedWetGpu>,
     /// The pen tablet (Wayland tablet protocol), when the platform has one.
@@ -464,6 +471,12 @@ impl App {
             new_doc: [2048, 1536],
             gpu_ok,
             gpu_compose,
+            gpu_info: cc.wgpu_render_state.as_ref().map(|rs| {
+                let i = rs.adapter.get_info();
+                let desc = format!("{} ({:?}, {:?}, {} {})", i.name, i.backend, i.device_type, i.driver, i.driver_info);
+                (desc, rs.device.limits().max_texture_dimension_2d)
+            }),
+            health: diagnostics::Health::load(if cfg!(test) || debug.scripted() { None } else { diagnostics::default_path() }),
             wet_gpu,
             tablet,
             eraser_from: None,
@@ -547,6 +560,7 @@ impl App {
         let Some(why) = self.gpu_health.as_ref().and_then(|h| h.lost()) else { return };
         self.gpu_lost_handled = true;
         log::error!("GPU lost ({why}); saving the document");
+        self.health.log(diagnostics::kind::GPU_LOST, Some(&why));
         let msg = match self.autosave.save_now(self.session.doc()) {
             Ok(_) => "The graphics card stopped responding. Your work is saved; restart onepaint to keep painting.".to_string(),
             Err(e) => format!("The graphics card stopped responding, and the work couldn't be saved ({e}). Save it now, then restart."),
@@ -565,6 +579,7 @@ impl App {
         let (over, text) = memory::document_memory(d.width, d.height, d.depth, held, memory::budget());
         if over {
             self.memory_warned.insert(d.id.clone());
+            self.health.log(diagnostics::kind::MEMORY_OVER_BUDGET, Some(&format!("{} × {}, {held} bytes held", d.width, d.height)));
             let msg = format!("{text} Merge or delete layers you no longer need, or lower Undo steps in Settings.");
             self.toast = Some((msg, now + 10.0));
         }
@@ -953,6 +968,9 @@ impl App {
         let now = ctx.input(|i| i.time);
         let Some(s) = self.saving.take() else { return };
         if let Err(e) = result {
+            // The report never names a drawing: drop the path.
+            let redacted = e.replace(&s.path.display().to_string(), "<file>");
+            self.health.log(diagnostics::kind::SAVE_FAILED, Some(&redacted));
             return self.notify(format!("Save failed: {e}"), now);
         }
         let (doc_id, history_len, then) = match s.what {
@@ -1781,6 +1799,7 @@ impl eframe::App for App {
         if let Some(e) = self.autosave.take_failure()
             && !std::mem::replace(&mut self.autosave_warned, true)
         {
+            self.health.log(diagnostics::kind::AUTOSAVE_FAILED, Some(&e.to_string()));
             // Once per session: recovery copies are off, so say so.
             self.toast = Some((format!("Auto-save could not write a recovery copy ({e}). Save your work with File ▸ Save."), now + 8.0));
         }
