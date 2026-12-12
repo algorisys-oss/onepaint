@@ -83,5 +83,4 @@ short by fixing entries, not by growing it.
 | 81 | Pro's Size and Opacity fields | Drag-or-type number fields | A slider bar with a typed value (Krita's slider-spinbox) | One egui DragValue does both, and keeps the options row short at 1280 px |
 | 82 | Navigator picture | Composited on the CPU on a worker from a snapshot, box-filtered | Read back from the GPU at up to 4×, averaged by a 2D canvas | The CPU tiles are the source of truth; no GPU readback |
 | 83 | Select Shape's Arrange | One Arrange dropdown on the options row (Bring to front, Bring forward, Send backward, Send to back) | Four toolbar buttons | The style bar already fills the row at 1366 px; four more buttons ran off its end |
-| 84 | Paint tools on a vector layer | Paint as on a path layer: the layer is rasterised (the old Pen-layer rule) | A notice, and nothing painted | Still to do in V2's follow-up; until then Layer ▸ Rasterize is implied by the first stroke |
 | 85 | New shape ids | `v1`, `v2`, … (first free) | Time, counter and random characters | Domain crates are deterministic; ids only need to be unique within a layer |

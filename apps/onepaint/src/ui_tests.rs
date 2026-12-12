@@ -1158,4 +1158,11 @@ fn select_shape_edits_the_shapes_of_a_vector_layer() {
     key(&mut h, egui::Key::Delete, egui::Modifiers::NONE);
     assert!(paths(&h).is_empty());
     assert!(h.state().session.is_path_layer(&id));
+
+    // The brush refuses a vector layer (a notice) instead of rasterising it.
+    key(&mut h, egui::Key::B, egui::Modifiers::NONE);
+    let n2 = steps(&h);
+    drag_doc(&mut h, [100.0, 400.0], [400.0, 420.0]);
+    assert!(h.state().session.is_path_layer(&id), "still a vector layer");
+    assert_eq!(steps(&h), n2, "nothing painted");
 }

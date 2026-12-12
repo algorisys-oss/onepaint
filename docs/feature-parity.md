@@ -76,6 +76,8 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] Off-canvas pixel overflow (transforms keep off-canvas content; saved as the `overflow` chunk)
 - [x] Text layers: multiple rich-text objects and balloons, vector until baked (per-run bold, italic, underline, strikethrough, size, font and colour on a selection; spec 28); the app's seven bundled fonts and a drawing's own fonts (happypaint v0.241.27)
 - [x] Vector path layers, plus path ops
+- [x] Vector layers (spec 66 V1–V2): every happypaint shape key (plain strokes with caps, joins, dashes; gradient fills; fill rule; hidden, locked; groups and clip groups) drawn as Canvas 2D draws it; Select Shape (pick, marquee, move, Alt-copy, scale, rotate, point editing, duplicate, copy/paste, arrange, group); the Shape tool adds editable shapes; the vector style bar
+- [ ] Vector layers V3–V8: gradient aiming, Pathfinder, Shape Builder, offset, isolation, compound paths, shape rows in Layers, smart guides, symbols, artboards, SVG/PDF, type on a path, sharp zoom
 - [x] Adjustment layers and fill layers (colour, fill and spatial kinds all composite live)
 - [x] Per-layer smart-filter stacks (add from any filter, toggle, edit, remove, bake; cached; exported)
 - [x] Layer styles on layers and groups: all 10 effects, Fill opacity, Global Light, built-in and user presets, `.asl` import, Bake, on the GPU and in PSD `lfx2`/`lmfx` (happypaint v0.196; spec 56)
@@ -126,7 +128,7 @@ screentone are added as live layers.
   Fill mode, copy and transform as well as painting), grow and smooth
 - [x] Saved selections (save, load with replace/add/subtract, delete; kept in the file; follow canvas/image size)
 - [x] Marching-ants overlay
-- [x] Fill, stroke and adjust within a selection, auto-rasterizing vector layers first (paint, smudge, liquify, fill, gradient, clear and filters rasterize text/path layers; Move keeps them vector)
+- [x] Fill, stroke and adjust within a selection, auto-rasterizing vector layers first (paint, smudge, liquify, fill, gradient, clear and filters rasterize text/path layers; Move keeps them vector). On a vector layer the brush, eraser, smudge, mixer and fill tools refuse with a notice, as happypaint does
 
 ## Canvas and guides
 - [x] Pan, zoom and rotate at 60fps or better on large documents (`gpu/benches/view.rs`, 8192² × 100 layers: a pan or rotate frame 2–2.5 ms; zooming in refines over frames within the budget, spec 39)

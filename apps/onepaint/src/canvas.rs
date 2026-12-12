@@ -984,6 +984,27 @@ impl Canvas {
             let handle = self.xform.hit(self.doc_f(), b, d, 12.0 / s, 28.0 / s);
             return Drag::Transform { handle, grab: d, start: self.xform, press: p, live: handle != Handle::Body };
         }
+        // Painting needs a paint layer; on a vector layer the Shape tool
+        // adds shapes instead (happypaint paint-canvas.tsx:8509).
+        let active = session.active().to_string();
+        if session.is_path_layer(&active) {
+            let paints = matches!(tool, Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Fill | Tool::Shape);
+            if paints && !(tool == Tool::Shape && session.is_editable_vector_layer(&active)) {
+                let locked = session.doc().layer(&active).is_some_and(|l| l.locked);
+                self.notice = Some(
+                    if locked {
+                        "Layer is locked"
+                    } else {
+                        "Vector layer — draw on it with the Pen or Shape tool, or rasterize it to paint"
+                    }
+                    .into(),
+                );
+                return Drag::None;
+            }
+        } else if tool == Tool::SelectShape {
+            self.notice = Some("Select Shape works on a vector layer — pick one, or make one with Layer ▸ New vector layer".into());
+            return Drag::None;
+        }
         match tool {
             Tool::Brush if self.options.fill_shape => Drag::FillShape { points: vec![d] },
             Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Liquify => {

@@ -15,7 +15,8 @@ groups clip brush strokes. V1 done. V2 mostly done: Tool::SelectShape
 vector style (settings.vector_style), Shape tool on vector layers.
 ONEPAINT_VECTOR=1|nodes is the visual check (run with WAYLAND_DISPLAY= so
 it goes through XWayland; under Wayland the hidden window never paints).
-Left in V2: paint-tool notice on vector layers, drag labels. Then V3.
+V2 done (paint tools refuse vector layers with a notice; drag labels).
+Next: V3 (gradients UI, Pathfinder via i_overlay, Shape Builder, offset).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

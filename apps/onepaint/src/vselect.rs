@@ -121,6 +121,8 @@ pub enum VDrag {
         start: Pt,
         base: Vec<PathSpec>,
         bx: select::Box2,
+        /// The angle swept so far, radians.
+        angle: f64,
     },
     Node {
         hit: select::NodeHit,
@@ -233,7 +235,7 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
         && let Some(handle) = select::handle_at(bx, d, r, KNOB / scale)
     {
         return match handle {
-            select::Handle::Rot => VDrag::Rotate { start: d, base: specs, bx },
+            select::Handle::Rot => VDrag::Rotate { start: d, base: specs, bx, angle: 0.0 },
             _ => VDrag::Scale { handle, base: specs, bx },
         };
     }
@@ -306,8 +308,9 @@ pub fn drag(
             let m = select::scale_map(*bx, *handle, d, m.alt, m.shift);
             commit(session, &id, map_selected(base, &vs.sel, &m), true);
         }
-        VDrag::Rotate { start, base, bx } => {
-            let (map, _) = select::rotate_map(*bx, *start, d, m.shift);
+        VDrag::Rotate { start, base, bx, angle } => {
+            let (map, a) = select::rotate_map(*bx, *start, d, m.shift);
+            *angle = a;
             commit(session, &id, map_selected(base, &vs.sel, &map), true);
         }
         VDrag::Node { hit, index, base } => {
@@ -702,6 +705,23 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         }
     }
     let Some(b) = select::geometry_box(picked.iter().copied()) else { return };
+    // What the drag is doing, below the box (paint-canvas.tsx:6040).
+    let base_box = |base: &[PathSpec]| select::geometry_box(vs.sel.iter().filter_map(|&i| base.get(i)));
+    let label = match vd {
+        VDrag::Move { live: true, copy: false, base, .. } => {
+            base_box(base).map(|o| format!("Δx {:.0}  Δy {:.0}", b[0] - o[0], b[1] - o[1]))
+        }
+        VDrag::Scale { .. } => Some(format!("{:.0} × {:.0}", b[2], b[3])),
+        VDrag::Rotate { angle, .. } => Some(format!("{:.1}°", angle.to_degrees())),
+        _ => None,
+    };
+    if let Some(text) = label {
+        let at = to([b[0] + b[2] / 2.0, b[1] + b[3]]) + vec2(0.0, 18.0);
+        let galley = painter.layout_no_wrap(text, onepaint_ui_kit::theme::medium(11.5), t.fg);
+        let r = egui::Rect::from_center_size(at, galley.size() + vec2(12.0, 6.0));
+        painter.rect_filled(r, 4.0, t.bg_elevated);
+        painter.galley(r.min + vec2(6.0, 3.0), galley, t.fg);
+    }
     let editable = session.is_editable_vector_layer(&id);
     painter.add(egui::Shape::line(rect_pts(b, &to).to_vec(), line));
     if !editable {
