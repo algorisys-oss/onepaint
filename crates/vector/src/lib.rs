@@ -6,6 +6,7 @@ pub mod edit;
 pub mod gradient;
 pub mod render;
 pub mod select;
+pub mod style;
 pub mod tree;
 
 pub use onepaint_stroke::bezier::{PathSpec, Pt};

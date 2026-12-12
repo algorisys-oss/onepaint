@@ -327,3 +327,99 @@ pub fn recognize(pts: &[Pt], shift: bool) -> Option<Shape> {
     }
     Some(Shape::Ellipse { cx, cy, rx, ry, rot: 0.0 })
 }
+
+/// Bézier circle constant: a quarter arc's handle length per radius.
+pub const KAPPA: f64 = 4.0 * (std::f64::consts::SQRT_2 - 1.0) / 3.0;
+
+/// A Shape-tool shape as an editable path (happypaint `shapeToSubpath`): a
+/// line is open; rects and polygons are closed corners; an ellipse is four
+/// smooth anchors at 0°, 90°, 180°, 270° with κ-long tangent handles,
+/// rotated about its centre.
+pub fn shape_to_subpath(s: &Shape) -> crate::bezier::Subpath {
+    use crate::bezier::{AnchorKind, PathAnchor, Subpath};
+    let c = PathAnchor::corner;
+    match s {
+        Shape::Line { a, b } => Subpath { anchors: vec![c(a[0], a[1]), c(b[0], b[1])], closed: false },
+        Shape::Polygon { pts } => Subpath { anchors: pts.iter().map(|p| c(p[0], p[1])).collect(), closed: true },
+        Shape::Rect { cx, cy, hw, hh, rot } | Shape::Ellipse { cx, cy, rx: hw, ry: hh, rot } => {
+            let (sin, cos) = rot.sin_cos();
+            let vec = |dx: f64, dy: f64| [cos * dx - sin * dy, sin * dx + cos * dy];
+            let at = |dx: f64, dy: f64| {
+                let v = vec(dx, dy);
+                [cx + v[0], cy + v[1]]
+            };
+            if matches!(s, Shape::Rect { .. }) {
+                let anchors = [at(-hw, -hh), at(*hw, -hh), at(*hw, *hh), at(-hw, *hh)].map(|p| c(p[0], p[1])).to_vec();
+                return Subpath { anchors, closed: true };
+            }
+            let (kx, ky) = (KAPPA * hw, KAPPA * hh);
+            let anchors = [[*hw, 0.0, 0.0, ky], [0.0, *hh, -kx, 0.0], [-hw, 0.0, 0.0, -ky], [0.0, -hh, kx, 0.0]]
+                .map(|[ax, ay, tx, ty]| {
+                    let (p, o) = (at(ax, ay), vec(tx, ty));
+                    PathAnchor {
+                        x: p[0],
+                        y: p[1],
+                        out_x: Some(o[0]),
+                        out_y: Some(o[1]),
+                        in_x: Some(-o[0]),
+                        in_y: Some(-o[1]),
+                        kind: AnchorKind::Smooth,
+                    }
+                })
+                .to_vec();
+            Subpath { anchors, closed: true }
+        }
+    }
+}
+
+#[cfg(test)]
+mod subpath_tests {
+    //! Ported from `shape-paths.test.ts`.
+    use super::*;
+    use crate::bezier::{AnchorKind, cubic_at, segment_controls};
+
+    #[test]
+    fn a_circles_arcs_stay_on_the_circle() {
+        let r = 100.0;
+        let sub = shape_to_subpath(&Shape::Ellipse { cx: 300.0, cy: 200.0, rx: r, ry: r, rot: 0.0 });
+        assert!(sub.closed);
+        assert_eq!(sub.anchors.len(), 4);
+        for i in 0..4 {
+            let c = segment_controls(&sub.anchors[i], &sub.anchors[(i + 1) % 4]);
+            for k in 0..=20 {
+                let p = cubic_at(&c, f64::from(k) / 20.0);
+                assert!(((p[0] - 300.0).hypot(p[1] - 200.0) - r).abs() < r * 0.0003);
+            }
+        }
+    }
+
+    #[test]
+    fn ellipse_anchors_and_handles() {
+        let sub = shape_to_subpath(&Shape::Ellipse { cx: 0.0, cy: 0.0, rx: 40.0, ry: 20.0, rot: 0.0 });
+        assert_eq!(sub.anchors.iter().map(|a| [a.x, a.y]).collect::<Vec<_>>(), [[40.0, 0.0], [0.0, 20.0], [-40.0, 0.0], [0.0, -20.0]]);
+        assert!((sub.anchors[0].out_y.unwrap() - KAPPA * 20.0).abs() < 1e-9);
+        assert!((sub.anchors[0].in_y.unwrap() + KAPPA * 20.0).abs() < 1e-9);
+        assert!((sub.anchors[1].out_x.unwrap() + KAPPA * 40.0).abs() < 1e-9);
+        let rot = shape_to_subpath(&Shape::Ellipse { cx: 10.0, cy: 10.0, rx: 40.0, ry: 20.0, rot: std::f64::consts::FRAC_PI_2 });
+        assert!((rot.anchors[0].x - 10.0).abs() < 1e-9 && (rot.anchors[0].y - 50.0).abs() < 1e-9);
+        assert!((rot.anchors[0].out_x.unwrap() + KAPPA * 20.0).abs() < 1e-9 && rot.anchors[0].out_y.unwrap().abs() < 1e-9);
+    }
+
+    #[test]
+    fn rects_polygons_and_lines() {
+        let sub = shape_to_subpath(&Shape::Rect { cx: 0.0, cy: 0.0, hw: 30.0, hh: 10.0, rot: 0.0 });
+        assert!(sub.closed);
+        assert_eq!(
+            sub.anchors.iter().map(|a| [a.x, a.y]).collect::<Vec<_>>(),
+            [[-30.0, -10.0], [30.0, -10.0], [30.0, 10.0], [-30.0, 10.0]]
+        );
+        assert!(sub.anchors.iter().all(|a| a.kind == AnchorKind::Corner));
+        let r = shape_to_subpath(&Shape::Rect { cx: 0.0, cy: 0.0, hw: 30.0, hh: 10.0, rot: std::f64::consts::PI });
+        assert!((r.anchors[0].x - 30.0).abs() < 1e-9 && (r.anchors[0].y - 10.0).abs() < 1e-9);
+        let tri = shape_to_subpath(&Shape::Polygon { pts: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 8.0]] });
+        assert!(tri.closed && tri.anchors.len() == 3);
+        let line = shape_to_subpath(&Shape::Line { a: [1.0, 2.0], b: [3.0, 4.0] });
+        assert!(!line.closed);
+        assert_eq!(line.anchors.iter().map(|a| [a.x, a.y]).collect::<Vec<_>>(), [[1.0, 2.0], [3.0, 4.0]]);
+    }
+}

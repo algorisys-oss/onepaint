@@ -144,6 +144,22 @@ pub enum Command {
     RasterizePath {
         id: NodeId,
     },
+    /// A new, empty vector layer above the active one (spec 66).
+    CreateVectorLayer {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Replace a vector layer's shapes, and its group tree when given, in
+    /// one undo step (`setPathObjects`); `live` edits (a drag) coalesce
+    /// until `SealHistory`.
+    SetPathObjects {
+        id: NodeId,
+        specs: Vec<onepaint_stroke::bezier::PathSpec>,
+        #[serde(default)]
+        tree: Option<Vec<onepaint_vector::tree::VectorNode>>,
+        #[serde(default)]
+        live: bool,
+    },
     SelectFromPath {
         #[serde(default)]
         mode: onepaint_selection::Mode,

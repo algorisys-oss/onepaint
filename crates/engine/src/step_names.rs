@@ -52,6 +52,8 @@ pub(crate) fn command_label(cmd: &Command) -> String {
         Command::SaveSelection { .. } => "Save selection",
         Command::DeleteSavedSelection { .. } => "Delete saved selection",
         Command::RasterizePath { .. } => "Rasterize paths",
+        Command::CreateVectorLayer { .. } => "New vector layer",
+        Command::SetPathObjects { .. } => "Edit shapes",
         Command::MaskFromPath => "Mask from paths",
         Command::AddPathObject { .. } | Command::UpdatePathObject { .. } | Command::CreatePathLayer { .. } => "Edit paths",
         Command::SetSmartFilters { .. } | Command::AddSmartFilter { .. } => "Smart filters",

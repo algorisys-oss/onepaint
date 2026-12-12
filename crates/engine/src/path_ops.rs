@@ -180,15 +180,25 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
 /// (`reconcileTree`: ids given, gone shapes dropped, new ones placed beside
 /// their neighbours, the list in tree order), then redraw. `paths` and
 /// `vectorTree` change together, so one undo step restores both.
+/// An empty list keeps it a vector layer, ready for the next shape
+/// (happypaint `removePathObject`).
 pub(crate) fn write_paths(l: &mut Layer, specs: &[PathSpec], w: u32, h: u32, space: onepaint_color::Space) {
-    let mut specs = specs.to_vec();
     let old = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
-    let tree = if specs.is_empty() { None } else { onepaint_vector::tree::reconcile_tree(old.as_deref(), &mut specs) };
-    if specs.is_empty() {
-        l.extra.remove("paths");
-    } else {
-        l.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap_or_default());
-    }
+    write_paths_tree(l, specs, old.as_deref(), w, h, space);
+}
+
+/// [`write_paths`] with `tree` as the group tree to reconcile against.
+pub(crate) fn write_paths_tree(
+    l: &mut Layer,
+    specs: &[PathSpec],
+    tree: Option<&[VectorNode]>,
+    w: u32,
+    h: u32,
+    space: onepaint_color::Space,
+) {
+    let mut specs = specs.to_vec();
+    let tree = onepaint_vector::tree::reconcile_tree(tree, &mut specs);
+    l.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap_or_default());
     match &tree {
         Some(t) => {
             l.extra.insert("vectorTree".into(), serde_json::to_value(t).unwrap_or_default());
@@ -214,6 +224,44 @@ impl Session {
         let mut l = Layer::new("Path");
         write_paths(&mut l, &[spec], w, h, space);
         self.insert_above_active(Node::Layer(l))
+    }
+
+    pub(crate) fn create_vector_layer(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let mut l = Layer::new(name.as_deref().unwrap_or("Vector"));
+        write_paths(&mut l, &[], w, h, space);
+        self.insert_above_active(Node::Layer(l))
+    }
+
+    /// Is `id` a vector layer whose shapes may change (not locked)?
+    pub fn is_editable_vector_layer(&self, id: &str) -> bool {
+        self.doc.layer(id).is_some_and(|l| l.extra.contains_key("paths") && !l.locked)
+    }
+
+    /// The layer's group tree, if it has groups.
+    pub fn vector_tree(&self, id: &str) -> Option<Vec<VectorNode>> {
+        self.doc.layer(id).and_then(|l| onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")))
+    }
+
+    pub(crate) fn set_path_objects(
+        &mut self,
+        id: &str,
+        specs: Vec<PathSpec>,
+        tree: Option<Vec<VectorNode>>,
+        live: bool,
+    ) -> Result<(), EngineError> {
+        if !self.is_editable_vector_layer(id) {
+            return Err(EngineError::NoSuchLayer(id.into()));
+        }
+        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let key = live.then(|| format!("paths:{id}"));
+        self.tree_edit(key, |s| {
+            if let Some(l) = s.doc.layer_mut(id) {
+                let old = tree.or_else(|| onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")));
+                write_paths_tree(l, &specs, old.as_deref(), w, h, space);
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn add_path_object(&mut self, id: &str, spec: PathSpec) -> Result<(), EngineError> {

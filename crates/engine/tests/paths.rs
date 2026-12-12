@@ -53,7 +53,7 @@ fn a_path_layer_renders_and_round_trips() {
 }
 
 #[test]
-fn edits_coalesce_and_removing_the_last_object_leaves_paint() {
+fn edits_coalesce_and_removing_the_last_object_keeps_a_vector_layer() {
     let mut s = Session::new(120, 100, None);
     s.execute(Command::CreatePathLayer { spec: Box::new(square(20.0, 20.0, 80.0, 70.0, true, false)) }).unwrap();
     let id = s.active().to_string();
@@ -70,7 +70,8 @@ fn edits_coalesce_and_removing_the_last_object_leaves_paint() {
     assert_eq!(s.paths(&id).len(), 2);
     s.execute(Command::UpdatePathObject { id: id.clone(), index: 1, spec: None }).unwrap();
     s.execute(Command::UpdatePathObject { id: id.clone(), index: 0, spec: None }).unwrap();
-    assert!(!s.is_path_layer(&id));
+    assert!(s.is_path_layer(&id) && s.paths(&id).is_empty(), "an empty list keeps it a vector layer");
+    assert!(s.doc().layer(&id).unwrap().pixels.tile_keys().is_empty());
 }
 
 #[test]
@@ -257,4 +258,42 @@ fn a_clip_group_clips_brush_strokes_too() {
     let left = px(&s, &id, 20, 45);
     assert!(left[3] > 0.9 && left[0] > 0.9, "the stroke inside the clip stays, red: {left:?}");
     assert_eq!(px(&s, &id, 15, 45)[3], 0.0, "the clip's own fill doesn't draw, nor the stroke past it");
+}
+
+/// Spec 66 V2: an empty vector layer; whole-list edits are one undo step,
+/// a live drag coalesces until sealed; a locked layer refuses.
+#[test]
+fn vector_layers_take_whole_list_edits() {
+    let mut s = Session::new(120, 100, None);
+    s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = s.active().to_string();
+    assert!(s.is_path_layer(&id) && s.paths(&id).is_empty());
+    assert_eq!(s.doc().layer(&id).unwrap().name, "Vector");
+    let two = vec![square(10.0, 10.0, 30.0, 30.0, false, true), square(50.0, 10.0, 70.0, 30.0, false, true)];
+    let h0 = s.history_len();
+    s.execute(Command::SetPathObjects { id: id.clone(), specs: two.clone(), tree: None, live: false }).unwrap();
+    assert_eq!(s.paths(&id).len(), 2);
+    assert!(px(&s, &id, 60, 20)[3] > 0.99);
+    // A drag: three live frames, one step.
+    for dx in [2.0, 4.0, 6.0] {
+        let base = two.iter().map(|p| affine(p, &Affine { e: dx, ..Default::default() })).collect();
+        s.execute(Command::SetPathObjects { id: id.clone(), specs: base, tree: None, live: true }).unwrap();
+    }
+    s.execute(Command::SealHistory).unwrap();
+    assert_eq!(s.history_len(), h0 + 2);
+    assert!(px(&s, &id, 74, 20)[3] > 0.99 && px(&s, &id, 52, 20)[3] < 0.01, "moved 6 px");
+    s.execute(Command::Undo).unwrap();
+    assert!(px(&s, &id, 52, 20)[3] > 0.99, "one undo puts it back");
+    assert_eq!(s.history_labels().0.last().copied(), Some("Edit shapes"));
+    // A tree given with the list is kept, reconciled.
+    let ids: Vec<String> = s.paths(&id).iter().map(|p| p.id.clone().unwrap()).collect();
+    let tree: Vec<vector::tree::VectorNode> = serde_json::from_value(serde_json::json!([
+        { "kind": "group", "group": { "id": "g", "name": "Group 1" }, "children": [{ "kind": "shape", "id": ids[0] }, { "kind": "shape", "id": ids[1] }] }
+    ]))
+    .unwrap();
+    s.execute(Command::SetPathObjects { id: id.clone(), specs: s.paths(&id), tree: Some(tree.clone()), live: false }).unwrap();
+    assert_eq!(s.vector_tree(&id), Some(tree));
+    // Locked: refused.
+    s.execute(Command::SetLayerProps { id: id.clone(), props: LayerProps { locked: Some(true), ..Default::default() } }).unwrap();
+    assert!(s.execute(Command::SetPathObjects { id: id.clone(), specs: vec![], tree: None, live: false }).is_err());
 }

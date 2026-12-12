@@ -509,6 +509,58 @@ impl Session {
                 self.run(Command::UpdatePathObject { id, index: num(a, "index").unwrap_or(0.0) as usize, spec });
                 self.run(Command::SealHistory);
             }
+            "createVectorLayer" => {
+                self.run(Command::CreateVectorLayer { name: str_of(a, "name").map(str::to_string) });
+                self.adopt(a, "id");
+            }
+            "setPathObjects" | "addPathObjects" | "replacePathObjects" | "arrangePathObjects" => {
+                let Some(id) = self.hid_of(a, "id") else { return false };
+                let specs: Vec<onepaint_stroke::bezier::PathSpec> =
+                    a.get("specs").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+                let have = self.paths(&id);
+                let indices: Vec<usize> = a.get("indices").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+                let (next, tree) = match op {
+                    "setPathObjects" => (specs, None),
+                    "addPathObjects" => {
+                        // SVG import's tree goes on top of the layer's own.
+                        let extra: Option<Vec<onepaint_vector::tree::VectorNode>> =
+                            a.get("tree").and_then(|v| serde_json::from_value(v.clone()).ok());
+                        let mut all = have.clone();
+                        onepaint_vector::tree::ensure_shape_ids(&mut all);
+                        let tree = extra.map(|t| {
+                            let mut base = onepaint_vector::edit::tree_of(self.vector_tree(&id).as_deref(), &all);
+                            base.extend(t);
+                            base
+                        });
+                        all.extend(specs);
+                        (all, tree)
+                    }
+                    "replacePathObjects" => {
+                        let front = str_of(a, "at") != Some("back");
+                        (onepaint_vector::select::replace_objects(&have, &indices, &specs, front).0, None)
+                    }
+                    _ => {
+                        let dir = match str_of(a, "dir") {
+                            Some("front") => onepaint_vector::edit::Arrange::Front,
+                            Some("back") => onepaint_vector::edit::Arrange::Back,
+                            Some("forward") => onepaint_vector::edit::Arrange::Forward,
+                            _ => onepaint_vector::edit::Arrange::Backward,
+                        };
+                        let tree = self.vector_tree(&id);
+                        if onepaint_vector::tree::has_groups(tree.as_deref()) {
+                            let ids = indices.iter().filter_map(|&i| have.get(i).and_then(|p| p.id.clone())).collect();
+                            let scope = str_of(a, "scope");
+                            let next = tree.as_deref().and_then(|t| {
+                                onepaint_vector::edit::map_scope(t, scope, |items| onepaint_vector::edit::arrange_items(items, &ids, dir))
+                            });
+                            (have, next)
+                        } else {
+                            (onepaint_vector::select::arrange_objects(&have, &indices, dir).0, None)
+                        }
+                    }
+                };
+                self.run(Command::SetPathObjects { id, specs: next, tree, live: false });
+            }
             "rasterizePathLayer" => {
                 if let Some(id) = self.hid_of(a, "id") {
                     self.run(Command::RasterizePath { id });

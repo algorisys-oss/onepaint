@@ -27,6 +27,8 @@ mod panel_ops;
 mod paper_ops;
 pub mod path_brush;
 pub mod path_ops;
+/// Shape trees, hit tests and handles for vector layers (spec 66).
+pub use onepaint_vector as vector;
 pub mod recording;
 mod saved_selection_ops;
 mod selection_ops;
@@ -1644,6 +1646,8 @@ impl Session {
             Command::AddPathObject { id, spec } => self.add_path_object(&id, *spec),
             Command::UpdatePathObject { id, index, spec } => self.update_path_object(&id, index, spec.map(|s| *s)),
             Command::RasterizePath { id } => self.rasterize_path(&id),
+            Command::CreateVectorLayer { name } => self.create_vector_layer(name),
+            Command::SetPathObjects { id, specs, tree, live } => self.set_path_objects(&id, specs, tree, live),
             Command::SelectFromPath { mode } => self.select_from_path(mode),
             Command::FillPath => self.fill_path(),
             Command::SetSmartFilters { id, filters } => self.set_smart_filters(&id, filters),
