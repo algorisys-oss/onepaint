@@ -154,14 +154,28 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
     out
 }
 
+/// Store `specs` on the layer with its group tree kept in step
+/// (`reconcileTree`: ids given, gone shapes dropped, new ones placed beside
+/// their neighbours, the list in tree order), then redraw. `paths` and
+/// `vectorTree` change together, so one undo step restores both.
 pub(crate) fn write_paths(l: &mut Layer, specs: &[PathSpec], w: u32, h: u32, space: onepaint_color::Space) {
+    let mut specs = specs.to_vec();
+    let old = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
+    let tree = if specs.is_empty() { None } else { onepaint_vector::tree::reconcile_tree(old.as_deref(), &mut specs) };
     if specs.is_empty() {
         l.extra.remove("paths");
     } else {
-        l.extra.insert("paths".into(), serde_json::to_value(specs).unwrap_or_default());
+        l.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap_or_default());
     }
-    let tree = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
-    l.pixels = render_paths(specs, tree.as_deref(), w, h, space);
+    match &tree {
+        Some(t) => {
+            l.extra.insert("vectorTree".into(), serde_json::to_value(t).unwrap_or_default());
+        }
+        None => {
+            l.extra.remove("vectorTree");
+        }
+    }
+    l.pixels = render_paths(&specs, tree.as_deref(), w, h, space);
 }
 
 impl Session {
@@ -224,6 +238,7 @@ impl Session {
         self.tree_edit(None, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
                 l.extra.remove("paths");
+                l.extra.remove("vectorTree");
             }
             Ok(())
         })

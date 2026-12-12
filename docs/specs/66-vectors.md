@@ -1,7 +1,7 @@
 # Spec 66: the vector subsystem (happypaint v0.218.0–v0.241.17)
 
 Status: V1 in progress (2026-12-13): model, tree, gradients and the tiled
-renderer done; the paths/vectorTree undo change and brush strokes inside
+renderer done; paths and vectorTree change together. Brush strokes inside
 clip groups are next. Parity delta items 22–29
 (`docs/parity-delta-2026-12-12.md`, section C).
 

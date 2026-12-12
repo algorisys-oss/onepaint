@@ -49,7 +49,7 @@ fn a_path_layer_renders_and_round_trips() {
     let st = back[0].stroke.as_mut().unwrap();
     assert_eq!(st.brush.as_ref().and_then(|b| b.get("tipId")), Some(&serde_json::json!("round")));
     st.brush = None;
-    assert_eq!(back, vec![square(20.0, 20.0, 80.0, 70.0, true, true)]);
+    assert_eq!(back, vec![PathSpec { id: Some("v1".into()), ..square(20.0, 20.0, 80.0, 70.0, true, true) }], "with the id it was given");
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn free_transform_keeps_a_path_editable_and_undoes_in_one_step() {
     assert_eq!((a[0].x, a[0].y, a[2].x, a[2].y), (50.0, 50.0, 130.0, 90.0));
     assert!(px(&s, &id, 90, 70)[2] > 0.99, "re-rendered fill inside the new square");
     s.execute(Command::Undo).unwrap();
-    assert_eq!(s.paths(&id), vec![square(20.0, 20.0, 60.0, 60.0, true, true)]);
+    assert_eq!(s.paths(&id), vec![PathSpec { id: Some("v1".into()), ..square(20.0, 20.0, 60.0, 60.0, true, true) }]);
     assert_eq!(px(&s, &id, 90, 70)[3], 0.0);
 }
 
@@ -208,4 +208,31 @@ fn stroke_path_paints_a_live_wet_brush_wet() {
     s.execute(Command::SetBrushPreset { preset: Box::new(b) }).unwrap();
     s.execute(Command::StrokePath { tool: StrokePathTool::Brush, simulate_pressure: false }).unwrap();
     assert!(s.wet_active(), "the stroke went into the live wet simulation, not down as dry stamps");
+}
+
+/// Spec 66: shapes get ids, the group tree follows the list, and one undo
+/// restores the paths and the tree together.
+#[test]
+fn the_group_tree_follows_the_paths_through_undo() {
+    let mut s = Session::new(120, 100, None);
+    s.execute(Command::CreatePathLayer { spec: Box::new(square(20.0, 20.0, 40.0, 40.0, false, true)) }).unwrap();
+    let id = s.active().to_string();
+    s.execute(Command::AddPathObject { id: id.clone(), spec: Box::new(square(50.0, 20.0, 70.0, 40.0, false, true)) }).unwrap();
+    let ids: Vec<String> = s.paths(&id).iter().map(|p| p.id.clone().unwrap()).collect();
+    assert_eq!(ids.len(), 2, "every shape has an id");
+    assert_ne!(ids[0], ids[1]);
+    // Group both (as a file from happypaint would), then delete one shape.
+    let tree = serde_json::json!([{ "kind": "group", "group": { "id": "g", "name": "Group 1" },
+        "children": [{ "kind": "shape", "id": ids[0] }, { "kind": "shape", "id": ids[1] }] }]);
+    s.doc_mut_meta().layer_mut(&id).unwrap().extra.insert("vectorTree".into(), tree.clone());
+    s.execute(Command::UpdatePathObject { id: id.clone(), index: 0, spec: None }).unwrap();
+    let kept = &s.doc().layer(&id).unwrap().extra["vectorTree"];
+    assert_eq!(kept[0]["children"].as_array().unwrap().len(), 1, "the deleted shape left its group: {kept}");
+    assert_eq!(kept[0]["children"][0]["id"], serde_json::json!(ids[1]));
+    s.execute(Command::Undo).unwrap();
+    assert_eq!(s.paths(&id).len(), 2);
+    assert_eq!(s.doc().layer(&id).unwrap().extra["vectorTree"], tree, "one undo brings both back");
+    // Rasterising drops the tree with the paths.
+    s.execute(Command::RasterizePath { id: id.clone() }).unwrap();
+    assert!(!s.doc().layer(&id).unwrap().extra.contains_key("vectorTree"));
 }
