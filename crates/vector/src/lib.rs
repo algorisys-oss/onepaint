@@ -2,8 +2,10 @@
 //! `engine/vector/`): the shape tree, gradients and the Canvas-2D-equivalent
 //! renderer. No egui, no wgpu.
 
+pub mod edit;
 pub mod gradient;
 pub mod render;
+pub mod select;
 pub mod tree;
 
 pub use onepaint_stroke::bezier::{PathSpec, Pt};
