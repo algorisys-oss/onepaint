@@ -5,7 +5,10 @@
 
 mod adjust;
 mod align_ui;
+mod history_ui;
+mod navigator_ui;
 mod side_sliders;
+mod workspace;
 
 /// The animation export formats (happypaint `AnimFormat`, less WebM).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,6 +346,12 @@ pub struct App {
     pub toolbar: toolbar::ToolbarUi,
     /// Layers picked for align & distribute (Ctrl/⌘- and Shift-click).
     pub layer_picks: Vec<String>,
+    /// The Navigator panel's picture.
+    pub navigator: navigator_ui::Nav,
+    /// Paint or Pro, and each one's saved layout (happypaint v0.216.0).
+    pub workspaces: workspace::Workspaces,
+    /// The window's width last frame (the menus grey out Pro when narrow).
+    pub window_width: f32,
     /// The size and opacity sliders' drag and typed entry.
     pub side: side_sliders::UiState,
     pub pick_anchor: Option<String>,
@@ -472,6 +481,9 @@ impl App {
             dock: Default::default(),
             toolbar: Default::default(),
             layer_picks: Vec::new(),
+            navigator: Default::default(),
+            window_width: f32::INFINITY,
+            workspaces: workspace::Workspaces::load(if cfg!(test) || scripted { None } else { workspace::default_path() }),
             side: Default::default(),
             pick_anchor: None,
             align_to_selection: false,
@@ -1661,6 +1673,12 @@ impl eframe::App for App {
         let scale = self.settings.ui_scale;
         if (ctx.zoom_factor() - scale).abs() > 1e-3 && !ctx.input(|i| i.pointer.any_down()) {
             ctx.set_zoom_factor(scale);
+        }
+        // Pro needs a wide window: fall back to Paint, and return on widening.
+        let width = ctx.content_rect().width();
+        self.window_width = width;
+        if let Some(note) = self.workspaces.fit(width, &mut self.layout) {
+            self.notify(note, ctx.input(|i| i.time));
         }
         timeline::tick(self, &ctx);
         self.gestures(&ctx);

@@ -28,7 +28,9 @@ pub fn inline_slider(
 }
 
 /// `Label [42 px]`: a number typed or dragged, kept in `range`, shown with
-/// at most `decimals` places. Its change fires while typing.
+/// at most `decimals` places. Typed text may be arithmetic (`*2`, `50%`,
+/// `120+16`; see [`crate::eval_expr`]), applied on Enter or when the field
+/// loses focus; a drag changes it at once.
 pub fn inline_number(
     ui: &mut Ui,
     label: &str,
@@ -39,7 +41,35 @@ pub fn inline_number(
 ) -> Response {
     let t = Tokens::get(ui.ctx());
     let l = ui.label(egui::RichText::new(label).font(theme::medium(12.0)).color(t.fg_muted));
-    ui.add(egui::DragValue::new(value).range(range).suffix(suffix).max_decimals(decimals).speed(1.0)).labelled_by(l.id)
+    // The base for `*2` and `50%` is the value when typing began: egui
+    // parses the text again on the frame after Enter, and a relative
+    // expression must give the same answer then.
+    let id = ui.next_auto_id();
+    let key = id.with("eval-base");
+    let focused = ui.memory(|m| m.has_focus(id));
+    let was = ui.data(|d| d.get_temp::<bool>(id.with("eval-focus"))).unwrap_or(false);
+    ui.data_mut(|d| d.insert_temp(id.with("eval-focus"), focused));
+    let editing = focused || was;
+    let base = if editing { ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(*value) } else { *value };
+    if !editing {
+        ui.data_mut(|d| d.insert_temp(key, base));
+    }
+    let unit = suffix.trim().to_string();
+    let parse = move |s: &str| {
+        let s = s.trim();
+        let s = if unit.is_empty() { s } else { s.strip_suffix(unit.as_str()).unwrap_or(s) };
+        crate::eval_expr::evaluate(s, base)
+    };
+    ui.add(
+        egui::DragValue::new(value)
+            .range(range)
+            .suffix(suffix)
+            .max_decimals(decimals)
+            .speed(1.0)
+            .custom_parser(parse)
+            .update_while_editing(false),
+    )
+    .labelled_by(l.id)
 }
 
 /// A chip that reads pressed when `on`; the caller flips it on click.

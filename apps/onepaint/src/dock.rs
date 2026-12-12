@@ -526,6 +526,8 @@ fn default_width(id: PanelId) -> f32 {
         PanelId::Guides => 330.0,
         PanelId::Text => 350.0,
         PanelId::Reference => 320.0,
+        PanelId::Navigator => 260.0,
+        PanelId::History => 240.0,
         _ => 300.0,
     }
 }

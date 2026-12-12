@@ -572,6 +572,7 @@ impl Session {
             }
         }
         self.history.end_transaction();
+        self.history.label_top("Transform");
         if restore {
             self.set_selection_raw(f.saved_selection.clone());
         }

@@ -205,6 +205,7 @@ fn threshold_controls(app: &mut App, ui: &mut Ui) {
 fn right(app: &mut App, ui: &mut Ui, compact: bool) {
     let t = Tokens::get(ui.ctx());
     mono(ui, concat!("v", env!("CARGO_PKG_VERSION")), t.fg_faint);
+    workspace_chip(app, ui);
     if compact && icons::button(ui, "ellipsis", 24.0, app.popover == Some(Popover::StatusMore), "More details").clicked() {
         app.popover = if app.popover == Some(Popover::StatusMore) { None } else { Some(Popover::StatusMore) };
     }
@@ -276,6 +277,28 @@ fn set_mode(app: &mut App, mode: SymmetryMode) {
     }
     sym.mode = mode;
     let _ = app.session.execute(Command::SetSymmetry { symmetry: sym });
+}
+
+/// The workspace, as a chip that switches to the other one (happypaint
+/// v0.216.0); greyed with the reason when the window is too narrow.
+fn workspace_chip(app: &mut App, ui: &mut Ui) {
+    use crate::workspace::Workspace;
+    let now = app.workspaces.active;
+    let next = if now == Workspace::Pro { Workspace::Paint } else { Workspace::Pro };
+    let why = next.unavailable(ui.ctx().content_rect().width());
+    let tip = match &why {
+        Some(w) => format!("{} workspace · {}: {w}", now.label(), next.label()),
+        None => format!("{} workspace · click for {}: {}", now.label(), next.label(), next.description()),
+    };
+    let r = ui.add_enabled_ui(why.is_none(), |ui| widgets::icon_label_button(ui, "layout-panel-top", now.label(), false, true)).inner;
+    let r = r.on_hover_text(&tip).on_disabled_hover_text(&tip);
+    if r.clicked() {
+        let width = ui.ctx().content_rect().width();
+        if let Err(e) = app.workspaces.set(next, &mut app.layout, width) {
+            let t = ui.ctx().input(|i| i.time);
+            app.notify(e, t);
+        }
+    }
 }
 
 fn zoom(app: &mut App, ui: &mut Ui) {

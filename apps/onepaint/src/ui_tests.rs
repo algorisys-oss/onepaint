@@ -903,3 +903,137 @@ fn licence_dialog_checks_the_form_before_any_request() {
     assert!(h.query_by_label_contains("Enter the email address you used to buy onepaint").is_some());
     assert!(h.state().licence.status() == onepaint_licence::LicenceStatus::None);
 }
+
+fn click_steps(h: &mut Harness<'_, App>, p: Pos2) {
+    h.event(Event::PointerMoved(p));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Default::default() });
+        h.step();
+    }
+    h.run_steps(4);
+}
+
+/// Undo History (happypaint v0.217.0): named rows; clicking one goes there,
+/// and Ctrl+Z walks the same list. Drawn in both themes.
+#[test]
+fn undo_history_lists_named_steps_and_goes_back() {
+    for light in [false, true] {
+        let mut h = harness();
+        h.run();
+        let kind = if light { onepaint_ui_kit::ThemeKind::Light } else { onepaint_ui_kit::ThemeKind::Dark };
+        onepaint_ui_kit::install(&h.ctx, kind);
+        let app = h.state_mut();
+        app.session.execute(Command::AddLayer).unwrap();
+        app.session.execute(Command::SelectAll).unwrap();
+        app.session.execute(Command::FillSelection).unwrap();
+        app.session.execute(Command::Deselect).unwrap();
+        app.layout.set_placement(PanelId::History, Placement::Float { x: 300.0, y: 120.0 }, None);
+        app.layout.set_open(PanelId::History, true);
+        h.run();
+        let done = h.state().session.history_labels().0.len();
+        assert!(h.query_by_label("Fill").is_some(), "the newest step is named");
+        assert!(h.query_by_label("Start").is_some());
+        // Back at Fill the selection is back too, and its ants keep the UI
+        // repainting: step a fixed number of frames.
+        let at = h.get_by_label("Fill").rect().center();
+        click_steps(&mut h, at);
+        let (now, redo) = h.state().session.history_labels();
+        assert_eq!(redo, ["Deselect"], "the step after Fill can be redone");
+        assert_eq!(now.len(), done - 1);
+        let at = h.get_by_label("Start").rect().center();
+        click_steps(&mut h, at);
+        assert_eq!(h.state().session.history_labels().0.len(), 0);
+        assert!(h.query_by_label(&format!("0 steps · {done} to redo")).is_some());
+    }
+}
+
+/// Navigator (happypaint v0.217.0): a drag on the picture centres the
+/// canvas view there; the buttons run the View menu's actions.
+#[test]
+fn the_navigator_centres_the_view_where_dragged() {
+    let mut h = harness();
+    h.run();
+    let app = h.state_mut();
+    app.layout.set_placement(PanelId::Navigator, Placement::Float { x: 300.0, y: 120.0 }, None);
+    app.layout.set_open(PanelId::Navigator, true);
+    app.canvas.view.set_scale_at([0.0, 0.0], 2.0);
+    h.run();
+    let pic = h.get_by_label("Canvas view: press or drag to move it").rect();
+    drag(&mut h, pic.center(), pic.left_top() + vec2(2.0, 2.0));
+    let v = &h.state().canvas.view;
+    let mid = v.screen_to_doc([v.view_size[0] / 2.0, v.view_size[1] / 2.0]);
+    let doc = h.state().session.doc();
+    assert!(mid[0] < doc.width as f64 * 0.1 && mid[1] < doc.height as f64 * 0.1, "view centred near the top-left: {mid:?}");
+    let at = h.get_by_label("Fit to screen").rect().center();
+    click_with(&mut h, at, Default::default());
+    assert_eq!(h.state().canvas.view.offset, [0.0, 0.0]);
+    let at = h.get_by_label("Mirror left–right (view only)").rect().center();
+    click_with(&mut h, at, Default::default());
+    assert!(h.state().canvas.view.flip[0]);
+}
+
+fn type_into(h: &mut Harness<'_, App>, role: egui::accesskit::Role, label: &str, text: &str) {
+    h.get_by_role_and_label(role, label).click();
+    h.run();
+    h.event(Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+    h.event(Event::Text(text.into()));
+    h.event(Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+    h.run();
+}
+
+/// The Pro workspace (happypaint v0.216.0): Krita's panels dock right, the
+/// side sliders give way to Size and Opacity fields that take arithmetic,
+/// the Move tool's options row gets the transform fields with a reference
+/// point, and Paint comes back as it was left.
+#[test]
+fn the_pro_workspace_docks_krita_panels_and_types_numbers() {
+    use crate::workspace::Workspace;
+    let mut h = harness_sized(1400.0, 900.0);
+    h.run();
+    let spin = egui::accesskit::Role::SpinButton;
+    assert!(h.query_by_role_and_label(spin, "Size").is_none(), "Paint has the side sliders instead");
+    let app = h.state_mut();
+    app.workspaces.set(Workspace::Pro, &mut app.layout, 1400.0).unwrap();
+    h.run();
+    for p in [PanelId::Navigator, PanelId::Color, PanelId::Brush, PanelId::Layers, PanelId::History] {
+        assert_eq!(h.state().layout.placement(p), Placement::Dock { side: crate::layout::DockSide::Right }, "{p:?}");
+    }
+    assert!(h.query_by_label("Close Undo History").is_some() || h.query_by_label("Undo History").is_some());
+    // Size takes arithmetic: `*2` doubles it, once.
+    h.state_mut().set_tool(Tool::Brush);
+    h.run();
+    let before = h.state().session.current_brush().size;
+    type_into(&mut h, spin, "Size", "*2");
+    let after = h.state().session.current_brush().size;
+    assert!((after - (before * 2.0).min(h.state().settings.max_brush_size)).abs() < 0.06, "{before} → {after}");
+    type_into(&mut h, spin, "Opacity", "50");
+    assert!((h.state().session.current_brush().opacity - 0.5).abs() < 1e-6);
+
+    // The Move tool's fields, measured from the centre.
+    let s = &mut h.state_mut().session;
+    s.execute(Command::AddLayer).unwrap();
+    let poly = onepaint_selection::rect_polygon([100.0, 100.0], [300.0, 200.0]);
+    s.execute(Command::SelectShape { contours: vec![poly], mode: onepaint_selection::Mode::Replace, antialias: false }).unwrap();
+    s.execute(Command::FillSelection).unwrap();
+    s.execute(Command::Deselect).unwrap();
+    h.state_mut().set_tool(Tool::Move);
+    h.run();
+    h.get_by_label("Reference point: Centre").click();
+    h.run();
+    assert_eq!(h.state().settings.transform_ref, onepaint_engine::transform_numeric::RefPoint::CENTRE);
+    type_into(&mut h, spin, "X", "500");
+    let (_, b) = h.state().session.transform_state().unwrap();
+    let doc = [f64::from(h.state().session.doc().width), f64::from(h.state().session.doc().height)];
+    let f = h.state().canvas.xform.fields_at(doc, b, onepaint_engine::transform_numeric::RefPoint::CENTRE);
+    assert!((f.x - 500.0).abs() < 1e-6, "the centre went to x = 500: {f:?}");
+    type_into(&mut h, spin, "W", "50%");
+    let f = h.state().canvas.xform.fields_at(doc, b, onepaint_engine::transform_numeric::RefPoint::CENTRE);
+    assert!((f.w - 100.0).abs() < 1e-6 && (f.x - 500.0).abs() < 1e-6, "half as wide about the centre: {f:?}");
+
+    // Back to Paint: its layout as it was.
+    let app = h.state_mut();
+    app.workspaces.set(Workspace::Paint, &mut app.layout, 1400.0).unwrap();
+    h.run();
+    assert_eq!(h.state().layout.order, crate::layout::Layout::default().order);
+}

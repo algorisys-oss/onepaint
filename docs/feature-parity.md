@@ -161,6 +161,7 @@ screentone are added as live layers.
 
 ## History and recording
 - [x] Undo and redo with tile snapshots and pixel deltas (copy-on-write tile snapshots)
+- [x] Undo History panel: every step by name (happypaint's names), click to go there (v0.217.0)
 - [x] Record a session as a command log, then replay it (own `.onepaint-rec`; exact replay)
 - [x] Export a timelapse as video (MP4 or animated GIF)
 
@@ -203,6 +204,13 @@ Source: `components/toolbar/toolbar.tsx`, `components/dock/`, `state/dock-store.
 - [x] The workspace (spec 65): the header with the menu bar and the
   options row, the tool rail docked left, Layers docked right, the header
   as the title bar, narrow windows
+- [x] Workspaces (v0.216.0): Paint and Pro (Krita-style docks, Size and
+  Opacity in the options row), each with its own saved layout, View menu
+  and status-bar switch, fallback below 1024 px
+- [x] Navigator panel: the drawing small with the view outlined; drag to
+  move the view; zoom, fit and mirror buttons (v0.217.0)
+- [x] Number fields take arithmetic (`*2`, `50%`, `120+16`); Transform
+  fields have a 3 × 3 reference point and show in Pro's options row
 - [x] Movable toolbar: drag it by its grip, double-click the grip to switch
   between horizontal and vertical, dock it to the left or right edge as a
   rail, resize it by whole columns

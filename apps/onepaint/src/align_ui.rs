@@ -176,30 +176,73 @@ fn idle_box(app: &App) -> Option<Rect> {
 fn transform_section(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     widgets::section_label(ui, "Transform");
+    let busy = app.session.transform_warp().is_some();
+    let has_box = busy || app.session.transform_state().is_some() || idle_box(app).is_some();
+    transform_fields(app, ui, false);
+    let pending = app.session.transform_active() && (busy || !app.canvas.xform.is_identity());
+    if pending {
+        ui.horizontal(|ui| {
+            if widgets::primary_button(ui, "Apply", 64.0).on_hover_text("Apply the transform (Enter)").clicked() {
+                app.commit_transform();
+            }
+            if widgets::secondary_button(ui, "Cancel", 64.0).on_hover_text("Cancel the transform (Esc)").clicked() {
+                app.cancel_transform();
+            }
+        });
+    }
+    let hint = if busy {
+        Some("Distort and Warp move corners freely; apply them to type numbers again.")
+    } else if !has_box {
+        Some("Choose a layer with artwork on it to transform.")
+    } else {
+        None
+    };
+    if let Some(h) = hint {
+        ui.label(RichText::new(h).font(theme::medium(10.5)).color(t.fg_faint));
+    }
+}
+
+/// X / Y / W / H / Angle, the aspect link and the reference point: in the
+/// panel (`inline` false, three rows) or on one line in Pro's options row.
+/// Typed values may be arithmetic (`*2`, `50%`, `120+16`).
+pub fn transform_fields(app: &mut App, ui: &mut Ui, inline: bool) {
     let doc = [f64::from(app.session.doc().width), f64::from(app.session.doc().height)];
+    let at = app.settings.transform_ref.sane();
     // Distort and Warp move corners freely: there are no such numbers.
     let busy = app.session.transform_warp().is_some();
     let live = app.session.transform_state().map(|(_, b)| b).filter(|_| !busy);
     // Before a Move session the fields show the active layer's box as it stands.
     let shown = match live {
-        Some(b) => Some(app.canvas.xform.fields(doc, b)),
-        None if !busy => idle_box(app).map(|b| TransformParams::default().fields(doc, b)),
+        Some(b) => Some(app.canvas.xform.fields_at(doc, b, at)),
+        None if !busy => idle_box(app).map(|b| TransformParams::default().fields_at(doc, b, at)),
         None => None,
     };
     let mut v = shown.unwrap_or_default();
     let mut patch = FieldsPatch::default();
     let far = -1.0e6..=1.0e6;
     let size = 1.0..=1.0e6;
+    let (xt, yt) = match at.name() {
+        "Top left" => ("Left edge of the box on the canvas".to_string(), "Top edge of the box on the canvas".to_string()),
+        n => (
+            format!("X of the box's {} point on the canvas", n.to_lowercase()),
+            format!("Y of the box's {} point on the canvas", n.to_lowercase()),
+        ),
+    };
     ui.add_enabled_ui(shown.is_some(), |ui| {
-        ui.horizontal(|ui| {
-            if inline_number(ui, "X", &mut v.x, far.clone(), " px", 2).on_hover_text("Left edge of the box on the canvas").changed() {
+        let mut xy = |ui: &mut Ui, app: &mut App| {
+            let mut sel = [at.col, at.row];
+            if widgets::ref_point_picker(ui, &mut sel) {
+                app.settings.transform_ref = onepaint_engine::transform_numeric::RefPoint { col: sel[0], row: sel[1] };
+                app.settings.save();
+            }
+            if inline_number(ui, "X", &mut v.x, far.clone(), " px", 2).on_hover_text(&xt).changed() {
                 patch.x = Some(v.x);
             }
-            if inline_number(ui, "Y", &mut v.y, far.clone(), " px", 2).on_hover_text("Top edge of the box on the canvas").changed() {
+            if inline_number(ui, "Y", &mut v.y, far.clone(), " px", 2).on_hover_text(&yt).changed() {
                 patch.y = Some(v.y);
             }
-        });
-        ui.horizontal(|ui| {
+        };
+        let mut wh = |ui: &mut Ui, app: &mut App| {
             if inline_number(ui, "W", &mut v.w, size.clone(), " px", 2).on_hover_text("Width in pixels").changed() {
                 patch.w = Some(v.w);
             }
@@ -215,37 +258,25 @@ fn transform_section(app: &mut App, ui: &mut Ui) {
             if icons::button(ui, icon, 24.0, linked, tip).clicked() {
                 app.xform_link_aspect = !linked;
             }
-        });
-        ui.horizontal(|ui| {
+        };
+        let mut angle = |ui: &mut Ui| {
             let r = inline_number(ui, "Angle", &mut v.angle, -180.0..=180.0, "°", 1);
             if r.on_hover_text("Rotation in degrees, about the box centre").changed() {
                 patch.angle = Some(v.angle);
             }
-        });
+        };
+        if inline {
+            xy(ui, app);
+            wh(ui, app);
+            angle(ui);
+        } else {
+            ui.horizontal(|ui| xy(ui, app));
+            ui.horizontal(|ui| wh(ui, app));
+            ui.horizontal(|ui| angle(ui));
+        }
     });
     if patch != FieldsPatch::default() {
         set_fields(app, patch);
-    }
-    let pending = app.session.transform_active() && (busy || !app.canvas.xform.is_identity());
-    if pending {
-        ui.horizontal(|ui| {
-            if widgets::primary_button(ui, "Apply", 64.0).on_hover_text("Apply the transform (Enter)").clicked() {
-                app.commit_transform();
-            }
-            if widgets::secondary_button(ui, "Cancel", 64.0).on_hover_text("Cancel the transform (Esc)").clicked() {
-                app.cancel_transform();
-            }
-        });
-    }
-    let hint = if busy {
-        Some("Distort and Warp move corners freely; apply them to type numbers again.")
-    } else if shown.is_none() {
-        Some("Choose a layer with artwork on it to transform.")
-    } else {
-        None
-    };
-    if let Some(h) = hint {
-        ui.label(RichText::new(h).font(theme::medium(10.5)).color(t.fg_faint));
     }
 }
 
@@ -261,7 +292,8 @@ pub fn set_fields(app: &mut App, patch: FieldsPatch) {
     }
     let Some((_, b)) = app.session.transform_state() else { return };
     let doc = [f64::from(app.session.doc().width), f64::from(app.session.doc().height)];
-    let next = app.canvas.xform.with_fields(doc, b, patch, app.xform_link_aspect);
+    let at = app.settings.transform_ref.sane();
+    let next = app.canvas.xform.with_fields_at(doc, b, patch, app.xform_link_aspect, at);
     app.canvas.set_xform(&mut app.session, next);
 }
 

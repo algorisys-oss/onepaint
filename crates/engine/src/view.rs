@@ -118,6 +118,35 @@ impl View {
     }
 }
 
+// ── Navigator (happypaint `utils/navigator-geometry.ts`, v0.217.0) ──
+
+impl View {
+    /// The view's corners in document pixels, clockwise from top-left; a
+    /// rotated view gives a rotated quad.
+    pub fn quad(&self) -> [[f64; 2]; 4] {
+        let [w, h] = self.view_size;
+        [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|c| self.screen_to_doc(c))
+    }
+
+    /// Pan so document point `p` sits at the view centre, keeping the zoom,
+    /// rotation and mirror.
+    pub fn centre_on(&mut self, p: [f64; 2]) {
+        let s = self.doc_to_screen(p);
+        self.pan(self.view_size[0] / 2.0 - s[0], self.view_size[1] / 2.0 - s[1]);
+    }
+}
+
+/// The Navigator thumbnail's size for `doc` fitted in `room`: the aspect
+/// kept, never larger than the document, at least 1 × 1. `None` when either
+/// is empty.
+pub fn fit_thumbnail(doc: [f64; 2], room: [f64; 2]) -> Option<([f64; 2], f64)> {
+    if doc[0] <= 0.0 || doc[1] <= 0.0 || room[0] <= 0.0 || room[1] <= 0.0 {
+        return None;
+    }
+    let scale = (room[0] / doc[0]).min(room[1] / doc[1]).min(1.0);
+    Some(([(doc[0] * scale).round().max(1.0), (doc[1] * scale).round().max(1.0)], scale))
+}
+
 // ── Scrollbars (happypaint `utils/scrollbars.ts`, v0.192.0) ──
 
 /// Room to scroll past the document, as a share of the view.
@@ -229,5 +258,39 @@ mod scroll_tests {
         assert!((thumb_drag_to_pan(&b, b.track - b.thumb_size) + (b.range - b.view)).abs() < 1e-9);
         assert_eq!(thumb_drag_to_pan(&axis_bar(1000.0, 450.0, 550.0, 1000.0), 50.0), 0.0);
         assert_eq!((page_step(1000.0, 1.0), page_step(1000.0, -1.0)), (-900.0, 900.0));
+    }
+
+    // navigator-geometry.test.ts
+    #[test]
+    fn navigator_thumbnail_fits_and_never_upscales() {
+        assert_eq!(fit_thumbnail([2000.0, 1000.0], [240.0, 240.0]), Some(([240.0, 120.0], 0.12)));
+        assert_eq!(fit_thumbnail([1000.0, 2000.0], [240.0, 200.0]), Some(([100.0, 200.0], 0.1)));
+        assert_eq!(fit_thumbnail([64.0, 32.0], [240.0, 240.0]), Some(([64.0, 32.0], 1.0)));
+        assert_eq!(fit_thumbnail([0.0, 0.0], [240.0, 240.0]), None);
+    }
+
+    #[test]
+    fn navigator_outline_and_centring() {
+        let mut v = View::new([800.0, 600.0], [2000.0, 1000.0]);
+        v.scale = 1.0;
+        v.offset = [0.0, 0.0];
+        let q = v.quad();
+        assert!((q[0][0] - 600.0).abs() < 1e-9 && (q[0][1] - 200.0).abs() < 1e-9, "{q:?}");
+        assert!((q[2][0] - 1400.0).abs() < 1e-9 && (q[2][1] - 800.0).abs() < 1e-9, "{q:?}");
+        // The rotated outline maps back to the view's corners.
+        v.rotation = std::f64::consts::PI / 6.0;
+        v.offset = [30.0, -40.0];
+        let back = v.doc_to_screen(v.quad()[1]);
+        assert!((back[0] - 800.0).abs() < 1e-6 && back[1].abs() < 1e-6, "{back:?}");
+        // Centring puts the point mid-view at any zoom, turn and mirror.
+        for (scale, rot, flip) in [(1.0, 0.0, false), (4.0, 0.7, true), (0.25, -2.1, false)] {
+            v.scale = scale;
+            v.rotation = rot;
+            v.flip = [flip, false];
+            v.offset = [-300.0, 120.0];
+            v.centre_on([1500.0, 260.0]);
+            let s = v.doc_to_screen([1500.0, 260.0]);
+            assert!((s[0] - 400.0).abs() < 1e-6 && (s[1] - 300.0).abs() < 1e-6, "{s:?}");
+        }
     }
 }

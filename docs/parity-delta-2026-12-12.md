@@ -57,7 +57,13 @@ with the user: file-format compatibility first, then the rest.
 - [x] 16. Scrollbars usable below fit (0.241.20). `axis_bar` shows a bar whenever the range passes the view; a held bar already stayed mounted.
 - [x] 17. Pinned panels, settings search, Move tap threshold, hover ring at pen pressure (0.241.12). `Layout.pinned` (pin in every panel title; no drag, dock, undock or resize; a floating group stays while any member is pinned); Settings search over rows and shortcuts, "No setting matches", Esc clears then closes; Move body drags past 3 px (mouse) / 6 px (pen); `brush::dab_diameter_at` sizes a hovering pen's ring at the last stroke's median pressure, a ring wider than the view becomes the crosshair; Hue/Saturation `hsMixLight` (Photoshop Lightness on new layers and PSD imports, legacy math kept, "Use new Brightness"; CPU and GPU).
 - [x] 18. Interface size; recent canvas sizes; two-column New drawing (0.228.4, 0.215.14). Settings ▸ Interface size 75–200 % (egui zoom factor, applied on release); `recent_sizes` (six, newest first, preset names, ✕ forgets) and the dialog opens on the last size; New canvas in two columns past 760 pt (divergence 79).
-- [ ] 19. Navigator and Undo History dockers; Pro workspace; typed transform values (0.216–0.217).
+- [x] 19. Navigator and Undo History dockers; Pro workspace; typed transform values (0.216–0.217).
+  Named undo steps (`History::label_top`, labels from the Command in
+  `Session::execute`, happypaint's names), `Session::go_to_history_step`,
+  `navigator_job`; app `workspace.rs` (Paint/Pro, per-workspace layouts,
+  1024 px fallback, View menu and status chip), `history_ui.rs`,
+  `navigator_ui.rs`; `ui_kit::eval_expr` in every `inline_number`;
+  `RefPoint` in `transform_numeric`. Divergences 80–82.
 - [~] 20. Copy diagnostic report; render-compat golden test (0.241.13). Render-compat done: `crates/engine/tests/render_compat.rs` opens happypaint's own fixtures (copied from `docs/testing/render-compat-2026-12-05/fixtures`) and holds onepaint to happypaint's tolerance; 9 of 10 pass. Open: impasto (0.67 % of values off, relief lighting; test ignored), the book fixture, and the diagnostic report.
 - [ ] 21. Saving never stalls frames (0.241.30/31) — check.
 

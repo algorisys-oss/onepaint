@@ -413,6 +413,85 @@ pub fn icon_label_button(ui: &mut Ui, icon: &str, label: &str, selected: bool, l
     if labelled { resp } else { resp.on_hover_text(label) }
 }
 
+/// The nine reference points' names, row by row.
+pub const REF_POINT_NAMES: [[&str; 3]; 3] =
+    [["Top left", "Top", "Top right"], ["Left", "Centre", "Right"], ["Bottom left", "Bottom", "Bottom right"]];
+
+/// A 3 × 3 reference-point picker (Illustrator's): which point of a box the
+/// X/Y fields measure. `sel` is `[column, row]`, each 0–2. Returns whether
+/// it changed.
+pub fn ref_point_picker(ui: &mut Ui, sel: &mut [u8; 2]) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let cell = 9.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(cell * 3.0 + 4.0), Sense::hover());
+    ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.border), StrokeKind::Inside);
+    let mut changed = false;
+    for row in 0..3u8 {
+        for col in 0..3u8 {
+            let c = rect.min + vec2(2.0 + cell * (f32::from(col) + 0.5), 2.0 + cell * (f32::from(row) + 0.5));
+            let hit = Rect::from_center_size(c, Vec2::splat(cell));
+            let name = REF_POINT_NAMES[row as usize][col as usize];
+            let label = format!("Reference point: {name}");
+            let id = ui.id().with(("ref-point", col, row));
+            let r = ui.interact(hit, id, Sense::click());
+            let on = *sel == [col, row];
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, &label));
+            let r = r.on_hover_text(&label);
+            let fg = if on {
+                t.accent
+            } else if r.hovered() {
+                t.fg
+            } else {
+                t.fg_faint
+            };
+            if on {
+                ui.painter().circle_filled(c, 3.0, fg);
+            } else {
+                ui.painter().circle_stroke(c, 2.2, Stroke::new(1.0, fg));
+            }
+            if r.clicked() && !on {
+                *sel = [col, row];
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Where a row of a step list stands (Undo History).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    /// Applied, before the current one.
+    Done,
+    /// The state the document is in now.
+    Current,
+    /// Undone: Redo would bring it back (dimmed).
+    Undone,
+}
+
+/// A row of a step list: full width, the current one in the accent, the
+/// undone ones dimmed.
+pub fn step_row(ui: &mut Ui, label: &str, state: StepState) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), state == StepState::Current, label));
+    if state == StepState::Current {
+        ui.painter().rect_filled(rect, t.radius_sm, t.accent_soft);
+    } else if resp.hovered() && ui.is_enabled() {
+        ui.painter().rect_filled(rect, t.radius_sm, t.hover);
+    }
+    let fg = match state {
+        StepState::Current => t.accent,
+        StepState::Done => t.fg,
+        StepState::Undone => t.fg_faint,
+    };
+    let fg = if ui.is_enabled() { fg } else { fg.gamma_multiply(0.6) };
+    let font = if state == StepState::Current { theme::medium(13.0) } else { egui::FontId::proportional(13.0) };
+    ui.painter().text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, label, font, fg);
+    resp
+}
+
 /// A list/menu row: full width, hover highlight, optional leading icon.
 pub fn menu_item(ui: &mut Ui, icon: Option<&str>, label: &str, shortcut: &str) -> Response {
     let t = Tokens::get(ui.ctx());

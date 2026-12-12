@@ -249,6 +249,15 @@ impl Session {
     }
 
     pub(crate) fn commit_filter(&mut self) {
+        let n = self.history.pushed();
+        let label = self.filter.as_ref().map(|f| f.kind.label());
+        self.commit_filter_inner();
+        if let Some(label) = label.filter(|_| self.history.pushed() != n) {
+            self.history.label_top(label);
+        }
+    }
+
+    fn commit_filter_inner(&mut self) {
         let Some(f) = self.filter.take() else { return };
         if let Some(fresh) = f.generated {
             // One undo step: the tree with the new layer replaces the tree without it.

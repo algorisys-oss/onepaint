@@ -37,6 +37,10 @@ pub enum PanelId {
     /// The text editor (happypaint v0.210.0); closed, it is a popover under
     /// the text being edited.
     Text,
+    /// The whole drawing small (happypaint v0.217.0).
+    Navigator,
+    /// Undo History (happypaint v0.217.0).
+    History,
 }
 
 /// Floating size limits: minimum, and whether height is the user's to set.
@@ -46,7 +50,7 @@ pub struct FloatResize {
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 10] = [
+    pub const ALL: [PanelId; 12] = [
         PanelId::Layers,
         PanelId::Properties,
         PanelId::Brush,
@@ -57,6 +61,8 @@ impl PanelId {
         PanelId::Guides,
         PanelId::ToolOptions,
         PanelId::Text,
+        PanelId::Navigator,
+        PanelId::History,
     ];
 
     pub fn label(self) -> &'static str {
@@ -71,6 +77,8 @@ impl PanelId {
             PanelId::Guides => "Guides",
             PanelId::ToolOptions => "Tool options",
             PanelId::Text => "Text",
+            PanelId::Navigator => "Navigator",
+            PanelId::History => "Undo History",
         }
     }
 
@@ -87,6 +95,8 @@ impl PanelId {
             PanelId::Guides => (240.0, 200.0, true),
             PanelId::ToolOptions => (220.0, 120.0, true),
             PanelId::Text => (300.0, 200.0, true),
+            PanelId::Navigator => (200.0, 0.0, false),
+            PanelId::History => (200.0, 180.0, true),
         };
         FloatResize { min: vec2(w, h), height }
     }
@@ -103,6 +113,9 @@ impl PanelId {
             PanelId::Reference => pos2(x - 40.0, 160.0),
             PanelId::Align => pos2(x, 220.0),
             PanelId::Palettes => pos2(x, 180.0),
+            // Bottom-left, clear of the right dock and the tool rail.
+            PanelId::Navigator => pos2(80.0, (view.y - 300.0).max(80.0)),
+            PanelId::History => pos2(x, 140.0),
             _ => pos2(x, 120.0),
         }
     }

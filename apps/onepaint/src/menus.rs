@@ -29,7 +29,7 @@ cmds! {
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
     ShowGuides, Rulers, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
-    PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText,
+    PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelHistory, WorkspacePaint, WorkspacePro,
     Record, Replay, Timelapse, ExportMp4, ExportGif, ExportPngZip,
     Zen, SideSliders, SlidersLeft, SlidersRight, SlidersTop, SlidersBottom, SlidersFloat, SlidersTools,
     HorizontalToolbar, ResetLayout, Theme,
@@ -194,6 +194,8 @@ pub fn build(app: &App) -> Vec<Menu> {
         on(Cmd::PanelPalettes, "Palettes", dock::panel_open(app, PanelId::Palettes)),
         on(Cmd::PanelToolOptions, "Tool options", dock::panel_open(app, PanelId::ToolOptions)),
         on(Cmd::PanelText, "Text", dock::panel_open(app, PanelId::Text)),
+        on(Cmd::PanelNavigator, "Navigator", dock::panel_open(app, PanelId::Navigator)),
+        on(Cmd::PanelHistory, "Undo History", dock::panel_open(app, PanelId::History)),
         Sep,
         Header("Capture".into()),
         on(Cmd::Record, if s.is_recording() { "Stop recording…" } else { "Record drawing (time-lapse)" }, s.is_recording()),
@@ -208,9 +210,15 @@ pub fn build(app: &App) -> Vec<Menu> {
         ]);
     }
     use crate::side_sliders::Mode;
+    view.extend([Sep, Header("Workspace".into())]);
+    let width = app.window_width;
+    for (c, w) in [(Cmd::WorkspacePaint, crate::workspace::Workspace::Paint), (Cmd::WorkspacePro, crate::workspace::Workspace::Pro)] {
+        let label = format!("Workspace: {}", w.label());
+        view.push(Item(item(c, &label).checked(app.workspaces.active == w).enabled(w.unavailable(width).is_none())));
+    }
+    // Pro moves Size and Opacity into the options row.
+    let sliders = sliders && !app.workspaces.active.hides_side_sliders();
     view.extend([
-        Sep,
-        Header("Workspace".into()),
         Item(item(Cmd::Zen, "Zen mode (hide all chrome)").shortcut("Tab").checked(app.hide_ui)),
         on(Cmd::SideSliders, "Size & opacity sliders", sliders),
     ]);
@@ -525,6 +533,8 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::PanelPalettes => toggle_panel(app, PanelId::Palettes),
         Cmd::PanelToolOptions => toggle_panel(app, PanelId::ToolOptions),
         Cmd::PanelText => toggle_panel(app, PanelId::Text),
+        Cmd::PanelNavigator => toggle_panel(app, PanelId::Navigator),
+        Cmd::PanelHistory => toggle_panel(app, PanelId::History),
         Cmd::PanelGuides => dock::toggle(app, Popover::Guides, ctx.content_rect()),
         Cmd::Record => app.toggle_recording(now),
         Cmd::Replay => app.replay_recording(now),
@@ -554,9 +564,16 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
             *o = if *o == Orientation::Horizontal { Orientation::Vertical } else { Orientation::Horizontal };
             app.layout.save();
         }
+        Cmd::WorkspacePaint | Cmd::WorkspacePro => {
+            let w = if cmd == Cmd::WorkspacePro { crate::workspace::Workspace::Pro } else { crate::workspace::Workspace::Paint };
+            match app.workspaces.set(w, &mut app.layout, ctx.content_rect().width()) {
+                Ok(()) => app.notify(format!("{} workspace", w.label()), now),
+                Err(why) => app.notify(why, now),
+            }
+        }
         Cmd::ResetLayout => {
-            app.layout.reset();
-            app.layout.save();
+            // Only the active workspace's layout.
+            app.workspaces.reset(&mut app.layout);
             app.notify("Panel layout reset", now);
         }
         Cmd::Theme => app.toggle_theme(ctx),

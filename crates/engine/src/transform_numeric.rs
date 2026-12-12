@@ -13,6 +13,11 @@
 //! Editing W/H keeps X/Y where they were; editing the angle turns the box
 //! about its centre, as the rotate handle does; editing X/Y only moves it.
 //! Mirroring (a negative scale) is Flip's job and survives a resize.
+//!
+//! **Reference point** (happypaint v0.216.1, the 3 × 3 grid of Illustrator):
+//! which point of those bounds X/Y measure (a corner, an edge middle or the
+//! centre), and so which point stays put when W/H change. The default is the
+//! top-left, which is everything above.
 
 use crate::transform::TransformParams;
 use onepaint_raster::Rect;
@@ -44,15 +49,54 @@ impl From<TransformFields> for FieldsPatch {
     }
 }
 
+/// A point of a box as columns and rows of a 3 × 3 grid: (0, 0) is the
+/// top-left, (1, 1) the centre, (2, 2) the bottom-right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RefPoint {
+    pub col: u8,
+    pub row: u8,
+}
+
+impl RefPoint {
+    pub const TOP_LEFT: RefPoint = RefPoint { col: 0, row: 0 };
+    pub const CENTRE: RefPoint = RefPoint { col: 1, row: 1 };
+
+    /// The nine points, row by row (the picker's order).
+    pub fn grid() -> [RefPoint; 9] {
+        std::array::from_fn(|i| RefPoint { col: (i % 3) as u8, row: (i / 3) as u8 })
+    }
+
+    /// Kept inside the grid (a damaged setting reads as the top-left).
+    pub fn sane(self) -> RefPoint {
+        if self.col > 2 || self.row > 2 { RefPoint::TOP_LEFT } else { self }
+    }
+
+    fn frac(self) -> [f64; 2] {
+        let r = self.sane();
+        [f64::from(r.col) / 2.0, f64::from(r.row) / 2.0]
+    }
+
+    pub fn name(self) -> &'static str {
+        const NAMES: [[&str; 3]; 3] =
+            [["Top left", "Top", "Top right"], ["Left", "Centre", "Right"], ["Bottom left", "Bottom", "Bottom right"]];
+        let r = self.sane();
+        NAMES[r.row as usize][r.col as usize]
+    }
+}
+
 fn corners(b: Rect) -> [[f64; 2]; 4] {
     let (x0, y0, x1, y1) = (f64::from(b.x), f64::from(b.y), f64::from(b.right()), f64::from(b.bottom()));
     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 }
 
-/// The axis-aligned top-left of the transformed box.
-fn aabb_min(p: &TransformParams, doc: [f64; 2], b: Rect) -> [f64; 2] {
+/// The reference point of the transformed box's axis-aligned bounds.
+fn aabb_point(p: &TransformParams, doc: [f64; 2], b: Rect, r: RefPoint) -> [f64; 2] {
     let m = p.to_affine(doc);
-    corners(b).iter().map(|&c| m.apply(c)).fold([f64::INFINITY; 2], |a, q| [a[0].min(q[0]), a[1].min(q[1])])
+    let (lo, hi) = corners(b).iter().map(|&c| m.apply(c)).fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), q| {
+        ([lo[0].min(q[0]), lo[1].min(q[1])], [hi[0].max(q[0]), hi[1].max(q[1])])
+    });
+    let f = r.frac();
+    [lo[0] + f[0] * (hi[0] - lo[0]), lo[1] + f[1] * (hi[1] - lo[1])]
 }
 
 /// Radians → degrees in (−180, 180].
@@ -70,13 +114,24 @@ fn to_degrees(rad: f64) -> f64 {
 impl TransformParams {
     /// The panel's values for this transform of the box `b`.
     pub fn fields(&self, doc: [f64; 2], b: Rect) -> TransformFields {
-        let [x, y] = aabb_min(self, doc, b);
+        self.fields_at(doc, b, RefPoint::TOP_LEFT)
+    }
+
+    /// [`Self::fields`] with X/Y at reference point `r` of the bounds.
+    pub fn fields_at(&self, doc: [f64; 2], b: Rect, r: RefPoint) -> TransformFields {
+        let [x, y] = aabb_point(self, doc, b, r);
         TransformFields { x, y, w: self.sx.abs() * f64::from(b.w), h: self.sy.abs() * f64::from(b.h), angle: to_degrees(self.rotation) }
     }
 
     /// The transform that shows `patch`. `lock_aspect` makes a lone W or H
     /// edit scale the other side by the same factor. Sizes are floored at 1 px.
     pub fn with_fields(&self, doc: [f64; 2], b: Rect, patch: FieldsPatch, lock_aspect: bool) -> TransformParams {
+        self.with_fields_at(doc, b, patch, lock_aspect, RefPoint::TOP_LEFT)
+    }
+
+    /// [`Self::with_fields`] with X/Y at reference point `r`, which also
+    /// stays put through a resize.
+    pub fn with_fields_at(&self, doc: [f64; 2], b: Rect, patch: FieldsPatch, lock_aspect: bool, r: RefPoint) -> TransformParams {
         if b.w <= 0 || b.h <= 0 {
             return *self;
         }
@@ -109,9 +164,10 @@ impl TransformParams {
         let m = [co * sx * vx - s * sy * vy, s * sx * vx + co * sy * vy];
         let mut out = TransformParams { sx, sy, rotation, dx: q[0] - c[0] - m[0], dy: q[1] - c[1] - m[1] };
 
-        // …then a resize puts the top-left back where it was, and X/Y go where typed.
-        let now = aabb_min(&out, doc, b);
-        let before = aabb_min(self, doc, b);
+        // …then a resize puts the reference point back where it was, and X/Y
+        // go where typed.
+        let now = aabb_point(&out, doc, b, r);
+        let before = aabb_point(self, doc, b, r);
         let resized = pw.is_some() || ph.is_some();
         let want = |typed: Option<f64>, i: usize| typed.unwrap_or(if resized { before[i] } else { now[i] });
         out.dx += want(given(patch.x), 0) - now[0];
@@ -263,5 +319,61 @@ mod tests {
     fn an_empty_box_is_left_alone() {
         let z = Rect::new(5, 5, 0, 10);
         assert_eq!(I.with_fields(DOC, z, patch(|p| p.w = Some(50.0)), false), I);
+    }
+
+    // transform-numeric.test.ts, "reference point (Pro workspace phase 2)"
+    const BR: RefPoint = RefPoint { col: 2, row: 2 };
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+    }
+
+    #[test]
+    fn ref_point_reads_and_places_the_chosen_point() {
+        let i = TransformParams::default();
+        let c = i.fields_at(DOC, B, RefPoint::CENTRE);
+        assert_eq!([c.x, c.y], [250.0, 275.0]);
+        let br = i.fields_at(DOC, B, BR);
+        assert_eq!([br.x, br.y], [400.0, 350.0]);
+        let t = i.with_fields_at(DOC, B, FieldsPatch { x: Some(500.0), y: Some(400.0), ..Default::default() }, false, RefPoint::CENTRE);
+        let f = t.fields_at(DOC, B, RefPoint::CENTRE);
+        near(f.x, 500.0);
+        near(f.y, 400.0);
+        near(f.w, 300.0);
+    }
+
+    #[test]
+    fn ref_point_stays_put_through_a_resize() {
+        let i = TransformParams::default();
+        let t = i.with_fields_at(DOC, B, FieldsPatch { w: Some(600.0), ..Default::default() }, true, RefPoint::CENTRE);
+        let f = t.fields_at(DOC, B, RefPoint::CENTRE);
+        near(f.x, 250.0);
+        near(f.y, 275.0);
+        near(f.w, 600.0);
+        near(f.h, 300.0);
+        let tl = t.fields(DOC, B);
+        near(tl.x, 100.0 - 150.0);
+        near(tl.y, 200.0 - 75.0);
+        let t = i.with_fields_at(DOC, B, FieldsPatch { h: Some(300.0), ..Default::default() }, false, BR);
+        let f = t.fields_at(DOC, B, BR);
+        near(f.x, 400.0);
+        near(f.y, 350.0);
+        near(f.h, 300.0);
+        near(t.fields(DOC, B).y, 50.0);
+        // A rotated box too.
+        let r = TransformParams { rotation: std::f64::consts::PI / 6.0, ..i };
+        let before = r.fields_at(DOC, B, BR);
+        let t = r.with_fields_at(DOC, B, FieldsPatch { w: Some(450.0), ..Default::default() }, true, BR);
+        let after = t.fields_at(DOC, B, BR);
+        near(after.x, before.x);
+        near(after.y, before.y);
+        near(after.w, 450.0);
+    }
+
+    #[test]
+    fn ref_point_grid_names_and_damage() {
+        let g = RefPoint::grid();
+        assert_eq!(g[4], RefPoint::CENTRE);
+        assert_eq!(g[8].name(), "Bottom right");
+        assert_eq!(RefPoint { col: 7, row: 0 }.sane(), RefPoint::TOP_LEFT);
     }
 }

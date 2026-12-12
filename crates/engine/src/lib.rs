@@ -13,6 +13,8 @@ mod command;
 mod depth_ops;
 mod filter_ops;
 pub mod guides;
+pub mod navigator;
+mod step_names;
 pub use command::{Command, WashFillOptions};
 mod drawing_fonts;
 mod frame_ops;
@@ -1279,6 +1281,14 @@ impl Session {
 
     /// Flatten the stroke into its layer as one undo step.
     pub fn stroke_end(&mut self) {
+        let (n, tool) = (self.history.pushed(), self.tool);
+        self.stroke_end_inner();
+        if self.history.pushed() != n {
+            self.history.label_top(step_names::stroke_label(tool));
+        }
+    }
+
+    fn stroke_end_inner(&mut self) {
         if self.is_stroking() {
             self.rec(|t| recording::RecEvent::End { t });
         }
@@ -1382,7 +1392,13 @@ impl Session {
             self.rec(|t| recording::RecEvent::Cmd { t, cmd: Box::new(c) });
         }
         self.rec_depth += 1;
+        // Name the step the command makes (Undo History, happypaint v0.217.0).
+        let label = step_names::command_label(&cmd);
+        let n = self.history.pushed();
         let r = self.execute_inner(cmd);
+        if self.history.pushed() != n {
+            self.history.label_top(&label);
+        }
         self.rec_depth -= 1;
         r
     }
@@ -2154,6 +2170,39 @@ impl Session {
         };
         let refs: Vec<_> = es.into_iter().map(|c| Self::snapshot(c, true)).collect();
         self.apply(true, refs);
+    }
+
+    /// Changes whenever an edit, Undo or Redo may have changed the pixels:
+    /// steps pushed so far and steps applied now (the Navigator redraws on
+    /// a change).
+    pub fn edit_marker(&self) -> (u64, usize) {
+        (self.history.pushed(), self.history.undo_len())
+    }
+
+    /// Undo History (happypaint v0.217.0): the kept steps by name, oldest
+    /// first; the first `.0.len()` are applied, the rest (`.1`) can be redone.
+    pub fn history_labels(&self) -> (Vec<&str>, Vec<&str>) {
+        self.history.labels()
+    }
+
+    /// Go to the state after `step` kept steps (0 is Start, before them all).
+    /// Each step passed is an ordinary Undo or Redo, so Ctrl+Z and Ctrl+Y
+    /// walk the same list.
+    pub fn go_to_history_step(&mut self, step: usize) -> Result<(), EngineError> {
+        loop {
+            let (done, todo) = self.history.labels();
+            let (done, todo) = (done.len(), todo.len());
+            if step < done {
+                self.execute(Command::Undo)?;
+            } else if step > done && todo > 0 {
+                self.execute(Command::Redo)?;
+            } else {
+                return Ok(());
+            }
+            if self.history.labels().0.len() == done {
+                return Ok(()); // nothing moved (a filter panel stepped instead)
+            }
+        }
     }
 
     pub fn redo(&mut self) {

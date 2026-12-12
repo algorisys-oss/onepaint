@@ -62,8 +62,25 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
             ("Chevron", "Collapses a docked panel to its header, or folds a floating one to its title (double-click works too)"),
             ("Stack / tabs icon", "Shows a side's panels as tabs, or stacks them again"),
             ("Floating window edges", "Drag to resize"),
-            ("Menu ▸ Panels", "Opens Align, Properties, Tool options and Palettes, and resets the layout"),
+            ("Menu ▸ Panels", "Opens Align, Properties, Tool options, Palettes, Navigator and Undo History, and resets the layout"),
             ("Saved", "Where everything lives is remembered between sessions"),
+        ],
+    ),
+    (
+        "Workspaces",
+        &[
+            ("View ▸ Workspace: Paint", "The default: floating panels and side sliders, the canvas first"),
+            (
+                "View ▸ Workspace: Pro",
+                "Krita-style: Navigator, Colour, Brushes, Layers and Undo History docked right; Size and Opacity in the options bar",
+            ),
+            ("Status bar chip", "Shows the workspace; click it for the other one"),
+            ("Each workspace", "Keeps its own panel layout; Reset panel layout resets only the one you are in"),
+            ("Narrow windows", "Pro needs 1024 px; below that the app falls back to Paint and returns when the window widens"),
+            ("Number fields", "Take arithmetic: *2, /3, 50% or 120+16, applied on Enter"),
+            ("Transform fields", "The 3 × 3 grid picks the point X and Y measure, which also stays put when W or H change"),
+            ("Navigator", "The whole drawing small with the view outlined: press or drag on it to move the view"),
+            ("Undo History", "Every step by name; click one to go back (or forward) to it; Ctrl+Z walks the same list"),
         ],
     ),
     (

@@ -88,3 +88,22 @@ fn nested_transactions_make_one_step() {
     assert_eq!(h.undo_len(), 1);
     assert_eq!(h.undo().unwrap(), vec![&3, &2, &1]);
 }
+
+/// happypaint v0.217.0: undo steps carry names for Undo History.
+#[test]
+fn steps_carry_names_oldest_first() {
+    let mut h: History<u32> = History::new();
+    h.push(1, 1);
+    h.label_top("Brush stroke");
+    h.label_top("ignored: it has a name");
+    h.push(2, 1);
+    h.label_top("Fill");
+    h.push(3, 1);
+    assert_eq!(h.pushed(), 3);
+    assert_eq!(h.labels(), (vec!["Brush stroke", "Fill", "Edit"], vec![]));
+    h.undo();
+    h.undo();
+    assert_eq!(h.labels(), (vec!["Brush stroke"], vec!["Fill", "Edit"]), "redo in replay order");
+    h.redo();
+    assert_eq!(h.labels(), (vec!["Brush stroke", "Fill"], vec!["Edit"]));
+}

@@ -281,7 +281,8 @@ const PCT: EntryRange = EntryRange { min: 1.0, max: 100.0, decimals: 0 };
 /// the tool bar (`body`). `stage` is the canvas area between the docks.
 pub fn show(app: &mut App, ctx: &egui::Context, stage: Rect) {
     let s = &app.settings;
-    if !s.side_sliders || s.side_sliders_mode == Mode::Tools {
+    // Pro has Size and Opacity in the options row instead.
+    if !s.side_sliders || s.side_sliders_mode == Mode::Tools || app.workspaces.active.hides_side_sliders() {
         return;
     }
     let mode = s.side_sliders_mode;

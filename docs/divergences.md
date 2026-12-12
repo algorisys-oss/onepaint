@@ -79,3 +79,6 @@ short by fixing entries, not by growing it.
 | 77 | Adjustment panel undo steps | A step is a run of edits that change the same settings (one slider drag; two drags of the same slider in a row are one step) | One step per slider drag | The engine sees only the params, not the pointer; the grouping is in the engine so it is testable |
 | 78 | Move tool tap slop for a finger | 3 px, the mouse value | 8 px | egui reports a finger touch as the mouse pointer |
 | 79 | Recent canvas sizes | Keyed by width × height: onepaint's New canvas has no DPI field | Width × height × DPI | No DPI in onepaint's New dialog yet |
+| 80 | Pro workspace density | Same row heights as Paint | Dense: smaller header rows and panel titles | onepaint's panel headers are already as compact as happypaint's dense ones |
+| 81 | Pro's Size and Opacity fields | Drag-or-type number fields | A slider bar with a typed value (Krita's slider-spinbox) | One egui DragValue does both, and keeps the options row short at 1280 px |
+| 82 | Navigator picture | Composited on the CPU on a worker from a snapshot, box-filtered | Read back from the GPU at up to 4×, averaged by a 2D canvas | The CPU tiles are the source of truth; no GPU readback |

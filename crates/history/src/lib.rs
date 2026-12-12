@@ -10,6 +10,8 @@ pub const DEFAULT_BUDGET: usize = 192 * 1024 * 1024;
 struct Step<E> {
     entries: Vec<E>,
     bytes: usize,
+    /// The step's name in Undo History ("Brush stroke", "Merge down"…).
+    label: Option<String>,
 }
 
 pub struct History<E> {
@@ -22,6 +24,8 @@ pub struct History<E> {
     txn: Option<Step<E>>,
     /// Open [`History::begin_transaction`] calls; the step closes at zero.
     txn_depth: usize,
+    /// Steps pushed so far, to tell whether an action made a new one.
+    pushed: u64,
 }
 
 impl<E> Default for History<E> {
@@ -53,6 +57,7 @@ impl<E> History<E> {
             memory_limited: false,
             txn: None,
             txn_depth: 0,
+            pushed: 0,
         }
     }
 
@@ -99,7 +104,7 @@ impl<E> History<E> {
             t.bytes += bytes;
             return;
         }
-        self.push_step(Step { entries: vec![e], bytes });
+        self.push_step(Step { entries: vec![e], bytes, label: None });
     }
 
     fn push_step(&mut self, step: Step<E>) {
@@ -111,6 +116,7 @@ impl<E> History<E> {
         }
         self.bytes += step.bytes;
         self.undo.push(step);
+        self.pushed += 1;
         self.evict();
     }
 
@@ -126,7 +132,7 @@ impl<E> History<E> {
 
     /// Group every push inside `f` into one undo step (nesting collapses).
     pub fn transact(&mut self, f: impl FnOnce(&mut Txn<E>)) {
-        let mut step = Step { entries: Vec::new(), bytes: 0 };
+        let mut step = Step { entries: Vec::new(), bytes: 0, label: None };
         f(&mut Txn { step: &mut step });
         self.push_step(step);
     }
@@ -135,7 +141,7 @@ impl<E> History<E> {
     /// Transactions nest: an inner pair joins the outer step.
     pub fn begin_transaction(&mut self) {
         if self.txn.is_none() {
-            self.txn = Some(Step { entries: Vec::new(), bytes: 0 });
+            self.txn = Some(Step { entries: Vec::new(), bytes: 0, label: None });
         }
         self.txn_depth += 1;
     }
@@ -162,6 +168,29 @@ impl<E> History<E> {
         let s = self.redo.pop()?;
         self.undo.push(s);
         self.undo.last().map(|s| s.entries.iter().collect())
+    }
+
+    /// How many steps have been pushed (never decreases).
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
+    /// Name the newest undo step, unless it has a name already.
+    pub fn label_top(&mut self, label: &str) {
+        if let Some(s) = self.undo.last_mut()
+            && s.label.is_none()
+        {
+            s.label = Some(label.to_string());
+        }
+    }
+
+    /// The kept steps by name, oldest first: the undo stack, then the redo
+    /// stack in the order Redo would replay it (happypaint `labels()`).
+    pub fn labels(&self) -> (Vec<&str>, Vec<&str>) {
+        fn name<E>(s: &Step<E>) -> &str {
+            s.label.as_deref().unwrap_or("Edit")
+        }
+        (self.undo.iter().map(name).collect(), self.redo.iter().rev().map(name).collect())
     }
 
     /// The newest entry of the newest undo step (for coalescing edits).

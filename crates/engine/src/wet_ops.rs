@@ -501,6 +501,14 @@ impl Session {
 
     /// Settle everything now and commit the session as one undo step.
     pub(crate) fn dry_wet(&mut self) {
+        let n = self.history.pushed();
+        self.dry_wet_inner();
+        if self.history.pushed() != n {
+            self.history.label_top("Wet paint");
+        }
+    }
+
+    fn dry_wet_inner(&mut self) {
         if self.wet.is_none() {
             return;
         }

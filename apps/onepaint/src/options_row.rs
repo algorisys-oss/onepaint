@@ -35,6 +35,11 @@ pub fn show(app: &mut App, ui: &mut Ui, view: Rect) {
     colours(app, ui, view);
     if matches!(tool, Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Shape) {
         widgets::vline(ui, 24.0);
+        // Pro has no side sliders: Size and Opacity live here (Krita's pair).
+        if app.workspaces.active.options_extras() {
+            size_opacity(app, ui);
+            widgets::vline(ui, 24.0);
+        }
         brush_strip(app, ui, view);
     }
     widgets::vline(ui, 24.0);
@@ -74,6 +79,20 @@ fn colours(app: &mut App, ui: &mut Ui, view: Rect) {
     if icons::button(ui, "rotate-ccw", 24.0, false, "Black and white (D)").clicked() {
         app.set_color(onepaint_color::Rgba::BLACK);
         app.canvas.options.background = onepaint_color::Rgba::WHITE;
+    }
+}
+
+/// Size and Opacity as drag-or-type fields (Pro workspace, happypaint
+/// v0.216.0); typed values may be arithmetic (`*2`, `50%`).
+fn size_opacity(app: &mut App, ui: &mut Ui) {
+    let b = app.session.current_brush();
+    let (mut size, mut opacity) = (b.size, b.opacity * 100.0);
+    let max = app.settings.max_brush_size;
+    if inline_number(ui, "Size", &mut size, 1.0..=max, " px", 1).on_hover_text("Brush size ([ and ] step it)").changed() {
+        let _ = app.session.execute(Command::SetBrushSize { size: size.max(1.0) });
+    }
+    if inline_number(ui, "Opacity", &mut opacity, 1.0..=100.0, "%", 0).on_hover_text("Brush opacity").changed() {
+        let _ = app.session.execute(Command::SetBrushOpacity { opacity: (opacity / 100.0).clamp(0.01, 1.0) });
     }
 }
 
@@ -123,6 +142,10 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
     let now = ui.input(|i| i.time);
     // A transform in progress shows its controls whatever the tool.
     if app.session.transform_active() || tool == Tool::Move {
+        if app.workspaces.active.options_extras() {
+            crate::align_ui::transform_fields(app, ui, true);
+            widgets::vline(ui, 24.0);
+        }
         transform(app, ui);
         return;
     }
