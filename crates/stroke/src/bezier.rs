@@ -147,6 +147,24 @@ impl PathStroke {
     }
 }
 
+/// A shape's link to a symbol (happypaint `SymbolLink`): which symbol,
+/// which placed copy, and the copy's transform (symbol space → document).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolLink {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub instance: String,
+    #[serde(default)]
+    pub transform: Affine,
+}
+
+fn lenient_link<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SymbolLink>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 /// x' = a·x + c·y + e, y' = b·x + d·y + f (canvas `setTransform` order).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Affine {
@@ -261,9 +279,10 @@ pub struct PathSpec {
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
-    /// A symbol instance's link (spec 66, V5); kept as written until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symbol: Option<serde_json::Value>,
+    /// A symbol instance's link (spec 66, V5): parts sharing `id` and
+    /// `instance` are one placed copy. A link that doesn't read is dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_link")]
+    pub symbol: Option<SymbolLink>,
     /// Unique within the drawing; `vectorTree` refers to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -556,7 +575,9 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
         }
         f
     });
-    PathSpec { subpaths, stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }), fill, ..spec.clone() }
+    // A symbol copy's placement moves with it.
+    let symbol = spec.symbol.clone().map(|l| SymbolLink { transform: m.then_after(&l.transform), ..l });
+    PathSpec { subpaths, stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }), fill, symbol, ..spec.clone() }
 }
 
 /// Every subpath as a closed contour (for selection, fill and masks).

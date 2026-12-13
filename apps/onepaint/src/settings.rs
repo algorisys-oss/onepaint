@@ -85,6 +85,9 @@ pub struct Settings {
     pub vector_style: onepaint_engine::vector::style::VectorStyle,
     /// Offset Path's distance, px (`happypaint:offset-distance`).
     pub offset_distance: f64,
+    /// Smart guides: vector shapes snap to each other
+    /// (`happypaint-smart-guides`).
+    pub smart_guides: bool,
     /// Brushes picked from the library, newest first, per tool (happypaint
     /// `happypaint-brush-recent`, v0.205.1).
     pub brush_recent: std::collections::BTreeMap<String, Vec<String>>,
@@ -135,6 +138,7 @@ impl Default for Settings {
             transform_ref: Default::default(),
             vector_style: Default::default(),
             offset_distance: 10.0,
+            smart_guides: true,
             brush_recent: Default::default(),
             brush_folded: Vec::new(),
             keybindings: Default::default(),

@@ -31,7 +31,10 @@ overlay, Esc or a click outside leaves), vector_rows.rs (Layers shape
 rows; chevron on a vector layer). ONEPAINT_VECTOR=isolate is the visual
 check. UI tests that double-click need with_step_dt(1/60) and a pause
 after earlier clicks (egui counts a triple click within 0.6 s).
-Next: V5 (smart guides, symbols, artboards).
+V5 smart guides done: crates/vector/snap.rs (smart-snap.ts port),
+app vsnap.rs (targets built on a drag's first move; Ctrl/⌘ off for a
+drag; settings.smart_guides, View ▸ Smart guides, Ctrl+U; Tokens
+smart_guide colour). Next: V5 symbols, then artboards.
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

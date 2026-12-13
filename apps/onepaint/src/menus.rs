@@ -28,7 +28,7 @@ cmds! {
     Undo, Redo, Cut, Copy, Paste, CopyToLayer, CutToLayer, FillForeground, FillBackground, Clear, Settings,
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
-    ShowGuides, Rulers, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
+    ShowGuides, Rulers, SmartGuides, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
     PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelHistory, WorkspacePaint, WorkspacePro, CopyReport,
     Record, Replay, Timelapse, ExportMp4, ExportGif, ExportPngZip,
     Zen, SideSliders, SlidersLeft, SlidersRight, SlidersTop, SlidersBottom, SlidersFloat, SlidersTools,
@@ -165,6 +165,7 @@ pub fn build(app: &App) -> Vec<Menu> {
         Header("Guides".into()),
         on(Cmd::ShowGuides, "Show guides", g.visible),
         Item(item(Cmd::Rulers, "Rulers").shortcut(key(app, Action::ToggleRulers)).checked(g.rulers)),
+        Item(item(Cmd::SmartGuides, "Smart guides").shortcut(key(app, Action::ToggleSmartGuides)).checked(app.settings.smart_guides)),
         Item(item(Cmd::EditGuides, "Edit guides").shortcut(key(app, Action::ToggleGuidesEdit)).checked(app.canvas.lines_editing)),
         Item(item(Cmd::Measure, "Measure").shortcut(key(app, Action::ToggleMeasure)).checked(app.canvas.measuring)),
         on(Cmd::SymmetryVertical, "Symmetry — vertical", g.symmetry.mode == onepaint_engine::SymmetryMode::Vertical),
@@ -515,6 +516,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
             exec(app, Command::SetGuides { guides: Box::new(g) });
         }
         Cmd::Rulers => toggle_rulers(app),
+        Cmd::SmartGuides => toggle_smart_guides(app, now),
         Cmd::EditGuides => toggle_guides_edit(app),
         Cmd::Measure => toggle_measure(app),
         Cmd::SymmetryVertical => set_symmetry(app, onepaint_engine::SymmetryMode::Vertical),
@@ -636,4 +638,11 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         }
         Cmd::CheckUpdates => app.updater.check(true),
     }
+}
+
+/// View ▸ Smart guides (Ctrl+U): vector shapes snap to each other.
+pub fn toggle_smart_guides(app: &mut App, now: f64) {
+    app.settings.smart_guides = !app.settings.smart_guides;
+    app.settings.save();
+    app.notify(if app.settings.smart_guides { "Smart guides on — shapes snap to each other" } else { "Smart guides off" }, now);
 }

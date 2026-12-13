@@ -1235,6 +1235,67 @@ fn shape_rows_in_layers_select_hide_rename_and_restack() {
 }
 
 #[test]
+fn smart_guides_snap_a_moved_shape_to_its_neighbour() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    let sq = |x: f64, y: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[x, y], [x + 100.0, y], [x + 100.0, y + 100.0], [x, y + 100.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.4, 0.8], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    // A at 300–400 (x), B further right at 600–700, both at y 300–400.
+    let specs = vec![sq(300.0, 300.0), sq(600.0, 700.0)];
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let left = |h: &Harness<'_, App>| h.state().session.paths(&id)[1].subpaths[0].anchors[0].x;
+    // Drag B left so its left edge lands 3 doc px from A's right edge (400):
+    // it snaps onto it.
+    let scale = h.state().canvas.view.scale;
+    let drag_by = |h: &mut Harness<'_, App>, dx: f64, m: egui::Modifiers| {
+        let from = at(h, [650.0, 750.0]);
+        let to = at(h, [650.0 + dx, 750.0]);
+        h.event(Event::PointerMoved(from));
+        h.step();
+        press(h, from, true, m);
+        for i in 1..=10 {
+            h.event_modifiers(Event::PointerMoved(from + (to - from) * (i as f32 / 10.0)), m);
+            h.step();
+        }
+        press(h, to, false, m);
+        h.run();
+    };
+    let want = 400.0 + 3.0;
+    drag_by(&mut h, want - 600.0, egui::Modifiers::NONE);
+    assert!((left(&h) - 400.0).abs() < 1e-6, "snapped to A's right edge: {} (scale {scale})", left(&h));
+    // Ctrl held: no snapping for that drag.
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    h.run();
+    drag_by(&mut h, want - 600.0, egui::Modifiers::COMMAND);
+    assert!((left(&h) - 400.0).abs() > 1.0, "Ctrl turns guides off: {}", left(&h));
+    // Ctrl+U turns them off for good.
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    key(&mut h, egui::Key::U, egui::Modifiers::COMMAND);
+    assert!(!h.state().settings.smart_guides);
+    drag_by(&mut h, want - 600.0, egui::Modifiers::NONE);
+    assert!((left(&h) - 400.0).abs() > 1.0, "smart guides off: {}", left(&h));
+    h.state_mut().settings.smart_guides = true;
+}
+
+#[test]
 fn shape_operations_build_combine_aim_and_offset() {
     use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
     use onepaint_engine::vector::{gradient, pathfinder::PathfinderOp, select};
@@ -1345,6 +1406,8 @@ fn select_shape_edits_the_shapes_of_a_vector_layer() {
     use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
     let mut h = harness();
     h.run();
+    // Exact distances below: no smart guides (they have their own test).
+    h.state_mut().settings.smart_guides = false;
     let at = |h: &Harness<'_, App>, d: [f64; 2]| {
         let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
         let s = v.doc_to_screen(d);

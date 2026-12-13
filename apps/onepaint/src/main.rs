@@ -70,6 +70,7 @@ mod update_ui;
 mod vector_rows;
 mod vops;
 mod vselect;
+mod vsnap;
 
 use canvas::Canvas;
 use egui::{Key, KeyboardShortcut, Modifiers};
@@ -1554,6 +1555,9 @@ impl App {
             if on(Action::TogglePerspectiveEdit) && self.session.guides().perspective.enabled {
                 self.canvas.persp_editing = !self.canvas.persp_editing;
             }
+            if on(Action::ToggleSmartGuides) {
+                menus::toggle_smart_guides(self, now);
+            }
             if on(Action::ToggleRulers) {
                 menus::toggle_rulers(self);
             }
@@ -1759,6 +1763,7 @@ impl eframe::App for App {
         }
         self.canvas.pen_curve = self.settings.pen_curve;
         self.canvas.vector.style = self.settings.vector_style.sane();
+        self.canvas.vector.smart = self.settings.smart_guides;
         self.canvas.vector.sync(&self.session);
         self.canvas.cursor = canvas::CursorPrefs {
             style: self.settings.brush_cursor,

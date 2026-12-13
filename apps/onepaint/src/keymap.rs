@@ -103,6 +103,7 @@ actions! {
     ToggleSymmetryMoveAxis = "toggle-symmetry-move-axis", "Move symmetry axis", View, ["shift+y"];
     TogglePerspectiveEdit = "toggle-perspective-edit", "Edit perspective points", View, ["shift+p"];
     ToggleRulers = "toggle-rulers", "Rulers on/off", View, ["shift+r"];
+    ToggleSmartGuides = "toggle-smart-guides", "Smart guides (snap shapes to each other)", View, ["ctrl+u"];
     ToggleGuidesEdit = "toggle-guides-edit", "Edit guides (draw / move / angle)", View, ["shift+g"];
     ToggleMeasure = "toggle-measure", "Measure (distance & angle)", View, ["shift+d"];
     RotateReset = "rotate-reset", "Reset canvas rotation", View, ["5"];

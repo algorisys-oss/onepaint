@@ -1,7 +1,7 @@
 # Spec 66: the vector subsystem (happypaint v0.218.0–v0.241.17)
 
-Status: V1–V4 done (2026-12-13). V5 (smart guides, symbols, artboards) is
-next.
+Status: V1–V4 done (2026-12-13); V5 smart guides done, symbols and
+artboards next.
 
 happypaint grew an Illustrator-style vector layer on top of the Pen tool's
 path layers. onepaint already has the Pen tool, path layers

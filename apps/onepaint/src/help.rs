@@ -141,6 +141,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Path ▾",
                 "Group and ungroup, clipping masks, compound paths; Offset Path… makes a new shape outside (or inside) each one; Outline Stroke turns strokes into filled shapes",
             ),
+            (
+                "Smart guides (Ctrl+U)",
+                "Moved, resized and turned shapes, dragged points and new shapes line up with the other shapes and the page (pink lines, equal gaps); Ctrl/⌘ while dragging turns them off for that drag",
+            ),
             ("Double-click a grouped shape", "Work inside its group (isolation): select and move its shapes one by one; Esc leaves"),
             ("Ctrl+7 / Ctrl+Alt+7", "Make / release a clipping mask: the topmost selected shape clips the rest"),
             ("Ctrl+8 / Ctrl+Alt+Shift+8", "Make / release a compound path: one shape, overlaps cut out as holes"),

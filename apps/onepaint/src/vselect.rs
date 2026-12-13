@@ -65,6 +65,16 @@ pub struct VectorState {
     pub aiming: bool,
     /// Inside a group (double-click one; Esc leaves).
     pub isolation: Option<Isolation>,
+    /// Smart guides are on (View ▸ Smart guides).
+    pub smart: bool,
+    /// This drag snaps (smart guides on, Ctrl/⌘ not held).
+    pub snap_on: bool,
+    /// The view scale at the press (the snap distance is in screen px).
+    pub snap_scale: f64,
+    /// What this drag snaps to, built on its first move.
+    pub targets: Option<crate::vsnap::Targets>,
+    /// What the last snap lined up with, drawn while dragging.
+    pub hint: onepaint_engine::vector::snap::SnapHint,
     /// Shape Builder is on for the selection.
     pub building: bool,
     /// The pointer over the canvas, doc px (Shape Builder's hover).
@@ -245,6 +255,10 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
         vs.clear();
         vs.layer = Some(id.clone());
     }
+    vs.snap_on = vs.smart && !m.command;
+    vs.snap_scale = scale;
+    vs.targets = None;
+    vs.hint = Default::default();
     let specs = session.paths(&id);
     let t = session.vector_tree(&id);
     let editable = session.is_editable_vector_layer(&id);
@@ -360,7 +374,8 @@ pub fn drag(
                 return;
             }
             *live = true;
-            let m = translate(d[0] - grab[0], d[1] - grab[1]);
+            let (dx, dy) = crate::vsnap::snap_move(vs, session, base, d[0] - grab[0], d[1] - grab[1]);
+            let m = translate(dx, dy);
             let specs = if *copy {
                 let copies = vs.sel.iter().filter_map(|&i| base.get(i)).map(|s| PathSpec { id: None, ..affine(s, &m) });
                 base.iter().cloned().chain(copies).collect()
@@ -370,38 +385,54 @@ pub fn drag(
             commit(session, &id, specs, true);
         }
         VDrag::Scale { handle, base, bx } => {
+            let sel = vs.sel.clone();
+            let d = crate::vsnap::snap_point(vs, session, d, crate::vsnap::handle_sides(*handle), &sel);
             let m = select::scale_map(*bx, *handle, d, m.alt, m.shift);
             commit(session, &id, map_selected(base, &vs.sel, &m), true);
         }
         VDrag::Rotate { start, base, bx, angle } => {
-            let (map, a) = select::rotate_map(*bx, *start, d, m.shift);
+            let (mut map, mut a) = select::rotate_map(*bx, *start, d, m.shift);
+            // Shift's 15° steps win over lining up with an edge.
+            if !m.shift
+                && let Some(snapped) = crate::vsnap::snap_turn(vs, session, base, a)
+            {
+                a = snapped;
+                map = select::rotate_about(*bx, a);
+            } else {
+                vs.hint = Default::default();
+            }
             *angle = a;
             commit(session, &id, map_selected(base, &vs.sel, &map), true);
         }
         VDrag::Node { hit, index, base } => {
             let Some(spec) = base.get(*index) else { return };
+            let d = if m.shift { d } else { crate::vsnap::snap_point(vs, session, d, (true, true), &[*index]) };
             let mut all = base.clone();
             all[*index] = select::drag_node(spec, *hit, d, m.shift, m.alt);
             commit(session, &id, all, true);
         }
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
-        VDrag::NewShape { start, base, live, has } => match new_shape(*start, d) {
-            Some(spec) => {
-                (*live, *has) = (true, true);
-                commit(session, &id, base.iter().cloned().chain([spec]).collect(), true);
+        VDrag::NewShape { start, base, live, has } => {
+            match new_shape(*start, crate::vsnap::snap_point(vs, session, d, (true, true), &[])) {
+                Some(spec) => {
+                    (*live, *has) = (true, true);
+                    commit(session, &id, base.iter().cloned().chain([spec]).collect(), true);
+                }
+                None if *has => {
+                    *has = false;
+                    commit(session, &id, base.clone(), true);
+                }
+                None => {}
             }
-            None if *has => {
-                *has = false;
-                commit(session, &id, base.clone(), true);
-            }
-            None => {}
-        },
+        }
     }
 }
 
 /// Ends a drag; returns a notice to show (entering a group).
 pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, time: f64) -> Option<String> {
     let id = session.active().to_string();
+    vs.targets = None;
+    vs.hint = Default::default();
     match vd {
         VDrag::Move { live: true, copy: true, base, .. } => {
             // Select the copies: give them ids now, then find them.
@@ -769,6 +800,10 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
     }
     if let Some(iso) = vs.isolation.as_ref().filter(|_| vs.layer.as_deref() == Some(id.as_str())) {
         isolation_frame(painter, &t, iso, session, &specs, scale, &to);
+    }
+    if !matches!(vd, VDrag::Idle) && !vs.hint.is_empty() {
+        let doc = [f64::from(session.doc().width), f64::from(session.doc().height)];
+        crate::vsnap::overlay(painter, &t, &vs.hint, doc, &to);
     }
     if vs.layer.as_deref() != Some(id.as_str()) || vs.sel.is_empty() {
         return;

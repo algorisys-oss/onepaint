@@ -48,6 +48,9 @@ pub struct Tokens {
     pub danger: Color32,
     pub success: Color32,
     pub warning: Color32,
+    /// Smart guides on the canvas (happypaint `#ff3ea5`): one colour in
+    /// both themes, since it sits over artwork, not chrome.
+    pub smart_guide: Color32,
     pub shadow: Color32,
     pub checker_a: Color32,
     pub checker_b: Color32,
@@ -79,6 +82,7 @@ impl Tokens {
                 danger: Color32::from_rgb(0xe5, 0x48, 0x4d),
                 success: Color32::from_rgb(0x3e, 0xc4, 0x6d),
                 warning: Color32::from_rgb(0xe0, 0xa2, 0x3c),
+                smart_guide: Color32::from_rgb(0xff, 0x3e, 0xa5),
                 shadow: Color32::from_black_alpha(115),
                 checker_a: Color32::from_rgb(0x3a, 0x3a, 0x3a),
                 checker_b: Color32::from_rgb(0x44, 0x44, 0x44),
@@ -106,6 +110,7 @@ impl Tokens {
                 danger: Color32::from_rgb(0xd2, 0x3b, 0x3b),
                 success: Color32::from_rgb(0x2e, 0xa8, 0x5a),
                 warning: Color32::from_rgb(0xc0, 0x7d, 0x18),
+                smart_guide: Color32::from_rgb(0xff, 0x3e, 0xa5),
                 shadow: Color32::from_black_alpha(46),
                 checker_a: Color32::from_rgb(0xc8, 0xc8, 0xcc),
                 checker_b: Color32::from_rgb(0xe2, 0xe2, 0xe6),
