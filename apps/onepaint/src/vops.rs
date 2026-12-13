@@ -1,0 +1,525 @@
+//! Select Shape's shape operations (spec 66 V3; happypaint
+//! `paint-canvas.tsx` 5634-5905, `toolbar.tsx` 2405-2490): the Fill picker
+//! and on-canvas gradient aiming, Pathfinder, Shape Builder, Offset Path
+//! and Outline Stroke. Each is one undo step; the results are selected.
+
+use crate::App;
+use crate::ask::{Ask, AskFor};
+use crate::vselect::{VDrag, VectorState, active_editable, commit, indices_of, with_ids};
+use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
+use onepaint_engine::vector::gradient::{self, FillKind};
+use onepaint_engine::vector::offset;
+use onepaint_engine::vector::pathfinder::{self, DIVIDE_MAX, PathfinderOp, ShapeFace};
+use onepaint_engine::vector::select;
+use onepaint_engine::{Command, Session};
+use onepaint_stroke::bezier::{Gradient, PathSpec, Pt, flatten_subpath};
+use onepaint_ui_kit::{Tokens, icons};
+use std::collections::HashSet;
+
+/// Which end of a gradient a drag moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AimEnd {
+    Start,
+    End,
+}
+
+/// A new aim starts after this much pointer travel, screen px.
+const AIM_SLOP: f32 = 3.0;
+/// Offset Path's largest distance, px.
+const OFFSET_MAX: f64 = 1000.0;
+
+fn gradient_of(spec: &PathSpec) -> Option<&Gradient> {
+    spec.fill.as_ref().and_then(|f| f.gradient.as_ref())
+}
+
+/// One shape is selected and it has a gradient fill.
+pub fn can_aim(vs: &VectorState, session: &Session) -> bool {
+    let specs = session.paths(session.active());
+    vs.sel.len() == 1 && vs.sel.first().and_then(|&i| specs.get(i)).and_then(gradient_of).is_some()
+}
+
+/// Keep Shape Builder's pieces in step with the selection's geometry.
+pub fn refresh_faces(vs: &mut VectorState, session: &Session) {
+    if !vs.building {
+        vs.faces = None;
+        return;
+    }
+    let specs = session.paths(session.active());
+    let picked: Vec<&PathSpec> = vs.sel.iter().filter_map(|&i| specs.get(i)).collect();
+    let key = serde_json::to_string(&picked.iter().map(|s| (&s.subpaths, s.fill_rule)).collect::<Vec<_>>()).unwrap_or_default();
+    if vs.faces.as_ref().is_some_and(|(k, _)| *k == key) {
+        return;
+    }
+    let owned: Vec<PathSpec> = picked.into_iter().cloned().collect();
+    vs.faces = Some((key, pathfinder::shape_faces(&owned).unwrap_or_default()));
+}
+
+fn faces(vs: &VectorState) -> &[ShapeFace] {
+    vs.faces.as_ref().map_or(&[], |(_, f)| f.as_slice())
+}
+
+/// The piece under `d`: the last one holding it.
+fn face_at(faces: &[ShapeFace], d: Pt) -> Option<usize> {
+    faces.iter().rposition(|f| pathfinder::point_in_region(&f.region, d[0], d[1]))
+}
+
+fn dist(a: Pt, b: Pt) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// A press while aiming or building; `None` lets Select Shape have it.
+pub fn press(vs: &mut VectorState, session: &Session, specs: &[PathSpec], d: Pt, p: Pos2, m: Modifiers, r: f64) -> Option<VDrag> {
+    let _ = session;
+    if vs.aiming {
+        let &index = vs.sel.first()?;
+        let g = gradient_of(specs.get(index)?)?;
+        let (a, b) = gradient::gradient_handles(g);
+        let base = specs.to_vec();
+        let (end, fixed) = if dist(d, b) <= r {
+            (Some(AimEnd::End), a)
+        } else if dist(d, a) <= r {
+            (Some(AimEnd::Start), b)
+        } else {
+            (None, d)
+        };
+        return Some(VDrag::Aim { index, base, end, fixed, press: p, live: false });
+    }
+    if vs.building {
+        let picked = face_at(faces(vs), d).into_iter().collect();
+        return Some(VDrag::Build { picked, remove: m.alt });
+    }
+    None
+}
+
+pub fn drag(vd: &mut VDrag, vs: &VectorState, session: &mut Session, d: Pt, p: Pos2, m: Modifiers) {
+    let id = session.active().to_string();
+    match vd {
+        VDrag::Aim { index, base, end, fixed, press, live } => {
+            if end.is_none() && !*live && p.distance(*press) < AIM_SLOP {
+                return;
+            }
+            *live = true;
+            let v = [d[0] - fixed[0], d[1] - fixed[1]];
+            let v = if m.shift { gradient::snap_45(v) } else { v };
+            let moving = [fixed[0] + v[0], fixed[1] + v[1]];
+            let (start, stop) = if *end == Some(AimEnd::Start) { (moving, *fixed) } else { (*fixed, moving) };
+            let Some(spec) = base.get(*index) else { return };
+            let mut all = base.clone();
+            all[*index] = gradient::aim_spec_gradient(spec, start, stop);
+            commit(session, &id, all, true);
+        }
+        VDrag::Build { picked, .. } => {
+            if let Some(k) = face_at(faces(vs), d)
+                && !picked.contains(&k)
+            {
+                picked.push(k);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session) {
+    match vd {
+        VDrag::Aim { live: true, .. } => {
+            let _ = session.execute(Command::SealHistory);
+        }
+        // A click without a drag: off the handles it ends aiming.
+        VDrag::Aim { end: None, .. } => vs.aiming = false,
+        VDrag::Build { picked, remove } if !picked.is_empty() => build(vs, session, &picked, remove),
+        _ => {}
+    }
+}
+
+/// Shape Builder's release: merge (or delete) the picked pieces.
+fn build(vs: &mut VectorState, session: &mut Session, picked: &[usize], remove: bool) {
+    let id = session.active().to_string();
+    let specs = session.paths(&id);
+    let sel = vs.sel.clone();
+    let chosen: Vec<PathSpec> = sel.iter().filter_map(|&i| specs.get(i).cloned()).collect();
+    let (out, _) = pathfinder::build_shapes(&chosen, faces(vs), picked, remove);
+    vs.faces = None;
+    if out.is_empty() {
+        let rest = specs.into_iter().enumerate().filter(|(i, _)| !sel.contains(i)).map(|(_, s)| s).collect();
+        commit(session, &id, rest, false);
+        vs.sel.clear();
+        vs.building = false;
+        return;
+    }
+    let (next, added) = select::replace_objects(&specs, &sel, &out, true);
+    if commit_select(session, vs, &id, next, &added) < 2 {
+        vs.building = false;
+    }
+}
+
+// ── Commands ────────────────────────────────────────────────────────────
+
+/// The active vector layer, or a notice saying why there is none to edit.
+fn editable_or_say(app: &mut App, now: f64) -> Option<String> {
+    let id = active_editable(app);
+    if id.is_none() && app.session.is_path_layer(app.session.active()) {
+        app.notify("Layer is locked", now);
+    }
+    id
+}
+
+fn swatches(app: &App) -> ([f32; 3], [f32; 3]) {
+    let (c, b) = (app.session.color(), app.canvas.options.background);
+    ([c.r, c.g, c.b], [b.r, b.g, b.b])
+}
+
+/// The Fill picker: a new gradient runs foreground → background.
+pub fn set_fill_kind(app: &mut App, kind: FillKind) {
+    let Some(id) = active_editable(app) else { return };
+    let (from, to) = swatches(app);
+    let sel = app.canvas.vector.sel.clone();
+    let specs = app.session.paths(&id);
+    let next: Vec<PathSpec> = specs
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if sel.contains(&i) { gradient::with_fill_kind(s, kind, from, to) } else { s.clone() })
+        .collect();
+    if next != specs {
+        commit(&mut app.session, &id, next, false);
+    }
+    if matches!(kind, FillKind::None | FillKind::Solid) {
+        app.canvas.vector.aiming = false;
+    }
+}
+
+pub fn toggle_aim(app: &mut App, now: f64) {
+    let vs = &mut app.canvas.vector;
+    if vs.aiming {
+        vs.aiming = false;
+    } else if can_aim(vs, &app.session) {
+        (vs.aiming, vs.building, vs.nodes) = (true, false, false);
+    } else {
+        app.notify("Select one shape with a gradient fill to aim it", now);
+    }
+}
+
+pub fn toggle_builder(app: &mut App, now: f64) {
+    if app.canvas.vector.building {
+        app.canvas.vector.building = false;
+        return;
+    }
+    if app.canvas.vector.sel.len() < 2 {
+        app.notify("Select two or more shapes (Shift+click) for Shape Builder", now);
+        return;
+    }
+    if editable_or_say(app, now).is_none() {
+        return;
+    }
+    if app.canvas.vector.sel.len() > DIVIDE_MAX {
+        app.notify(format!("Shape Builder takes up to {DIVIDE_MAX} shapes at a time"), now);
+        return;
+    }
+    let vs = &mut app.canvas.vector;
+    (vs.building, vs.aiming, vs.nodes) = (true, false, false);
+}
+
+/// Swap the selection for `added` (at the front, or the back for Minus
+/// Front) and select the new shapes.
+fn replace_selection(app: &mut App, id: &str, added: &[PathSpec], front: bool) {
+    let specs = app.session.paths(id);
+    let (next, fresh) = select::replace_objects(&specs, &app.canvas.vector.sel, added, front);
+    commit_and_select(app, id, next, fresh);
+}
+
+pub fn run_pathfinder(app: &mut App, op: PathfinderOp, now: f64) {
+    if app.canvas.vector.sel.len() < 2 {
+        app.notify("Select two or more shapes (Shift+click) for Pathfinder", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let picked: Vec<PathSpec> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).cloned()).collect();
+    let r = pathfinder::pathfinder(&picked, op);
+    if r.too_many {
+        app.notify(format!("Divide takes up to {DIVIDE_MAX} shapes at a time"), now);
+        return;
+    }
+    if r.specs.is_empty() {
+        let msg = if op == PathfinderOp::Intersect {
+            "These shapes do not overlap — nothing to keep"
+        } else {
+            "Nothing would be left — nothing was changed"
+        };
+        app.notify(msg, now);
+        return;
+    }
+    replace_selection(app, &id, &r.specs, op != PathfinderOp::Subtract);
+}
+
+/// Offset Path: a new shape `d` px outside each selected one (behind it),
+/// or inside (in front of it); the originals stay.
+pub fn offset_path(app: &mut App, d: f64, now: f64) {
+    if app.canvas.vector.sel.is_empty() {
+        app.notify("Select shapes to offset", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let sel = app.canvas.vector.sel.clone();
+    let mut out = Vec::with_capacity(specs.len() + sel.len());
+    let mut added = Vec::new();
+    for (i, s) in specs.iter().enumerate() {
+        let made = if sel.contains(&i) { offset::offset_spec(s, d) } else { None };
+        if let Some(m) = made.clone().filter(|_| d > 0.0) {
+            added.push(out.len());
+            out.push(m);
+        }
+        out.push(s.clone());
+        if let Some(m) = made.filter(|_| d < 0.0) {
+            added.push(out.len());
+            out.push(m);
+        }
+    }
+    if added.is_empty() {
+        app.notify(if d < 0.0 { "Nothing is left that far inside" } else { "Nothing to offset" }, now);
+        return;
+    }
+    commit_and_select(app, &id, out, added);
+}
+
+/// Outline Stroke: each selected shape's stroke becomes a filled shape
+/// (its fill, if any, stays as a shape of its own).
+pub fn outline_stroke(app: &mut App, now: f64) {
+    if app.canvas.vector.sel.is_empty() {
+        app.notify("Select stroked shapes to outline", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let sel = app.canvas.vector.sel.clone();
+    let (mut out, mut added, mut changed) = (Vec::new(), Vec::new(), false);
+    for (i, s) in specs.iter().enumerate() {
+        if !sel.contains(&i) {
+            out.push(s.clone());
+            continue;
+        }
+        let made = offset::outline_stroke_specs(s);
+        if made.is_empty() {
+            added.push(out.len());
+            out.push(s.clone());
+            continue;
+        }
+        changed = true;
+        for m in made {
+            added.push(out.len());
+            out.push(m);
+        }
+    }
+    if !changed {
+        app.notify("No stroke to outline", now);
+        return;
+    }
+    commit_and_select(app, &id, out, added);
+}
+
+fn commit_and_select(app: &mut App, id: &str, out: Vec<PathSpec>, added: Vec<usize>) {
+    commit_select(&mut app.session, &mut app.canvas.vector, id, out, &added);
+}
+
+/// Commit `out` and select its `added` items, found again by id (a grouped
+/// layer re-sorts its list into tree order).
+fn commit_select(session: &mut Session, vs: &mut VectorState, id: &str, out: Vec<PathSpec>, added: &[usize]) -> usize {
+    let out = with_ids(out);
+    let ids: HashSet<String> = added.iter().filter_map(|&i| out.get(i).and_then(|s| s.id.clone())).collect();
+    commit(session, id, out, false);
+    let sel = indices_of(session, id, &ids);
+    (vs.aiming, vs.nodes) = (false, false);
+    let n = sel.len();
+    vs.select(id, sel);
+    n
+}
+
+/// A typed offset: finite, not 0, at most ±1000 px.
+pub fn parse_offset(text: &str) -> Option<f64> {
+    let d: f64 = text.trim().parse().ok()?;
+    (d.is_finite() && d != 0.0 && d.abs() <= OFFSET_MAX).then_some(d)
+}
+
+pub fn ask_offset(app: &mut App) {
+    let d = app.settings.offset_distance;
+    let d = if d.is_finite() && d != 0.0 { d.clamp(-OFFSET_MAX, OFFSET_MAX) } else { 10.0 };
+    app.ask = Some(Ask {
+        title: "Offset Path".into(),
+        message: Some(
+            "Offset (px) — negative goes inside. A new shape, this far outside each selected shape (inside, if negative), with round corners. The originals stay."
+                .into(),
+        ),
+        confirm: "Offset".into(),
+        danger: false,
+        text: Some(format!("{d}")),
+        what: AskFor::OffsetPath,
+    });
+}
+
+// ── The bar ─────────────────────────────────────────────────────────────
+
+/// Fill on/off, the Fill kind, and Aim for one gradient-filled shape.
+pub fn fill_picker(app: &mut App, ui: &mut Ui) {
+    use onepaint_ui_kit::inline::dropdown;
+    let now = ui.input(|i| i.time);
+    if icons::button(ui, "paint-bucket", 26.0, false, "Fill on / off for the selection (a new fill takes the Fill from swatch)").clicked() {
+        crate::vselect::toggle_fill(app);
+    }
+    let specs = app.session.paths(app.session.active());
+    let kind = app.canvas.vector.sel.first().and_then(|&i| specs.get(i)).map_or(FillKind::None, gradient::fill_kind_of);
+    let kinds = [FillKind::None, FillKind::Solid, FillKind::Linear, FillKind::Radial];
+    let at = kinds.iter().position(|k| *k == kind).unwrap_or(0);
+    if let Some(i) = dropdown(ui, "Fill", &["Fill: None", "Fill: Solid", "Fill: Linear", "Fill: Radial"], at, false) {
+        set_fill_kind(app, kinds[i]);
+    }
+    if app.canvas.vector.sel.len() == 1
+        && matches!(kind, FillKind::Linear | FillKind::Radial)
+        && icons::button(
+            ui,
+            "blend",
+            26.0,
+            app.canvas.vector.aiming,
+            "Aim the gradient: drag on the canvas from where it starts to where it ends, or drag its ends (circle = start, square = end); Shift snaps to 45°; Esc or a click to finish",
+        )
+        .clicked()
+    {
+        toggle_aim(app, now);
+    }
+}
+
+/// Pathfinder (two or more shapes) and Path ▾ (Offset Path…, Outline
+/// Stroke).
+pub fn shape_ops(app: &mut App, ui: &mut Ui) {
+    use onepaint_ui_kit::inline::menu_dropdown;
+    let now = ui.input(|i| i.time);
+    if app.canvas.vector.sel.len() > 1 {
+        let names = ["Unite", "Minus Front", "Intersect", "Exclude", "Divide", "Shape Builder (Shift+M)"];
+        let shown = if app.canvas.vector.building { "Shape Builder" } else { "Pathfinder" };
+        match menu_dropdown(ui, shown, &names, None) {
+            Some(5) => toggle_builder(app, now),
+            Some(i) => {
+                let ops =
+                    [PathfinderOp::Union, PathfinderOp::Subtract, PathfinderOp::Intersect, PathfinderOp::Exclude, PathfinderOp::Divide];
+                if let Some(&op) = ops.get(i) {
+                    app.canvas.vector.building = false;
+                    run_pathfinder(app, op, now);
+                }
+            }
+            None => {}
+        }
+    }
+    match menu_dropdown(ui, "Path", &["Offset Path…", "Outline Stroke"], None) {
+        Some(0) => ask_offset(app),
+        Some(1) => outline_stroke(app, now),
+        _ => {}
+    }
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────
+
+fn outline(painter: &egui::Painter, spec: &PathSpec, scale: f64, stroke: Stroke, to: &impl Fn(Pt) -> Pos2) {
+    for sub in &spec.subpaths {
+        let mut pts: Vec<Pos2> = flatten_subpath(sub, 1.0 / scale.max(1e-3)).into_iter().map(to).collect();
+        if sub.closed
+            && let Some(f) = pts.first().copied()
+        {
+            pts.push(f);
+        }
+        painter.add(egui::Shape::line(pts, stroke));
+    }
+}
+
+fn colour(c: [f32; 3]) -> Color32 {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgb(b(c[0]), b(c[1]), b(c[2]))
+}
+
+/// Fill rings (even-odd) with screen-space scanline spans: egui fills only
+/// convex polygons, and pieces are not.
+fn fill_rings(painter: &egui::Painter, rings: &[Vec<Pos2>], color: Color32) {
+    let ys = rings.iter().flatten().map(|p| p.y);
+    let (y0, y1) = ys.fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), y| (a.min(y), b.max(y)));
+    if !y0.is_finite() || y1 - y0 > 4096.0 {
+        return;
+    }
+    let mut y = y0.floor();
+    let mut xs: Vec<f32> = Vec::new();
+    while y < y1 {
+        let cy = y + 0.5;
+        xs.clear();
+        for ring in rings {
+            let n = ring.len();
+            for i in 0..n {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                if (a.y > cy) != (b.y > cy) {
+                    xs.push(a.x + (cy - a.y) / (b.y - a.y) * (b.x - a.x));
+                }
+            }
+        }
+        xs.sort_by(f32::total_cmp);
+        for pair in xs.as_chunks::<2>().0 {
+            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(pair[0], y), egui::pos2(pair[1], y + 1.0)), 0.0, color);
+        }
+        y += 1.0;
+    }
+}
+
+/// The aiming gadget, or Shape Builder's pieces.
+pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, specs: &[PathSpec], scale: f64, to: &impl Fn(Pt) -> Pos2) {
+    let painter = ui.painter();
+    let t = Tokens::get(ui.ctx());
+    let edge = Stroke::new(1.5, t.accent);
+    if vs.aiming {
+        let Some(spec) = vs.sel.first().and_then(|&i| specs.get(i)) else { return };
+        outline(painter, spec, scale, Stroke::new(1.0, t.accent), to);
+        let Some(g) = gradient_of(spec) else { return };
+        let (a, b) = gradient::gradient_handles(g);
+        let (pa, pb) = (to(a), to(b));
+        painter.line_segment([pa, pb], Stroke::new(3.0, Color32::from_black_alpha(128)));
+        painter.line_segment([pa, pb], Stroke::new(1.0, Color32::WHITE));
+        let first = g.stops.first().map_or(Color32::BLACK, |s| colour(s.color));
+        let last = g.stops.last().map_or(Color32::WHITE, |s| colour(s.color));
+        painter.circle(pa, 6.0, first, edge);
+        painter.rect(egui::Rect::from_center_size(pb, vec2(11.0, 11.0)), 0.0, last, edge, egui::StrokeKind::Middle);
+        return;
+    }
+    let all = faces(vs);
+    let screen = |f: &ShapeFace| -> Vec<Vec<Pos2>> { f.region.iter().flatten().map(|r| r.iter().map(|&p| to(p)).collect()).collect() };
+    for f in all {
+        for mut ring in screen(f) {
+            if let Some(&p) = ring.first() {
+                ring.push(p);
+            }
+            painter.add(egui::Shape::dashed_line(&ring, Stroke::new(1.0, t.accent.gamma_multiply(0.9)), 3.0, 3.0));
+        }
+    }
+    let alt = ui.input(|i| i.modifiers.alt);
+    let (lit, remove): (Vec<usize>, bool) = match vd {
+        VDrag::Build { picked, remove } => (picked.clone(), *remove),
+        _ => (vs.hover.and_then(|h| face_at(all, h)).into_iter().collect(), alt),
+    };
+    let fill = if remove { t.danger.gamma_multiply(0.55) } else { t.accent.gamma_multiply(0.5) };
+    for &k in &lit {
+        let Some(f) = all.get(k) else { continue };
+        let rings = screen(f);
+        fill_rings(painter, &rings, fill);
+        for mut ring in rings {
+            if let Some(&p) = ring.first() {
+                ring.push(p);
+            }
+            painter.add(egui::Shape::line(ring.clone(), Stroke::new(3.0, Color32::from_black_alpha(128))));
+            painter.add(egui::Shape::line(ring, Stroke::new(1.5, Color32::WHITE)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn offsets_are_finite_non_zero_and_bounded() {
+        assert_eq!(super::parse_offset(" -12.5 "), Some(-12.5));
+        assert_eq!(super::parse_offset("0"), None);
+        assert_eq!(super::parse_offset("1001"), None);
+        assert_eq!(super::parse_offset("ten"), None);
+    }
+}

@@ -124,17 +124,33 @@ pub fn dropdown(ui: &mut Ui, label: &str, options: &[&str], selected: usize, sho
 
 /// [`dropdown`] showing `shown` (a readout, like a zoom menu's percent).
 pub fn dropdown_shown(ui: &mut Ui, label: &str, shown: &str, options: &[&str], selected: Option<usize>, show_label: bool) -> Option<usize> {
+    dropdown_impl(ui, label, shown, options, selected, show_label, false)
+}
+
+/// A compact button sized to `shown` (Arrange, Path ▾, Fill FG): the list
+/// opens as wide as its longest item, `selected` marked.
+pub fn menu_dropdown(ui: &mut Ui, shown: &str, options: &[&str], selected: Option<usize>) -> Option<usize> {
+    dropdown_impl(ui, shown, shown, options, selected, false, true)
+}
+
+fn dropdown_impl(
+    ui: &mut Ui,
+    label: &str,
+    shown: &str,
+    options: &[&str],
+    selected: Option<usize>,
+    show_label: bool,
+    compact: bool,
+) -> Option<usize> {
     let t = Tokens::get(ui.ctx());
     if show_label {
         ui.label(egui::RichText::new(label).font(theme::medium(12.0)).color(t.fg_muted));
     }
     let current = shown;
-    let widest = options
-        .iter()
-        .chain(std::iter::once(&shown))
-        .map(|o| ui.painter().layout_no_wrap(o.to_string(), theme::medium(12.0), t.fg).size().x)
-        .fold(0.0, f32::max);
-    let (rect, resp) = ui.allocate_exact_size(vec2(widest + 34.0, 24.0), Sense::click());
+    let measure = |o: &str| ui.painter().layout_no_wrap(o.to_string(), theme::medium(12.0), t.fg).size().x;
+    let widest = options.iter().chain(std::iter::once(&shown)).map(|o| measure(o)).fold(0.0, f32::max);
+    let button = if compact { measure(shown) } else { widest };
+    let (rect, resp) = ui.allocate_exact_size(vec2(button + 34.0, 24.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label));
     let id = resp.id.with("open");
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
@@ -207,6 +223,30 @@ mod tests {
             label = Some(c);
         }
         (label.unwrap_or(egui::Color32::TRANSPARENT), Tokens::get(&ctx), v)
+    }
+
+    #[test]
+    fn a_menu_dropdown_is_as_wide_as_its_label_in_both_themes() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light] {
+            let ctx = egui::Context::default();
+            theme::install_fonts(&ctx);
+            theme::apply(&ctx, kind);
+            let (mut menu_w, mut wide_w) = (0.0, 0.0);
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let opts = ["Bring to front", "Send to back"];
+                let a = ui.horizontal(|ui| menu_dropdown(ui, "Arrange", &opts, None)).response.rect.width();
+                let b = ui.horizontal(|ui| dropdown_shown(ui, "Arrange", "Arrange", &opts, None, false)).response.rect.width();
+                (menu_w, wide_w) = (a, b);
+            });
+            full.textures_delta.clear();
+            assert!(menu_w < wide_w, "{kind:?}: {menu_w} vs {wide_w}");
+            let t = Tokens::get(&ctx);
+            let text = full.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(x) if x.galley.text() == "Arrange" => Some(x.fallback_color),
+                _ => None,
+            });
+            assert_eq!(text, Some(t.fg), "{kind:?}");
+        }
     }
 
     #[test]

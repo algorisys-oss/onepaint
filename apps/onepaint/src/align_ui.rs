@@ -72,7 +72,10 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     let using_active = app.layer_picks.is_empty();
     let picks = if using_active { vec![app.session.active().to_string()] } else { app.layer_picks.clone() };
     let subjects = app.session.transformable_ids(&picks);
-    let count = subjects.len();
+    // Select Shape with shapes picked: the panel aligns those shapes by
+    // their outlines (happypaint align-panel.tsx:214).
+    let shapes = shape_subjects(app);
+    let count = shapes.as_ref().map_or(subjects.len(), Vec::len);
     transform_section(app, ui);
     widgets::hairline(ui);
     let mut op = None;
@@ -148,7 +151,9 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             app.align_to_selection = i == 1;
         }
     });
-    let hint = if count == 0 {
+    let hint = if shapes.is_some() {
+        format!("{count} shape{} selected (Select Shape) · aligned by their outlines", if count == 1 { "" } else { "s" })
+    } else if count == 0 {
         "Choose a visible, unlocked layer in the Layers panel to align it.".to_string()
     } else if using_active {
         "Aligning the current layer. To align several, Ctrl/⌘- or Shift-click their rows.".to_string()
@@ -157,8 +162,74 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     };
     ui.label(RichText::new(hint).font(theme::medium(10.5)).color(t.fg_faint));
     if let Some(op) = op {
-        run(app, ui, op, &subjects);
+        match shapes {
+            Some(sel) => run_shapes(app, ui, op, &sel),
+            None => run(app, ui, op, &subjects),
+        }
     }
+}
+
+/// The picked shapes when Select Shape is on an editable vector layer.
+fn shape_subjects(app: &App) -> Option<Vec<usize>> {
+    let sel = &app.canvas.vector.sel;
+    (app.session.tool() == Tool::SelectShape && !sel.is_empty() && app.session.is_editable_vector_layer(app.session.active()))
+        .then(|| sel.clone())
+}
+
+/// Align or space the picked shapes by their geometry boxes (stroke width
+/// ignored); one undo step.
+fn run_shapes(app: &mut App, ui: &Ui, op: Op, sel: &[usize]) {
+    use onepaint_engine::vector::select;
+    let now = ui.input(|i| i.time);
+    let id = app.session.active().to_string();
+    let specs = app.session.paths(&id);
+    let boxes: Vec<[f64; 4]> = sel.iter().filter_map(|&i| specs.get(i)).filter_map(|s| select::geometry_box([s])).collect();
+    if boxes.len() != sel.len() || boxes.is_empty() {
+        app.notify("Nothing to move", now);
+        return;
+    }
+    let (moves, done) = match op {
+        Op::Align(mode) => {
+            if app.align_to_selection && boxes.len() == 1 && app.session.selection_bounds().is_none() {
+                app.notify("Draw a selection to align to, or set Align to: Canvas", now);
+                return;
+            }
+            let target = if app.align_to_selection {
+                match app.session.selection_bounds() {
+                    Some(r) => [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)],
+                    None => select::geometry_box(sel.iter().filter_map(|&i| specs.get(i))).unwrap_or([0.0; 4]),
+                }
+            } else {
+                let d = app.session.doc();
+                [0.0, 0.0, f64::from(d.width), f64::from(d.height)]
+            };
+            (align::align_boxes(&boxes, mode, target), "Aligned")
+        }
+        Op::Distribute(_) | Op::Space(_) if boxes.len() < 3 => {
+            let msg = if matches!(op, Op::Distribute(_)) {
+                "Distributing needs three shapes or more"
+            } else {
+                "Even spacing needs three shapes or more"
+            };
+            app.notify(msg, now);
+            return;
+        }
+        Op::Distribute(axis) => (align::distribute_boxes(&boxes, axis), "Distributed"),
+        Op::Space(axis) => (align::spacing_boxes(&boxes, axis), "Spacing evened"),
+    };
+    let moves: Vec<_> = moves.into_iter().filter(|m| (m.dx, m.dy) != (0, 0)).collect();
+    if moves.is_empty() {
+        app.notify("Already aligned", now);
+        return;
+    }
+    let mut next = specs.clone();
+    for m in moves {
+        let Some(&i) = sel.get(m.index) else { continue };
+        let shift = onepaint_stroke::bezier::Affine { a: 1.0, d: 1.0, e: f64::from(m.dx), f: f64::from(m.dy), ..Default::default() };
+        next[i] = onepaint_stroke::bezier::affine(&specs[i], &shift);
+    }
+    let _ = app.session.execute(Command::SetPathObjects { id, specs: next, tree: None, live: false });
+    app.notify(done, now);
 }
 
 /// What a Move session on the active layer would lift: its artwork, inside

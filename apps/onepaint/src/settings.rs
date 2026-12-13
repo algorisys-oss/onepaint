@@ -83,6 +83,8 @@ pub struct Settings {
     /// How the Pen and Shape tool style new vector shapes (happypaint
     /// `happypaint:vector-style`).
     pub vector_style: onepaint_engine::vector::style::VectorStyle,
+    /// Offset Path's distance, px (`happypaint:offset-distance`).
+    pub offset_distance: f64,
     /// Brushes picked from the library, newest first, per tool (happypaint
     /// `happypaint-brush-recent`, v0.205.1).
     pub brush_recent: std::collections::BTreeMap<String, Vec<String>>,
@@ -132,6 +134,7 @@ impl Default for Settings {
             recent_sizes: Vec::new(),
             transform_ref: Default::default(),
             vector_style: Default::default(),
+            offset_distance: 10.0,
             brush_recent: Default::default(),
             brush_folded: Vec::new(),
             keybindings: Default::default(),

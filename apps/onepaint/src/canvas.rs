@@ -1734,6 +1734,7 @@ impl Canvas {
         }
         let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
         self.hover_doc = hover.map(|p| self.doc_pt(local(p)));
+        self.vector.hover = self.hover_doc;
 
         // ── Display ──
         self.levels.dirty(session.take_dirty_tiles());

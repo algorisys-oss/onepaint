@@ -11,6 +11,8 @@ use onepaint_ui_kit::{Tokens, theme, widgets};
 pub enum AskFor {
     DeletePalette(String),
     SaveSelection,
+    /// Offset Path's distance (spec 66 V3).
+    OffsetPath,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +112,14 @@ fn answered(app: &mut App, ctx: &egui::Context, ask: Ask) {
                 Err(e) => app.notify(e.to_string(), now),
             }
         }
+        AskFor::OffsetPath => match ask.text.as_deref().and_then(crate::vops::parse_offset) {
+            Some(d) => {
+                app.settings.offset_distance = d;
+                app.settings.save();
+                crate::vops::offset_path(app, d, now);
+            }
+            None => app.notify("Enter a distance other than 0, up to ±1000 px", now),
+        },
     }
 }
 

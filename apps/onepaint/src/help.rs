@@ -131,6 +131,13 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Enter or double-click. Drag a point or handle; Alt-click a point: corner ⇄ smooth; Alt-click the outline: add a point; Ctrl/⌘-click: delete it. Esc steps out",
             ),
             ("Arrange, group", "The Arrange menu restacks; Ctrl/⌘+G groups, Ctrl/⌘+Shift+G ungroups. Delete removes the picked shapes"),
+            (
+                "Gradients",
+                "Fill: Linear or Radial runs foreground → background across the shape; the blend button aims it — drag on the canvas, or drag its ends (Shift: 45°)",
+            ),
+            ("Pathfinder", "Two or more shapes: Unite, Minus Front, Intersect, Exclude, Divide"),
+            ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
+            ("Path ▾", "Offset Path… makes a new shape outside (or inside) each one; Outline Stroke turns strokes into filled shapes"),
         ],
     ),
     (

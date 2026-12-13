@@ -39,6 +39,9 @@ rayon = "1"
 # Canvas-2D-equivalent vector rasteriser (spec 66): fill rules, caps, joins,
 # dashes, gradients with focal point and spread, as happypaint draws them.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Polygon booleans and stroke outlines for Pathfinder, Shape Builder,
+# Offset Path and Outline Stroke (spec 66 V3).
+i_overlay = { version = "9.3", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 png = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff", "pnm"] }

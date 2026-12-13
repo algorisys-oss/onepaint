@@ -91,7 +91,7 @@ redraws within render-compat tolerance. The group tree follows every
 edit (one undo step with the shapes); clip groups clip brush strokes too.
 
 - [x] 22. Vector layers, Select Shape, edit points, copy/paste shapes.
-- [ ] 23. Shape gradients; Pathfinder, Shape Builder, Offset Path, Outline Stroke, Align.
+- [~] 23. Shape gradients; Pathfinder, Shape Builder, Offset Path, Outline Stroke, Align. (Done but for the Colour panel's "Shape gradient" stop editor.)
 - [ ] 24. Groups, isolation, clipping masks, compound paths; Layers-panel shape rows.
 - [ ] 25. Smart guides; symbols; artboards.
 - [ ] 26. SVG import/export; vector PDF.

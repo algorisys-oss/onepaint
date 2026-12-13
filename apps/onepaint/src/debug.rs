@@ -14,7 +14,8 @@
 //! - `ONEPAINT_GUIDES=1` turns on the grid, 2-point perspective and H/V snap.
 //! - `ONEPAINT_PEN=1` adds a curved, filled path layer and selects the pen.
 //! - `ONEPAINT_VECTOR=1` adds a vector layer (gradient rectangle, ellipse, dashed line) with two shapes
-//!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points.
+//!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points, `aim` aims the
+//!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -410,7 +411,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     if frame == 3
         && let Some(mode) = app.debug.vector.clone()
     {
-        vector_scene(app, mode == "nodes");
+        vector_scene(app, &mode);
     }
     if frame == 3 && app.debug.pen {
         use onepaint_stroke::bezier::*;
@@ -596,7 +597,8 @@ fn dock_demo(app: &mut App, mode: &str) {
 
 /// A vector layer: a gradient rectangle under a plain stroke, an ellipse
 /// and a dashed line, two of them selected (or the ellipse's points).
-fn vector_scene(app: &mut App, nodes: bool) {
+fn vector_scene(app: &mut App, mode: &str) {
+    let nodes = mode == "nodes";
     use onepaint_stroke::bezier::{Affine, Gradient, GradientKind, GradientStop, LineCap, PathFill, PathSpec, PathStroke, StrokeKind};
     use onepaint_stroke::shape::{Shape, shape_to_subpath};
     let (w, h) = (app.session.doc().width as f64, app.session.doc().height as f64);
@@ -624,7 +626,13 @@ fn vector_scene(app: &mut App, nodes: bool) {
             ..Default::default()
         },
         PathSpec {
-            subpaths: vec![shape_to_subpath(&Shape::Ellipse { cx: w * 0.62, cy: h * 0.55, rx: w * 0.14, ry: h * 0.1, rot: 0.3 })],
+            subpaths: vec![shape_to_subpath(&Shape::Ellipse {
+                cx: if mode == "build" { w * 0.45 } else { w * 0.62 },
+                cy: h * 0.55,
+                rx: w * 0.14,
+                ry: h * 0.1,
+                rot: 0.3,
+            })],
             fill: Some(PathFill { color: [0.2, 0.7, 0.45], opacity: 0.85, ..Default::default() }),
             ..Default::default()
         },
@@ -642,4 +650,12 @@ fn vector_scene(app: &mut App, nodes: bool) {
     app.canvas.vector.sel = if nodes { vec![1] } else { vec![0, 1] };
     app.canvas.vector.nodes = nodes;
     app.canvas.vector.set_layer(&id);
+    match mode {
+        "aim" => {
+            app.canvas.vector.sel = vec![0];
+            app.canvas.vector.aiming = true;
+        }
+        "build" => app.canvas.vector.building = true,
+        _ => {}
+    }
 }

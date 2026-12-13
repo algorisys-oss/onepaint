@@ -67,6 +67,7 @@ mod track_grid;
 mod ui_tests;
 mod update;
 mod update_ui;
+mod vops;
 mod vselect;
 
 use canvas::Canvas;
@@ -1316,6 +1317,11 @@ impl App {
         }
         // Rebindable actions (keymap.rs); hard-wired keys are left for below.
         // The command palette runs actions by queueing them for this frame.
+        // Select Shape's Shift+M (Shape Builder) comes before the keymap's
+        // Add Marker, as happypaint's canvas handler does.
+        if !typing && self.session.tool() == Tool::SelectShape && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::M)) {
+            vops::toggle_builder(self, now);
+        }
         let mut fired = keymap::take_actions(ctx, &self.settings.keybindings, typing);
         fired.append(&mut self.queued_actions);
         let on = |a: Action| fired.contains(&a);

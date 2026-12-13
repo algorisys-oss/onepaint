@@ -1,9 +1,12 @@
 //! The vector subsystem's pure geometry (spec 66; happypaint
 //! `engine/vector/`): the shape tree, gradients and the Canvas-2D-equivalent
-//! renderer. No egui, no wgpu.
+//! renderer, Pathfinder, offsets and the curve refit. No egui, no wgpu.
 
 pub mod edit;
 pub mod gradient;
+pub mod offset;
+pub mod pathfinder;
+pub mod refit;
 pub mod render;
 pub mod select;
 pub mod style;

@@ -53,6 +53,14 @@ pub struct VectorState {
     seen: Option<(String, Tool)>,
     /// What the Shape tool's drag on a vector layer makes.
     pub maker: Option<NewShapeStyle>,
+    /// Aiming the one selected shape's gradient on the canvas.
+    pub aiming: bool,
+    /// Shape Builder is on for the selection.
+    pub building: bool,
+    /// The pointer over the canvas, doc px (Shape Builder's hover).
+    pub hover: Option<Pt>,
+    /// Shape Builder's pieces, keyed by the selection's geometry.
+    pub(crate) faces: Option<(String, Vec<onepaint_engine::vector::pathfinder::ShapeFace>)>,
 }
 
 impl VectorState {
@@ -72,6 +80,13 @@ impl VectorState {
         if self.sel.len() != 1 {
             self.nodes = false;
         }
+        if self.aiming && !crate::vops::can_aim(self, session) {
+            self.aiming = false;
+        }
+        if self.sel.len() < 2 {
+            self.building = false;
+        }
+        crate::vops::refresh_faces(self, session);
     }
 
     /// The layer the selection belongs to (the debug scene sets it).
@@ -83,9 +98,11 @@ impl VectorState {
         self.sel.clear();
         self.nodes = false;
         self.layer = None;
+        self.aiming = false;
+        self.building = false;
     }
 
-    fn select(&mut self, layer: &str, mut sel: Vec<usize>) {
+    pub(crate) fn select(&mut self, layer: &str, mut sel: Vec<usize>) {
         sel.sort_unstable();
         sel.dedup();
         self.layer = Some(layer.to_string());
@@ -129,6 +146,21 @@ pub enum VDrag {
         index: usize,
         base: Vec<PathSpec>,
     },
+    /// Aiming a gradient: one end follows the pointer, `fixed` stays.
+    Aim {
+        index: usize,
+        base: Vec<PathSpec>,
+        /// Which end moves; `None` for a new aim from the press point.
+        end: Option<crate::vops::AimEnd>,
+        fixed: Pt,
+        press: Pos2,
+        live: bool,
+    },
+    /// Shape Builder: the pieces dragged across so far.
+    Build {
+        picked: Vec<usize>,
+        remove: bool,
+    },
     /// The Shape tool on a vector layer: the shape follows the drag.
     NewShape {
         start: Pt,
@@ -141,7 +173,7 @@ pub enum VDrag {
 
 /// Shapes the canvas may pick: hidden ones, locked ones and those in a
 /// locked or hidden group are emptied, so a click falls through them.
-fn pickable(specs: &[PathSpec], t: Option<&[tree::VectorNode]>) -> Vec<PathSpec> {
+pub(crate) fn pickable(specs: &[PathSpec], t: Option<&[tree::VectorNode]>) -> Vec<PathSpec> {
     let locked = edit::locked_shape_ids(t);
     let hidden = tree::clip_info(t).map(|c| c.hidden_ids).unwrap_or_default();
     specs
@@ -157,18 +189,18 @@ fn pickable(specs: &[PathSpec], t: Option<&[tree::VectorNode]>) -> Vec<PathSpec>
         .collect()
 }
 
-fn commit(session: &mut Session, id: &str, specs: Vec<PathSpec>, live: bool) {
+pub(crate) fn commit(session: &mut Session, id: &str, specs: Vec<PathSpec>, live: bool) {
     let _ = session.execute(Command::SetPathObjects { id: id.to_string(), specs, tree: None, live });
 }
 
 /// Give new shapes their ids before they go in, so they can be found again
 /// after the layer re-sorts its list into tree order.
-fn with_ids(mut specs: Vec<PathSpec>) -> Vec<PathSpec> {
+pub(crate) fn with_ids(mut specs: Vec<PathSpec>) -> Vec<PathSpec> {
     tree::ensure_shape_ids(&mut specs);
     specs
 }
 
-fn indices_of(session: &Session, id: &str, ids: &HashSet<String>) -> Vec<usize> {
+pub(crate) fn indices_of(session: &Session, id: &str, ids: &HashSet<String>) -> Vec<usize> {
     session.paths(id).iter().enumerate().filter(|(_, p)| p.id.as_ref().is_some_and(|i| ids.contains(i))).map(|(i, _)| i).collect()
 }
 
@@ -195,6 +227,9 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     let t = session.vector_tree(&id);
     let editable = session.is_editable_vector_layer(&id);
     let r = GRAB / scale;
+    if editable && let Some(vd) = crate::vops::press(vs, session, &specs, d, p, m, r) {
+        return vd;
+    }
     // Point editing: the one selected shape's points and outline.
     if vs.nodes
         && editable
@@ -319,6 +354,7 @@ pub fn drag(
             all[*index] = select::drag_node(spec, *hit, d, m.shift, m.alt);
             commit(session, &id, all, true);
         }
+        VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
         VDrag::NewShape { start, base, live, has } => match new_shape(*start, d) {
             Some(spec) => {
                 (*live, *has) = (true, true);
@@ -376,6 +412,7 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
         VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
             let _ = session.execute(Command::SealHistory);
         }
+        VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::release(vd, vs, session),
         VDrag::Marquee { .. } | VDrag::Idle => {}
     }
 }
@@ -419,7 +456,7 @@ impl NewShapeStyle {
 
 // ── Commands ────────────────────────────────────────────────────────────
 
-fn active_editable(app: &App) -> Option<String> {
+pub(crate) fn active_editable(app: &App) -> Option<String> {
     let id = app.session.active().to_string();
     app.session.is_editable_vector_layer(&id).then_some(id)
 }
@@ -577,6 +614,11 @@ pub fn recolor(app: &mut App) {
             if !sel.contains(&i) {
                 return s.clone();
             }
+            // A gradient keeps its aim, recoloured foreground → background.
+            if s.fill.as_ref().is_some_and(|f| f.gradient.is_some()) {
+                let stroked = style::recolor_spec(s, Some([c.r, c.g, c.b]), style::FillChange::Keep);
+                return onepaint_engine::vector::gradient::recolor_gradient(&stroked, [c.r, c.g, c.b], [b.r, b.g, b.b]);
+            }
             let f = if s.fill.is_some() { style::FillChange::Set(fill) } else { style::FillChange::Keep };
             style::recolor_spec(s, Some([c.r, c.g, c.b]), f)
         })
@@ -621,8 +663,11 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
     if app.canvas.vector.sel.len() == 1 && !app.canvas.vector.nodes && sc(Modifiers::NONE, egui::Key::Enter) {
         app.canvas.vector.nodes = true;
     }
-    if (app.canvas.vector.nodes || has) && sc(Modifiers::NONE, egui::Key::Escape) {
-        if app.canvas.vector.nodes {
+    let (aiming, building) = (app.canvas.vector.aiming, app.canvas.vector.building);
+    if (aiming || building || app.canvas.vector.nodes || has) && sc(Modifiers::NONE, egui::Key::Escape) {
+        if aiming || building {
+            (app.canvas.vector.aiming, app.canvas.vector.building) = (false, false);
+        } else if app.canvas.vector.nodes {
             app.canvas.vector.nodes = false;
         } else {
             app.canvas.vector.sel.clear();
@@ -665,6 +710,10 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         ));
     }
     if vs.layer.as_deref() != Some(id.as_str()) || vs.sel.is_empty() {
+        return;
+    }
+    if vs.aiming || vs.building {
+        crate::vops::overlay(ui, vs, vd, &specs, scale, &to);
         return;
     }
     let picked: Vec<&PathSpec> = vs.sel.iter().filter_map(|&i| specs.get(i)).collect();
@@ -740,7 +789,7 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
 // ── The style bar ───────────────────────────────────────────────────────
 
 /// The vector style controls (Pen, Shape and Select Shape), and Select
-/// Shape's Fill, Recolour, Edit points and Arrange. With a selection the
+/// Shape's Fill, Recolour, Edit points, Arrange, Pathfinder and Path. With a selection the
 /// bar shows the first selected shape's style; an edit becomes the style
 /// for new shapes and restyles the selection (one undo step).
 pub fn style_bar(app: &mut App, ui: &mut Ui) {
@@ -780,7 +829,8 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) {
         }
     }
     let at = usize::from(next.fill_from == FillFrom::Bg);
-    if let Some(i) = dropdown(ui, "Fill from", &["Foreground", "Background"], at, true) {
+    let from_label = if at == 1 { "Fill BG" } else { "Fill FG" };
+    if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, from_label, &["Fill from foreground", "Fill from background"], Some(at)) {
         next.fill_from = if i == 1 { FillFrom::Bg } else { FillFrom::Fg };
     }
     if next != shown {
@@ -803,10 +853,16 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) {
     if !has {
         return;
     }
-    if chip(ui, "Fill", false).on_hover_text("Fill the selected shapes, or remove their fills").clicked() {
-        toggle_fill(app);
-    }
-    if chip(ui, "Recolour", false).on_hover_text("Stroke in the foreground colour; fills from the chosen swatch").clicked() {
+    crate::vops::fill_picker(app, ui);
+    if onepaint_ui_kit::icons::button(
+        ui,
+        "palette",
+        26.0,
+        false,
+        "Recolour: stroke in the foreground colour; fills from the chosen swatch (a gradient runs foreground → background)",
+    )
+    .clicked()
+    {
         recolor(app);
     }
     if app.canvas.vector.sel.len() == 1
@@ -816,7 +872,8 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) {
     }
     let dirs = [edit::Arrange::Front, edit::Arrange::Forward, edit::Arrange::Backward, edit::Arrange::Back];
     let names = ["Bring to front", "Bring forward", "Send backward", "Send to back"];
-    if let Some(i) = onepaint_ui_kit::inline::dropdown_shown(ui, "Arrange", "Arrange", &names, None, false) {
+    if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, "Arrange", &names, None) {
         arrange(app, dirs[i]);
     }
+    crate::vops::shape_ops(app, ui);
 }

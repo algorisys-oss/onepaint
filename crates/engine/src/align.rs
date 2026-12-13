@@ -49,13 +49,33 @@ fn js_round(v: f64) -> i32 {
     (v + 0.5).floor() as i32
 }
 
-fn mv(id: &NodeId, d: i32, horizontal: bool) -> LayerMove {
-    if horizontal { LayerMove { id: id.clone(), dx: d, dy: 0 } } else { LayerMove { id: id.clone(), dx: 0, dy: d } }
+fn rect_box(r: &Rect) -> [f64; 4] {
+    [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)]
 }
 
-/// `(start, size)` of a rect along an axis.
-fn along(b: &Rect, horizontal: bool) -> (f64, f64) {
-    if horizontal { (b.x as f64, b.w as f64) } else { (b.y as f64, b.h as f64) }
+/// `(start, size)` of a box `[x, y, w, h]` along an axis.
+fn along(b: &[f64; 4], horizontal: bool) -> (f64, f64) {
+    if horizontal { (b[0], b[2]) } else { (b[1], b[3]) }
+}
+
+/// A whole-pixel move of item `index`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxMove {
+    pub index: usize,
+    pub dx: i32,
+    pub dy: i32,
+}
+
+fn bmv(index: usize, d: i32, horizontal: bool) -> BoxMove {
+    if horizontal { BoxMove { index, dx: d, dy: 0 } } else { BoxMove { index, dx: 0, dy: d } }
+}
+
+fn to_layers(items: &[Item], moves: Vec<BoxMove>) -> Vec<LayerMove> {
+    moves.into_iter().map(|m| LayerMove { id: items[m.index].0.clone(), dx: m.dx, dy: m.dy }).collect()
+}
+
+fn boxes(items: &[Item]) -> Vec<[f64; 4]> {
+    items.iter().map(|(_, b)| rect_box(b)).collect()
 }
 
 /// The smallest rect holding every item; `None` for no items.
@@ -63,13 +83,14 @@ pub fn union_bounds(items: &[Item]) -> Option<Rect> {
     items.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b))
 }
 
-/// Move each item so the chosen edge or centre lines up with `target`'s.
-pub fn align_offsets(items: &[Item], mode: AlignMode, target: Rect) -> Vec<LayerMove> {
-    let (tx, ty, tw, th) = (target.x as f64, target.y as f64, target.w as f64, target.h as f64);
-    items
+/// Move each box so the chosen edge or centre lines up with `target`'s
+/// (boxes are `[x, y, w, h]`, any units; moves round to whole px).
+pub fn align_boxes(boxes: &[[f64; 4]], mode: AlignMode, target: [f64; 4]) -> Vec<BoxMove> {
+    let [tx, ty, tw, th] = target;
+    boxes
         .iter()
-        .map(|(id, b)| {
-            let (bx, by, bw, bh) = (b.x as f64, b.y as f64, b.w as f64, b.h as f64);
+        .enumerate()
+        .map(|(i, &[bx, by, bw, bh])| {
             let d = match mode {
                 AlignMode::Left => tx - bx,
                 AlignMode::Right => tx + tw - (bx + bw),
@@ -78,52 +99,68 @@ pub fn align_offsets(items: &[Item], mode: AlignMode, target: Rect) -> Vec<Layer
                 AlignMode::Bottom => ty + th - (by + bh),
                 AlignMode::VCenter => ty + th / 2.0 - (by + bh / 2.0),
             };
-            mv(id, js_round(d), mode.horizontal())
+            bmv(i, js_round(d), mode.horizontal())
         })
         .collect()
 }
 
-/// Space the centres evenly between the outermost two (3+ items).
-pub fn distribute_offsets(items: &[Item], axis: Axis) -> Vec<LayerMove> {
-    if items.len() < 3 {
+/// Space the centres evenly between the outermost two (3+ boxes).
+pub fn distribute_boxes(boxes: &[[f64; 4]], axis: Axis) -> Vec<BoxMove> {
+    if boxes.len() < 3 {
         return Vec::new();
     }
     let h = axis == Axis::Horizontal;
-    let centre = |b: &Rect| {
+    let centre = |b: &[f64; 4]| {
         let (a, s) = along(b, h);
         a + s / 2.0
     };
-    let mut sorted: Vec<&Item> = items.iter().collect();
-    sorted.sort_by(|a, b| centre(&a.1).total_cmp(&centre(&b.1)));
-    let first = centre(&sorted[0].1);
-    let last = centre(&sorted[sorted.len() - 1].1);
+    let mut sorted: Vec<usize> = (0..boxes.len()).collect();
+    sorted.sort_by(|&a, &b| centre(&boxes[a]).total_cmp(&centre(&boxes[b])));
+    let first = centre(&boxes[sorted[0]]);
+    let last = centre(&boxes[sorted[sorted.len() - 1]]);
     let step = (last - first) / (sorted.len() - 1) as f64;
-    sorted.iter().enumerate().map(|(i, (id, b))| mv(id, js_round(first + step * i as f64 - centre(b)), h)).collect()
+    sorted.iter().enumerate().map(|(k, &i)| bmv(i, js_round(first + step * k as f64 - centre(&boxes[i])), h)).collect()
+}
+
+/// Equal gaps between neighbours, keeping the first start and the last end
+/// (3+ boxes). Gaps may go negative when the boxes overlap.
+pub fn spacing_boxes(boxes: &[[f64; 4]], axis: Axis) -> Vec<BoxMove> {
+    if boxes.len() < 3 {
+        return Vec::new();
+    }
+    let h = axis == Axis::Horizontal;
+    let mut sorted: Vec<usize> = (0..boxes.len()).collect();
+    sorted.sort_by(|&a, &b| along(&boxes[a], h).0.total_cmp(&along(&boxes[b], h).0));
+    let start = along(&boxes[sorted[0]], h).0;
+    let end = boxes.iter().map(|b| along(b, h)).map(|(a, s)| a + s).fold(f64::NEG_INFINITY, f64::max);
+    let total: f64 = boxes.iter().map(|b| along(b, h).1).sum();
+    let gap = (end - start - total) / (sorted.len() - 1) as f64;
+    let mut cursor = start;
+    sorted
+        .iter()
+        .map(|&i| {
+            let (a, s) = along(&boxes[i], h);
+            let m = bmv(i, js_round(cursor - a), h);
+            cursor += s + gap;
+            m
+        })
+        .collect()
+}
+
+/// Move each item so the chosen edge or centre lines up with `target`'s.
+pub fn align_offsets(items: &[Item], mode: AlignMode, target: Rect) -> Vec<LayerMove> {
+    to_layers(items, align_boxes(&boxes(items), mode, rect_box(&target)))
+}
+
+/// Space the centres evenly between the outermost two (3+ items).
+pub fn distribute_offsets(items: &[Item], axis: Axis) -> Vec<LayerMove> {
+    to_layers(items, distribute_boxes(&boxes(items), axis))
 }
 
 /// Equal gaps between neighbours, keeping the first start and the last end
 /// (3+ items). Gaps may go negative when the items overlap.
 pub fn spacing_offsets(items: &[Item], axis: Axis) -> Vec<LayerMove> {
-    if items.len() < 3 {
-        return Vec::new();
-    }
-    let h = axis == Axis::Horizontal;
-    let mut sorted: Vec<&Item> = items.iter().collect();
-    sorted.sort_by(|a, b| along(&a.1, h).0.total_cmp(&along(&b.1, h).0));
-    let start = along(&sorted[0].1, h).0;
-    let end = sorted.iter().map(|(_, b)| along(b, h)).map(|(a, s)| a + s).fold(f64::NEG_INFINITY, f64::max);
-    let total: f64 = sorted.iter().map(|(_, b)| along(b, h).1).sum();
-    let gap = (end - start - total) / (sorted.len() - 1) as f64;
-    let mut cursor = start;
-    sorted
-        .iter()
-        .map(|(id, b)| {
-            let (a, s) = along(b, h);
-            let m = mv(id, js_round(cursor - a), h);
-            cursor += s + gap;
-            m
-        })
-        .collect()
+    to_layers(items, spacing_boxes(&boxes(items), axis))
 }
 
 impl Session {

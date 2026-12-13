@@ -1067,6 +1067,98 @@ fn copy_diagnostic_report_runs_from_help() {
 /// the vector style; Select Shape picks, moves, scales, duplicates, copies,
 /// pastes, edits points and deletes, each one undo step.
 #[test]
+fn shape_operations_build_combine_aim_and_offset() {
+    use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
+    use onepaint_engine::vector::{gradient, pathfinder::PathfinderOp, select};
+    let mut h = harness();
+    h.run();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let drag_doc = |h: &mut Harness<'_, App>, a: [f64; 2], b: [f64; 2]| {
+        let (a, b) = (at(h, a), at(h, b));
+        drag(h, a, b);
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut().settings.vector_style = VectorStyle { stroke: StrokeStyle::Plain, width: 4.0, ..Default::default() };
+    {
+        let o = &mut h.state_mut().canvas.options;
+        o.shape_kind = onepaint_stroke::shape::ShapeKind::Rect;
+        o.shape_fill = true;
+    }
+    key(&mut h, egui::Key::U, egui::Modifiers::NONE);
+    drag_doc(&mut h, [100.0, 100.0], [300.0, 300.0]);
+    drag_doc(&mut h, [200.0, 100.0], [400.0, 300.0]);
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+    let steps = |h: &Harness<'_, App>| h.state().session.history_len();
+    assert_eq!(paths(&h).len(), 2);
+    let bx = |h: &Harness<'_, App>, i: usize| select::geometry_box([&paths(h)[i]]).unwrap();
+
+    // Select both with a marquee, then Shape Builder: drag from A's own
+    // piece across the overlap merges them; B keeps the rest.
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    drag_doc(&mut h, [50.0, 50.0], [450.0, 350.0]);
+    assert_eq!(h.state().canvas.vector.sel, [0, 1]);
+    key(&mut h, egui::Key::M, egui::Modifiers::SHIFT);
+    assert!(h.state().canvas.vector.building);
+    h.run();
+    let n = steps(&h);
+    drag_doc(&mut h, [150.0, 200.0], [250.0, 200.0]);
+    assert_eq!(steps(&h), n + 1, "one undo step");
+    assert_eq!(paths(&h).len(), 2);
+    let boxes: Vec<_> = (0..2).map(|i| bx(&h, i)).collect();
+    assert!(boxes.iter().any(|b| (b[0] - 100.0).abs() < 1.0 && (b[2] - 200.0).abs() < 1.0), "merged: {boxes:?}");
+    assert!(boxes.iter().any(|b| (b[0] - 300.0).abs() < 1.0 && (b[2] - 100.0).abs() < 1.0), "B's rest: {boxes:?}");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!h.state().canvas.vector.building);
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    h.run();
+    assert_eq!(bx(&h, 1)[0], 200.0, "undo brings both back");
+
+    // Unite: one shape over both, selected.
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    crate::vops::run_pathfinder(h.state_mut(), PathfinderOp::Union, 0.0);
+    h.run();
+    assert_eq!(paths(&h).len(), 1);
+    assert_eq!(h.state().canvas.vector.sel, [0]);
+    let u = bx(&h, 0);
+    assert!((u[0] - 100.0).abs() < 1e-6 && (u[2] - 300.0).abs() < 1e-6, "{u:?}");
+
+    // Fill: Linear, then aim it with a drag on the canvas.
+    crate::vops::set_fill_kind(h.state_mut(), gradient::FillKind::Linear);
+    crate::vops::toggle_aim(h.state_mut(), 0.0);
+    h.run();
+    assert!(h.state().canvas.vector.aiming);
+    let n = steps(&h);
+    drag_doc(&mut h, [150.0, 150.0], [150.0, 250.0]);
+    assert_eq!(steps(&h), n + 1);
+    let g = paths(&h)[0].fill.as_ref().and_then(|f| f.gradient.clone()).unwrap();
+    let (a, b) = gradient::gradient_handles(&g);
+    assert!((a[0] - 150.0).abs() < 1.0 && (b[1] - 250.0).abs() < 1.0 && (b[0] - 150.0).abs() < 1.0, "{a:?} {b:?}");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!h.state().canvas.vector.aiming);
+
+    // Offset Path 10: a new shape behind, selected, the original kept.
+    crate::vops::offset_path(h.state_mut(), 10.0, 0.0);
+    h.run();
+    assert_eq!(paths(&h).len(), 2);
+    assert_eq!(h.state().canvas.vector.sel, [0]);
+    let o = bx(&h, 0);
+    assert!((o[0] - 90.0).abs() < 0.5 && (o[2] - 320.0).abs() < 0.5, "{o:?}");
+
+    // Outline Stroke on the original: its fill and its stroke as shapes.
+    h.state_mut().canvas.vector.select(&id, vec![1]);
+    crate::vops::outline_stroke(h.state_mut(), 0.0);
+    h.run();
+    assert_eq!(paths(&h).len(), 3);
+    assert_eq!(h.state().canvas.vector.sel, [1, 2]);
+    assert!(paths(&h)[2].stroke.is_none() && paths(&h)[2].subpaths.len() == 2, "the stroke as a ring");
+}
+
+#[test]
 fn select_shape_edits_the_shapes_of_a_vector_layer() {
     use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
     let mut h = harness();
