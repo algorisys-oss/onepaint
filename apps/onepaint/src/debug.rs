@@ -15,7 +15,8 @@
 //! - `ONEPAINT_PEN=1` adds a curved, filled path layer and selects the pen.
 //! - `ONEPAINT_VECTOR=1` adds a vector layer (gradient rectangle, ellipse, dashed line) with two shapes
 //!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points, `aim` aims the
-//!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder.
+//!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder, `isolate` groups the
+//!   first two and works inside the group with the shape rows open in Layers.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -656,6 +657,17 @@ fn vector_scene(app: &mut App, mode: &str) {
             app.canvas.vector.aiming = true;
         }
         "build" => app.canvas.vector.building = true,
+        // V4: the first two in a group, worked on inside (isolation), the
+        // shapes listed in Layers.
+        "isolate" => {
+            crate::vops::group(app, false, 0.0);
+            let g = onepaint_engine::vector::edit::list_groups(app.session.vector_tree(&id).as_deref());
+            if let Some(g) = g.first() {
+                app.canvas.vector.isolation = Some(crate::vselect::Isolation { group: g.group.id.clone(), name: g.group.name.clone() });
+            }
+            app.canvas.vector.sel = vec![1];
+            app.vector_rows.open.insert(id.clone());
+        }
         _ => {}
     }
 }

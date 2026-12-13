@@ -1067,6 +1067,9 @@ fn layers(app: &mut App, ui: &mut Ui) {
                 let (fr, _) = child.allocate_exact_size(vec2(36.0, 34.0), Sense::hover());
                 icons::paint(&child, fr, "folder-open", 20.0, t.fg_muted);
             } else if let Some(l) = node.as_layer() {
+                if l.extra.contains_key("paths") {
+                    crate::vector_rows::twirl(app, &mut child, &r.id);
+                }
                 let mask_target = sel && app.session.mask_target();
                 let tex = app.thumbs.layer(child.ctx(), l, doc_size);
                 let (tr, tresp) = child.allocate_exact_size(vec2(44.0, 34.0), Sense::click());
@@ -1124,6 +1127,9 @@ fn layers(app: &mut App, ui: &mut Ui) {
                 if !sel {
                     let _ = app.session.execute(Command::SetActiveLayer { id: r.id.clone() });
                 }
+            }
+            if app.vector_rows.open.contains(&r.id) && node.as_layer().is_some_and(|l| l.extra.contains_key("paths")) {
+                crate::vector_rows::show(app, ui, &r.id, r.depth);
             }
         }
         // Drag-and-drop: show where the layer would land; drop on release.

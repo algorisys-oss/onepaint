@@ -17,10 +17,12 @@ pub enum Category {
     Brush,
     View,
     Animation,
+    Vectors,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [Category::Tools, Category::Documents, Category::Brush, Category::View, Category::Animation];
+    pub const ALL: [Category; 6] =
+        [Category::Tools, Category::Documents, Category::Brush, Category::View, Category::Animation, Category::Vectors];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -29,6 +31,7 @@ impl Category {
             Category::Brush => "Brush",
             Category::View => "View",
             Category::Animation => "Animation",
+            Category::Vectors => "Vectors",
         }
     }
 }
@@ -72,6 +75,10 @@ actions! {
     ToolPen = "tool-pen", "Pen (vector path)", Tools, ["p"];
     ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon)", Tools, ["u"];
     ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
+    VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];
+    VectorReleaseClip = "vector-release-clip", "Release clipping mask", Vectors, ["ctrl+alt+7"];
+    VectorCompound = "vector-compound", "Make compound path", Vectors, ["ctrl+8"];
+    VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
     ToolSelectLasso = "tool-select-lasso", "Lasso select", Tools, ["l"];
     ToolSelectWand = "tool-select-wand", "Magic wand select", Tools, ["w"];

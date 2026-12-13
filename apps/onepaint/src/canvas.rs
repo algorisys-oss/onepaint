@@ -1619,7 +1619,10 @@ impl Canvas {
                         Drag::Panel(pd) => crate::panel_ui::release(pd, session, &self.panel_options),
                         Drag::Vector(vd) => {
                             let time = ui.input(|i| i.time);
-                            crate::vselect::release(vd, &mut self.vector, session, self.last_pos.unwrap_or_default(), time);
+                            if let Some(n) = crate::vselect::release(vd, &mut self.vector, session, self.last_pos.unwrap_or_default(), time)
+                            {
+                                self.notice = Some(n);
+                            }
                         }
                         // A layer's handle drag is one undo step.
                         Drag::FilterHandle { layer: Some(_), .. } => {

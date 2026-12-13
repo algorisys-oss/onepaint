@@ -137,7 +137,17 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Pathfinder", "Two or more shapes: Unite, Minus Front, Intersect, Exclude, Divide"),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
-            ("Path ▾", "Offset Path… makes a new shape outside (or inside) each one; Outline Stroke turns strokes into filled shapes"),
+            (
+                "Path ▾",
+                "Group and ungroup, clipping masks, compound paths; Offset Path… makes a new shape outside (or inside) each one; Outline Stroke turns strokes into filled shapes",
+            ),
+            ("Double-click a grouped shape", "Work inside its group (isolation): select and move its shapes one by one; Esc leaves"),
+            ("Ctrl+7 / Ctrl+Alt+7", "Make / release a clipping mask: the topmost selected shape clips the rest"),
+            ("Ctrl+8 / Ctrl+Alt+Shift+8", "Make / release a compound path: one shape, overlaps cut out as holes"),
+            (
+                "Shapes in Layers",
+                "The chevron on a vector layer lists its shapes and groups: click to select, eye and lock each, drag to restack, double-click a group to rename it",
+            ),
         ],
     ),
     (

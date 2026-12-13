@@ -1067,6 +1067,174 @@ fn copy_diagnostic_report_runs_from_help() {
 /// the vector style; Select Shape picks, moves, scales, duplicates, copies,
 /// pastes, edits points and deletes, each one undo step.
 #[test]
+fn groups_isolate_and_shapes_compound_and_clip() {
+    use onepaint_engine::vector::edit;
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    // A real frame rate, so two clicks count as a double-click.
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 800.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(400)
+        .build_eframe(|cc| App::new(cc, None));
+    h.run();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let click_doc = |h: &mut Harness<'_, App>, d: [f64; 2]| {
+        let p = at(h, d);
+        click_with(h, p, egui::Modifiers::NONE);
+    };
+    let double_doc = |h: &mut Harness<'_, App>, d: [f64; 2]| {
+        let p = at(h, d);
+        double_click(h, p);
+    };
+    let sq = |x: f64, y: f64, s: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[x, y], [x + s, y], [x + s, y + s], [x, y + s]].iter().map(|p| PathAnchor::corner(p[0], p[1])).collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.4, 0.8], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    let specs = vec![sq(100.0, 100.0, 100.0), sq(150.0, 150.0, 100.0), sq(400.0, 100.0, 100.0)];
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+    let sel = |h: &Harness<'_, App>| h.state().canvas.vector.sel.clone();
+
+    // Group A and B; a click on either picks the whole group.
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    key(&mut h, egui::Key::G, egui::Modifiers::COMMAND);
+    assert!(edit::list_groups(h.state().session.vector_tree(&id).as_deref()).len() == 1, "grouped");
+    click_doc(&mut h, [450.0, 150.0]);
+    assert_eq!(sel(&h), [2]);
+    click_doc(&mut h, [125.0, 170.0]);
+    assert_eq!(sel(&h), [0, 1], "the group as a unit");
+
+    // A double-click goes inside the group: shapes pick one by one.
+    double_doc(&mut h, [125.0, 170.0]);
+    assert!(h.state().canvas.vector.isolation.is_some(), "isolated");
+    assert_eq!(sel(&h), [0]);
+    click_doc(&mut h, [230.0, 200.0]);
+    assert_eq!(sel(&h), [1]);
+    // A shape outside the group leaves it.
+    click_doc(&mut h, [450.0, 150.0]);
+    assert!(h.state().canvas.vector.isolation.is_none());
+    assert_eq!(sel(&h), [2]);
+    // In again, then Esc leaves and drops the selection.
+    double_doc(&mut h, [125.0, 170.0]);
+    assert!(h.state().canvas.vector.isolation.is_some());
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.state().canvas.vector.isolation.is_none() && sel(&h).is_empty());
+
+    // Ctrl+7: B (on top) clips A.
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    key(&mut h, egui::Key::G, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    key(&mut h, egui::Key::Num7, egui::Modifiers::COMMAND);
+    let groups = edit::list_groups(h.state().session.vector_tree(&id).as_deref());
+    assert!(groups.len() == 1 && groups[0].group.clip, "a clip group: {groups:?}");
+    key(&mut h, egui::Key::Num7, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
+    assert!(edit::list_groups(h.state().session.vector_tree(&id).as_deref()).is_empty(), "released");
+
+    // Ctrl+8: one compound shape; releasing splits it again.
+    h.state_mut().canvas.vector.select(&id, vec![0, 2]);
+    key(&mut h, egui::Key::Num8, egui::Modifiers::COMMAND);
+    assert_eq!(paths(&h).len(), 2);
+    let c = sel(&h)[0];
+    assert_eq!(paths(&h)[c].subpaths.len(), 2);
+    key(&mut h, egui::Key::Num8, egui::Modifiers::COMMAND | egui::Modifiers::ALT | egui::Modifiers::SHIFT);
+    assert_eq!(paths(&h).len(), 3);
+}
+
+#[test]
+fn shape_rows_in_layers_select_hide_rename_and_restack() {
+    use onepaint_engine::vector::edit;
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 800.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(400)
+        .build_eframe(|cc| App::new(cc, None));
+    h.run();
+    let sq = |x: f64, c: [f32; 3]| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[x, 100.0], [x + 50.0, 100.0], [x + 50.0, 150.0], [x, 150.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: c, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    let specs = vec![sq(100.0, [1.0, 0.0, 0.0]), sq(200.0, [0.0, 1.0, 0.0]), sq(300.0, [0.0, 0.0, 1.0])];
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+    h.run();
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+    // Shape rows (the style bar's Path ▾ menu is a "Path" too, up top).
+    let rows = |h: &Harness<'_, App>| -> Vec<Pos2> {
+        h.get_all_by_label("Path").map(|n| n.rect()).filter(|r| r.top() > 120.0).map(|r| r.center()).collect()
+    };
+
+    h.get_by_label("Show the shapes (3)").click();
+    h.run();
+    assert_eq!(rows(&h).len(), 3, "three shape rows");
+    // Rows run top first: the first is the last shape.
+    let first = rows(&h)[0];
+    click_with(&mut h, first, egui::Modifiers::NONE);
+    assert_eq!(h.state().session.tool(), Tool::SelectShape);
+    assert_eq!(h.state().canvas.vector.sel, [2]);
+    let second = rows(&h)[1];
+    click_with(&mut h, second, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().canvas.vector.sel, [1, 2]);
+
+    // The eye hides one shape (one undo step).
+    let n = h.state().session.history_len();
+    h.get_all_by_label("Hide the shape").next().unwrap().click();
+    h.run();
+    assert!(paths(&h)[2].hidden);
+    assert_eq!(h.state().session.history_len(), n + 1);
+    h.get_by_label("Show the shape").click();
+    h.run();
+    assert!(!paths(&h)[2].hidden);
+
+    // Group the two; the group row renames on a double-click.
+    key(&mut h, egui::Key::G, egui::Modifiers::COMMAND);
+    let group = h.get_by_label("Group 1").rect().center();
+    // Let the earlier clicks age, so egui doesn't count a triple click.
+    for _ in 0..45 {
+        h.step();
+    }
+    double_click(&mut h, group);
+    h.event(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+    h.event(egui::Event::Text("Leaves".into()));
+    h.step();
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    let groups = edit::list_groups(h.state().session.vector_tree(&id).as_deref());
+    assert_eq!(groups[0].group.name, "Leaves");
+
+    // Drag the bottom row (the red shape) above the group: it comes to the
+    // front.
+    let bottom = *rows(&h).last().unwrap();
+    let top = h.get_by_label("Leaves").rect();
+    drag(&mut h, bottom, pos2(top.center().x, top.top() - 3.0));
+    let t = edit::tree_of(h.state().session.vector_tree(&id).as_deref(), &paths(&h));
+    let red = paths(&h).iter().position(|s| s.fill.as_ref().is_some_and(|f| f.color == [1.0, 0.0, 0.0])).unwrap();
+    let red_id = paths(&h)[red].id.clone().unwrap();
+    assert!(
+        matches!(t.last(), Some(onepaint_engine::vector::tree::VectorNode::Shape { id }) if *id == red_id),
+        "the red shape on top: {t:?}"
+    );
+}
+
+#[test]
 fn shape_operations_build_combine_aim_and_offset() {
     use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
     use onepaint_engine::vector::{gradient, pathfinder::PathfinderOp, select};

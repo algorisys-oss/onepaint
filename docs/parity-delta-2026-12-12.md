@@ -92,7 +92,7 @@ edit (one undo step with the shapes); clip groups clip brush strokes too.
 
 - [x] 22. Vector layers, Select Shape, edit points, copy/paste shapes.
 - [x] 23. Shape gradients; Pathfinder, Shape Builder, Offset Path, Outline Stroke, Align.
-- [ ] 24. Groups, isolation, clipping masks, compound paths; Layers-panel shape rows.
+- [x] 24. Groups, isolation, clipping masks, compound paths; Layers-panel shape rows.
 - [ ] 25. Smart guides; symbols; artboards.
 - [ ] 26. SVG import/export; vector PDF.
 - [ ] 27. Type on a path; Create Outlines.

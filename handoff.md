@@ -23,8 +23,15 @@ Builder with Shift+M taken before the keymap's Add Marker, Offset Path
 dialog via ask.rs, Outline Stroke); Align panel aligns picked shapes
 (engine align::*_boxes). ONEPAINT_VECTOR=aim|build are the visual checks.
 Shape gradient stops: Colours… opens the Gradient options popover, whose
-gradient_ui::tool_panel edits the picked shape first. Next: V4 (groups,
-isolation, clipping masks, compound paths, shape rows in Layers).
+gradient_ui::tool_panel edits the picked shape first.
+V4 done: crates/vector/compound.rs; app vops.rs (scoped group/ungroup,
+clipping masks, compound paths; keymap Vectors category ctrl+7/8),
+vselect.rs Isolation (double-click a grouped shape, frame + tab in the
+overlay, Esc or a click outside leaves), vector_rows.rs (Layers shape
+rows; chevron on a vector layer). ONEPAINT_VECTOR=isolate is the visual
+check. UI tests that double-click need with_step_dt(1/60) and a pause
+after earlier clicks (egui counts a triple click within 0.6 s).
+Next: V5 (smart guides, symbols, artboards).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

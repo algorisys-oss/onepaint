@@ -10,7 +10,8 @@ use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::vector::gradient::{self, FillKind};
 use onepaint_engine::vector::offset;
 use onepaint_engine::vector::pathfinder::{self, DIVIDE_MAX, PathfinderOp, ShapeFace};
-use onepaint_engine::vector::select;
+use onepaint_engine::vector::tree::{self, VectorNode};
+use onepaint_engine::vector::{compound, edit, select};
 use onepaint_engine::{Command, Session};
 use onepaint_stroke::bezier::{Gradient, PathSpec, Pt, flatten_subpath};
 use onepaint_ui_kit::{Tokens, icons};
@@ -356,6 +357,115 @@ pub fn ask_offset(app: &mut App) {
     });
 }
 
+// ── Structure: groups, clipping masks, compound paths (V4) ──────────────
+
+/// The isolated group, when the canvas is inside one.
+pub fn scope(vs: &VectorState) -> Option<String> {
+    vs.isolation.as_ref().map(|i| i.group.clone())
+}
+
+/// Edit the layer's tree inside the isolation scope (`mapScope`) for the
+/// selected shapes; one undo step; the same shapes stay selected, grown to
+/// whole items of the scope. `false` when `f` changes nothing.
+fn tree_edit(app: &mut App, id: &str, f: impl FnOnce(&[VectorNode], &HashSet<String>) -> Option<Vec<VectorNode>>) -> bool {
+    let specs = with_ids(app.session.paths(id));
+    let ids: HashSet<String> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).and_then(|s| s.id.clone())).collect();
+    let sc = scope(&app.canvas.vector);
+    let t = edit::tree_of(app.session.vector_tree(id).as_deref(), &specs);
+    let Some(next) = edit::map_scope(&t, sc.as_deref(), |items| f(items, &ids)) else { return false };
+    let _ = app.session.execute(Command::SetPathObjects { id: id.to_string(), specs, tree: Some(next), live: false });
+    let sel = indices_of(&app.session, id, &ids);
+    let all = app.session.paths(id);
+    let sel = edit::expand_to_units(app.session.vector_tree(id).as_deref(), &all, &sel, sc.as_deref());
+    app.canvas.vector.select(id, sel);
+    true
+}
+
+/// Ctrl/⌘+G and Ctrl/⌘+Shift+G, inside the isolation scope.
+pub fn group(app: &mut App, ungroup: bool, now: f64) {
+    if app.canvas.vector.sel.is_empty() {
+        if !ungroup {
+            app.notify("Select shapes to group", now);
+        }
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let n = app.canvas.vector.sel.len();
+    if ungroup {
+        if !tree_edit(app, &id, edit::ungroup_items) {
+            app.notify("No group in the selection", now);
+        }
+        return;
+    }
+    let made = tree_edit(app, &id, |items, ids| {
+        let name = format!("Group {}", edit::list_groups(Some(items)).len() + 1);
+        edit::group_items(items, ids, tree::Group { name, ..Default::default() }).map(|r| r.0)
+    });
+    if made {
+        app.notify(format!("Grouped {n} shape{}", if n == 1 { "" } else { "s" }), now);
+    }
+}
+
+/// Ctrl/⌘+7: the topmost selected shape clips the rest.
+pub fn make_clip(app: &mut App, now: f64) {
+    if app.canvas.vector.sel.len() < 2 {
+        app.notify("Select a shape on top and what it should clip", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let whole = edit::tree_of(app.session.vector_tree(&id).as_deref(), &app.session.paths(&id));
+    let name = format!("Clip Group {}", edit::list_groups(Some(&whole)).len() + 1);
+    if !tree_edit(app, &id, |items, ids| edit::make_clip_group(items, ids, &name).map(|r| r.0)) {
+        app.notify("The topmost selected item must be a single shape (the clip path)", now);
+    }
+}
+
+/// Ctrl/⌘+Alt+7: unwrap the clip groups in the selection.
+pub fn release_clip(app: &mut App, now: f64) {
+    let Some(id) = editable_or_say(app, now) else { return };
+    if app.canvas.vector.sel.is_empty() || !tree_edit(app, &id, edit::release_clip_groups) {
+        app.notify("No clipping mask in the selection", now);
+    }
+}
+
+/// Ctrl/⌘+8: the selected shapes as one compound shape, where the
+/// frontmost was.
+pub fn make_compound_path(app: &mut App, now: f64) {
+    if app.canvas.vector.sel.len() < 2 {
+        app.notify("Select two or more shapes to make a compound path", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let picked: Vec<PathSpec> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).cloned()).collect();
+    let Some(one) = compound::make_compound(&picked) else { return };
+    replace_selection(app, &id, &[one], true);
+}
+
+/// Ctrl/⌘+Alt+Shift+8: each selected compound shape back into pieces.
+pub fn release_compound_path(app: &mut App, now: f64) {
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let sel = app.canvas.vector.sel.clone();
+    let mut out = Vec::with_capacity(specs.len());
+    let mut changed = false;
+    for (i, s) in specs.iter().enumerate() {
+        match sel.contains(&i).then(|| compound::release_compound(s)).flatten() {
+            Some(pieces) => {
+                changed = true;
+                out.extend(pieces);
+            }
+            None => out.push(s.clone()),
+        }
+    }
+    if !changed {
+        app.notify("No compound path in the selection", now);
+        return;
+    }
+    commit(&mut app.session, &id, out, false);
+    app.canvas.vector.sel.clear();
+}
+
 // ── The bar ─────────────────────────────────────────────────────────────
 
 /// Fill on/off, the Fill kind, and Aim and Colours… for one
@@ -394,8 +504,8 @@ pub fn fill_picker(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     r.filter(|r| r.clicked()).map(|r| r.rect)
 }
 
-/// Pathfinder (two or more shapes) and Path ▾ (Offset Path…, Outline
-/// Stroke).
+/// Pathfinder (two or more shapes) and Path ▾ (groups, clipping masks,
+/// compound paths, Offset Path…, Outline Stroke).
 pub fn shape_ops(app: &mut App, ui: &mut Ui) {
     use onepaint_ui_kit::inline::menu_dropdown;
     let now = ui.input(|i| i.time);
@@ -415,9 +525,25 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
             None => {}
         }
     }
-    match menu_dropdown(ui, "Path", &["Offset Path…", "Outline Stroke"], None) {
-        Some(0) => ask_offset(app),
-        Some(1) => outline_stroke(app, now),
+    let items = [
+        "Group (Ctrl+G)",
+        "Ungroup (Ctrl+Shift+G)",
+        "Make Clipping Mask (Ctrl+7)",
+        "Release Clipping Mask (Ctrl+Alt+7)",
+        "Make Compound Path (Ctrl+8)",
+        "Release Compound Path (Ctrl+Alt+Shift+8)",
+        "Offset Path…",
+        "Outline Stroke",
+    ];
+    match menu_dropdown(ui, "Path", &items, None) {
+        Some(0) => group(app, false, now),
+        Some(1) => group(app, true, now),
+        Some(2) => make_clip(app, now),
+        Some(3) => release_clip(app, now),
+        Some(4) => make_compound_path(app, now),
+        Some(5) => release_compound_path(app, now),
+        Some(6) => ask_offset(app),
+        Some(7) => outline_stroke(app, now),
         _ => {}
     }
 }

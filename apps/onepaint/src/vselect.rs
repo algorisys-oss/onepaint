@@ -36,6 +36,14 @@ pub struct ShapeClip {
     pub pastes: u32,
 }
 
+/// Working inside one group (isolation mode, happypaint v0.238.0): clicks
+/// pick its own items one by one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Isolation {
+    pub group: String,
+    pub name: String,
+}
+
 /// The selection and the vector style.
 #[derive(Default)]
 pub struct VectorState {
@@ -55,6 +63,8 @@ pub struct VectorState {
     pub maker: Option<NewShapeStyle>,
     /// Aiming the one selected shape's gradient on the canvas.
     pub aiming: bool,
+    /// Inside a group (double-click one; Esc leaves).
+    pub isolation: Option<Isolation>,
     /// Shape Builder is on for the selection.
     pub building: bool,
     /// The pointer over the canvas, doc px (Shape Builder's hover).
@@ -64,6 +74,11 @@ pub struct VectorState {
 }
 
 impl VectorState {
+    /// The layer the selection is on.
+    pub fn layer(&self) -> Option<&str> {
+        self.layer.as_deref()
+    }
+
     /// Drop the selection when the layer or tool changed; trim indices
     /// past the end (after an undo).
     pub fn sync(&mut self, session: &Session) {
@@ -86,6 +101,12 @@ impl VectorState {
         if self.sel.len() < 2 {
             self.building = false;
         }
+        // An undo can take the isolated group away.
+        if let Some(iso) = &self.isolation
+            && edit::list_groups(session.vector_tree(session.active()).as_deref()).iter().all(|g| g.group.id != iso.group)
+        {
+            self.isolation = None;
+        }
         crate::vops::refresh_faces(self, session);
     }
 
@@ -100,6 +121,7 @@ impl VectorState {
         self.layer = None;
         self.aiming = false;
         self.building = false;
+        self.isolation = None;
     }
 
     pub(crate) fn select(&mut self, layer: &str, mut sel: Vec<usize>) {
@@ -279,13 +301,21 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     if vs.nodes && hit != vs.sel.first().copied() {
         vs.nodes = false;
     }
+    // A click on a shape outside the isolated group leaves it.
+    if let (Some(iso), Some(h)) = (&vs.isolation, hit)
+        && !specs.get(h).and_then(|s| s.id.as_deref()).is_some_and(|sid| edit::in_scope(t.as_deref(), sid, &iso.group))
+    {
+        vs.isolation = None;
+        vs.sel.clear();
+    }
+    let sc = crate::vops::scope(vs);
     let Some(hit) = hit else {
         if !m.shift {
             vs.sel.clear();
         }
         return VDrag::Marquee { start: d, end: d, before: vs.sel.clone(), shift: m.shift };
     };
-    let unit = edit::expand_to_groups(t.as_deref(), &specs, &[hit]);
+    let unit = edit::expand_to_units(t.as_deref(), &specs, &[hit], sc.as_deref());
     if m.shift {
         let next = if unit.iter().all(|i| vs.sel.contains(i)) {
             vs.sel.iter().copied().filter(|i| !unit.contains(i)).collect()
@@ -321,7 +351,7 @@ pub fn drag(
             let pick = pickable(&specs, t.as_deref());
             let inside: Vec<usize> =
                 select::objects_in_rect(&pick, *start, *end).into_iter().filter(|&i| !pick[i].subpaths.is_empty()).collect();
-            let inside = edit::expand_to_groups(t.as_deref(), &specs, &inside);
+            let inside = edit::expand_to_units(t.as_deref(), &specs, &inside, crate::vops::scope(vs).as_deref());
             let next = if *shift { [before.clone(), inside].concat() } else { inside };
             vs.select(&id, next);
         }
@@ -369,7 +399,8 @@ pub fn drag(
     }
 }
 
-pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, time: f64) {
+/// Ends a drag; returns a notice to show (entering a group).
+pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, time: f64) -> Option<String> {
     let id = session.active().to_string();
     match vd {
         VDrag::Move { live: true, copy: true, base, .. } => {
@@ -378,7 +409,7 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
             let fresh: Vec<usize> = (base.len()..specs.len()).collect();
             if fresh.is_empty() {
                 let _ = session.execute(Command::SealHistory);
-                return;
+                return None;
             }
             specs = with_ids(specs);
             let ids: HashSet<String> = fresh.iter().filter_map(|&i| specs[i].id.clone()).collect();
@@ -392,9 +423,24 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
             // (a grouped shape's group is for isolation, V4).
             let double = vs.last_click.is_some_and(|(t, q, h)| h == hit && time - t <= DOUBLE_S && q.distance(p) <= DOUBLE_PX);
             vs.last_click = Some((time, p, hit));
-            if double && vs.sel == [hit] {
-                vs.nodes = true;
+            if double {
                 vs.last_click = None;
+                // A grouped shape: work inside its group (isolation); a
+                // shape of the scope's own: edit its points.
+                let specs = session.paths(&id);
+                let t = session.vector_tree(&id);
+                let sc = crate::vops::scope(vs);
+                let group =
+                    specs.get(hit).and_then(|s| s.id.as_deref()).and_then(|sid| edit::unit_group_of(t.as_deref(), sid, sc.as_deref()));
+                if let Some(g) = group {
+                    let sel = edit::expand_to_units(t.as_deref(), &specs, &[hit], Some(&g.id));
+                    vs.isolation = Some(Isolation { group: g.id, name: g.name.clone() });
+                    vs.nodes = false;
+                    vs.select(&id, sel);
+                    return Some(format!("Inside {} — Esc to leave", g.name));
+                }
+                vs.select(&id, vec![hit]);
+                vs.nodes = true;
             }
         }
         VDrag::NewShape { live, has, .. } => {
@@ -415,6 +461,7 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::release(vd, vs, session),
         VDrag::Marquee { .. } | VDrag::Idle => {}
     }
+    None
 }
 
 /// What a new shape is made with: the style, the current brush and the
@@ -545,7 +592,10 @@ pub fn arrange(app: &mut App, dir: edit::Arrange) {
     let sel = app.canvas.vector.sel.clone();
     let ids: HashSet<String> = sel.iter().filter_map(|&i| specs.get(i).and_then(|s| s.id.clone())).collect();
     if tree::has_groups(t.as_deref()) {
-        let Some(next) = t.as_deref().and_then(|t| edit::arrange_items(t, &ids, dir)) else { return };
+        let sc = crate::vops::scope(&app.canvas.vector);
+        let Some(next) = t.as_deref().and_then(|t| edit::map_scope(t, sc.as_deref(), |items| edit::arrange_items(items, &ids, dir))) else {
+            return;
+        };
         let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: Some(next), live: false });
     } else {
         let (next, _) = select::arrange_objects(&specs, &sel, dir);
@@ -556,28 +606,6 @@ pub fn arrange(app: &mut App, dir: edit::Arrange) {
     }
     let sel = indices_of(&app.session, &id, &ids);
     app.canvas.vector.select(&id, sel);
-}
-
-/// Ctrl/⌘+G and Ctrl/⌘+Shift+G.
-pub fn group(app: &mut App, ungroup: bool) -> bool {
-    let Some(id) = active_editable(app) else { return false };
-    let specs = with_ids(app.session.paths(&id));
-    let ids: HashSet<String> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).and_then(|s| s.id.clone())).collect();
-    if ids.is_empty() {
-        return false;
-    }
-    let t = edit::tree_of(app.session.vector_tree(&id).as_deref(), &specs);
-    let next = if ungroup {
-        edit::ungroup_items(&t, &ids)
-    } else {
-        let name = format!("Group {}", edit::list_groups(Some(&t)).len() + 1);
-        edit::group_items(&t, &ids, tree::Group { name, ..Default::default() }).map(|r| r.0)
-    };
-    let Some(next) = next else { return false };
-    let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: Some(next), live: false });
-    let sel = indices_of(&app.session, &id, &ids);
-    app.canvas.vector.select(&id, edit::expand_to_groups(app.session.vector_tree(&id).as_deref(), &app.session.paths(&id), &sel));
-    true
 }
 
 /// The style bar changed: restyle the selection (one undo step).
@@ -664,20 +692,24 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
         app.canvas.vector.nodes = true;
     }
     let (aiming, building) = (app.canvas.vector.aiming, app.canvas.vector.building);
-    if (aiming || building || app.canvas.vector.nodes || has) && sc(Modifiers::NONE, egui::Key::Escape) {
+    let isolated = app.canvas.vector.isolation.is_some();
+    if (aiming || building || isolated || app.canvas.vector.nodes || has) && sc(Modifiers::NONE, egui::Key::Escape) {
         if aiming || building {
             (app.canvas.vector.aiming, app.canvas.vector.building) = (false, false);
         } else if app.canvas.vector.nodes {
             app.canvas.vector.nodes = false;
+        } else if app.canvas.vector.isolation.is_some() {
+            app.canvas.vector.isolation = None;
+            app.canvas.vector.sel.clear();
         } else {
             app.canvas.vector.sel.clear();
         }
     }
     if has && sc(Modifiers::COMMAND | Modifiers::SHIFT, egui::Key::G) {
-        group(app, true);
+        crate::vops::group(app, true, ctx.input(|i| i.time));
     }
     if has && sc(Modifiers::COMMAND, egui::Key::G) {
-        group(app, false);
+        crate::vops::group(app, false, ctx.input(|i| i.time));
     }
     if has && sc(Modifiers::COMMAND, egui::Key::J) {
         duplicate(app);
@@ -690,6 +722,32 @@ fn rect_pts(b: select::Box2, to: &impl Fn(Pt) -> Pos2) -> [Pos2; 5] {
     let (x1, y1) = (b[0] + b[2], b[1] + b[3]);
     let c = [[b[0], b[1]], [x1, b[1]], [x1, y1], [b[0], y1], [b[0], b[1]]];
     c.map(to)
+}
+
+/// The isolated group's frame: a dashed box round its shapes with a
+/// "name — Esc to leave" tab (`drawIsolation`).
+fn isolation_frame(
+    painter: &egui::Painter,
+    t: &Tokens,
+    iso: &Isolation,
+    session: &Session,
+    specs: &[PathSpec],
+    scale: f64,
+    to: &impl Fn(Pt) -> Pos2,
+) {
+    let tr = session.vector_tree(session.active());
+    let Some(items) = tr.as_deref().and_then(|tr| edit::scope_items(tr, Some(&iso.group))) else { return };
+    let ids: HashSet<String> = tree::flatten_ids(items).into_iter().collect();
+    let Some(b) = select::geometry_box(specs.iter().filter(|s| s.id.as_ref().is_some_and(|i| ids.contains(i)))) else { return };
+    let pad = 6.0 / scale.max(1e-6);
+    let b = [b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad];
+    painter.add(egui::Shape::dashed_line(&rect_pts(b, to), Stroke::new(1.5, t.warning), 6.0, 4.0));
+    let corner = to([b[0], b[1]]);
+    let galley =
+        painter.layout_no_wrap(format!("{} — Esc to leave", iso.name), onepaint_ui_kit::theme::medium(12.0), Color32::from_gray(26));
+    let tab = egui::Rect::from_min_size(corner - vec2(0.0, 18.0), vec2(galley.size().x + 10.0, 17.0));
+    painter.rect_filled(tab, 0.0, t.warning);
+    painter.galley(tab.min + vec2(5.0, (17.0 - galley.size().y) / 2.0), galley, Color32::from_gray(26));
 }
 
 /// The selection's boxes and handles, the marquee, or one shape's points.
@@ -708,6 +766,9 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
             5.0,
             4.0,
         ));
+    }
+    if let Some(iso) = vs.isolation.as_ref().filter(|_| vs.layer.as_deref() == Some(id.as_str())) {
+        isolation_frame(painter, &t, iso, session, &specs, scale, &to);
     }
     if vs.layer.as_deref() != Some(id.as_str()) || vs.sel.is_empty() {
         return;

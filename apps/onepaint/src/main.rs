@@ -67,6 +67,7 @@ mod track_grid;
 mod ui_tests;
 mod update;
 mod update_ui;
+mod vector_rows;
 mod vops;
 mod vselect;
 
@@ -347,6 +348,8 @@ pub struct App {
     pub clipboard: clip::Clipboard,
     /// Layer being dragged in the layers panel.
     pub layer_drag: Option<String>,
+    /// The Layers panel's shape rows under vector layers.
+    pub vector_rows: vector_rows::Rows,
     /// A colour being dragged onto the canvas (ColorDrop).
     pub color_drop: Option<status_bar::ColorDropDrag>,
     /// Where the tool bar and the panels live (saved as `layout.json`).
@@ -491,6 +494,7 @@ impl App {
             xform_layer: None,
             clipboard: clip::Clipboard::default(),
             layer_drag: None,
+            vector_rows: Default::default(),
             color_drop: None,
             layout: layout::Layout::load(if cfg!(test) || scripted { None } else { layout::default_path() }),
             dock: Default::default(),
@@ -1593,6 +1597,20 @@ impl App {
             }
             if on(Action::ToolPen) {
                 self.set_tool(Tool::Pen);
+            }
+            if self.session.tool() == Tool::SelectShape {
+                if on(Action::VectorClip) {
+                    vops::make_clip(self, now);
+                }
+                if on(Action::VectorReleaseClip) {
+                    vops::release_clip(self, now);
+                }
+                if on(Action::VectorCompound) {
+                    vops::make_compound_path(self, now);
+                }
+                if on(Action::VectorReleaseCompound) {
+                    vops::release_compound_path(self, now);
+                }
             }
             if on(Action::ToolSelectShape) {
                 self.set_tool(Tool::SelectShape);
