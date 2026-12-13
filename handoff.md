@@ -74,8 +74,9 @@ cropped) and paper (sharp::shade_paper at document positions); test
 styles_and_paper_are_staged_at_scale; debug ONEPAINT_SHARP_STYLED=1 with
 the `sharp` scene. Artboard export at 1×/2×/3×
 (Boards.export_scale, scale picker beside Export, @2x names, DPI × k).
-The three divergences from the 2026-12-13 plan are done. Still waiting on
-the user's happypaint gradient fix (not on GitHub dev as of 67d35d17).
+The three divergences from the 2026-12-13 plan are done. The gradient fix was
+happypaint v0.241.35 (pen undo, fee35de7): reviewed, not a problem in
+onepaint; regression test added. happypaint reviewed up to 13606688.
 The user mentioned a happypaint gradient fix that wasn't pushed yet (as of
 2026-12-13): port it when it lands.
 

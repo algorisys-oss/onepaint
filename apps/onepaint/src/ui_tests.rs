@@ -1816,3 +1816,32 @@ fn artboards_export_at_two_or_three_times() {
     assert_eq!(crate::artboard_tool::scale_suffix(2), "@2x");
     assert_eq!(crate::artboard_tool::scale_suffix(1), "");
 }
+
+/// A press the platform sends twice (a pen's contact and its emulated mouse
+/// press, a few ms apart) is one stroke and one undo step (happypaint
+/// v0.241.35: the Gradient's first stroke was a full-canvas fill).
+#[test]
+fn a_doubled_press_is_one_stroke_and_one_undo_step() {
+    for tool in [Tool::Brush, Tool::Eraser, Tool::Gradient] {
+        let mut h = harness();
+        h.run();
+        h.state_mut().set_tool(tool);
+        h.run();
+        let before = h.state().session.history_len();
+        let (a, b) = (pos2(500.0, 400.0), pos2(640.0, 430.0));
+        h.event(Event::PointerMoved(a));
+        h.step();
+        press(&mut h, a, true, Default::default());
+        h.event(Event::PointerMoved(a + egui::vec2(3.0, 1.0)));
+        h.step();
+        // The second press of the same contact.
+        press(&mut h, a + egui::vec2(3.0, 1.0), true, Default::default());
+        for i in 1..=8 {
+            h.event(Event::PointerMoved(a + (b - a) * (i as f32 / 8.0)));
+            h.step();
+        }
+        press(&mut h, b, false, Default::default());
+        h.run();
+        assert_eq!(h.state().session.history_len() - before, 1, "{tool:?}");
+    }
+}
