@@ -34,6 +34,19 @@ pub struct Boards {
     pub move_art: bool,
     /// Boards and shapes snap (smart guides on).
     pub smart: bool,
+    /// Raster export size, 1..=3 (`ARTBOARD_SCALES`; 0 reads as 1).
+    pub export_scale: u8,
+}
+
+impl Boards {
+    pub fn scale(&self) -> u8 {
+        self.export_scale.clamp(1, 3)
+    }
+}
+
+/// A file's `@2x` / `@3x` ending for export scale `k` (none at 1×).
+pub fn scale_suffix(k: u8) -> String {
+    if k > 1 { format!("@{k}x") } else { String::new() }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -459,6 +472,10 @@ pub fn bar(app: &mut crate::App, ui: &mut egui::Ui, now: f64) {
             app.session.execute(Command::ResizeCanvas { width: f.width as u32, height: f.height as u32, dx: f.dx as i32, dy: f.dy as i32 });
     }
     if !boards.is_empty() {
+        let k = app.canvas.boards.scale();
+        if let Some(i) = menu_dropdown(ui, &format!("{k}×"), &["1×", "2×", "3×"], Some(usize::from(k - 1))).map(|i| i as u8 + 1) {
+            app.canvas.boards.export_scale = i;
+        }
         match menu_dropdown(ui, "Export", &["Artboards as PNG…", "Artboards as JPEG…", "Artboards as SVG…", "Artboards as PDF…"], None)
         {
             Some(0) => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Png, now),
@@ -496,13 +513,15 @@ pub fn export(app: &mut crate::App, format: onepaint_formats::export::ExportForm
     }
     let Some(dir) = rfd::FileDialog::new().set_title("Export artboards to").pick_folder() else { return };
     let ext = if format == ExportFormat::Jpeg { "jpg" } else { "png" };
-    let o = ExportOptions { format, ..Default::default() };
+    let k = app.canvas.boards.scale();
+    let o = ExportOptions { format, scale: f64::from(k), ..Default::default() };
+    let suffix = scale_suffix(k);
     match app.session.export_artboards(&o) {
         Ok(files) => {
             let mut written = 0;
             let names = file_names(&files.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>());
             for ((_, bytes), stem) in files.iter().zip(names) {
-                if std::fs::write(dir.join(format!("{stem}.{ext}")), bytes).is_ok() {
+                if std::fs::write(dir.join(format!("{stem}{suffix}.{ext}")), bytes).is_ok() {
                     written += 1;
                 }
             }

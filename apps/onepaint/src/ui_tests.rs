@@ -1795,3 +1795,24 @@ fn select_shape_edits_the_shapes_of_a_vector_layer() {
     assert!(h.state().session.is_path_layer(&id), "still a vector layer");
     assert_eq!(steps(&h), n2, "nothing painted");
 }
+
+#[test]
+fn artboards_export_at_two_or_three_times() {
+    use onepaint_doc::artboards::Artboard;
+    let mut h = harness();
+    h.run();
+    let b = Artboard { id: "a1".into(), name: "Cover".into(), x: 10.0, y: 10.0, width: 100.0, height: 50.0 };
+    h.state_mut().session.execute(Command::SetArtboards { artboards: vec![b] }).unwrap();
+    h.state_mut().set_tool(Tool::Artboard);
+    h.run();
+    assert_eq!(h.state().canvas.boards.scale(), 1);
+    // The scale picker beside Export.
+    h.get_by_label("1×").click();
+    h.run();
+    h.get_by_label("2×").click();
+    h.run();
+    assert_eq!(h.state().canvas.boards.scale(), 2);
+    assert!(h.query_by_label("2×").is_some(), "it shows the chosen scale");
+    assert_eq!(crate::artboard_tool::scale_suffix(2), "@2x");
+    assert_eq!(crate::artboard_tool::scale_suffix(1), "");
+}

@@ -97,11 +97,19 @@ impl Session {
 
     /// Every artboard cut from what you see and encoded: (board, bytes).
     /// Parts of a board off the canvas are transparent (white in a JPEG).
+    /// `o.scale` is a whole 1..=3 (@2x, @3x: resampled smoothly; the DPI
+    /// goes up with it, so the print size stays).
     pub fn export_artboards(
         &self,
         o: &onepaint_formats::export::ExportOptions,
     ) -> Result<Vec<(onepaint_doc::artboards::Artboard, Vec<u8>)>, EngineError> {
-        let o = onepaint_formats::export::ExportOptions { dpi: self.doc.dpi, display_p3: self.doc.color_space == "display-p3", ..*o };
+        let k = o.scale.round().clamp(1.0, 3.0);
+        let o = onepaint_formats::export::ExportOptions {
+            scale: k,
+            dpi: self.doc.dpi * k,
+            display_p3: self.doc.color_space == "display-p3",
+            ..*o
+        };
         let press = onepaint_color::cmyk::builtin_press();
         let mut out = Vec::new();
         for (b, px, w, h) in self.artboard_crops() {

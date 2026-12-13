@@ -68,8 +68,14 @@ relief rounding, pre-0.47 files as 8-bit, v3 `text` lifted to `texts`, the
 R10 format corpus as an engine test. Path-text handles done
 (text outline.rs path_handles / drag_path_handle, canvas Drag::PathTextHandle);
 the Text editor popover now uses window coords and sits beside the text
-(text_ui::place_beside). Next: sharp zoom with styles and paper, artboard
-export at 2×/3×.
+(text_ui::place_beside). Committed ad9688b. Sharp zoom now takes
+layer styles (px sizes scaled; the stage padded by their reach, then
+cropped) and paper (sharp::shade_paper at document positions); test
+styles_and_paper_are_staged_at_scale; debug ONEPAINT_SHARP_STYLED=1 with
+the `sharp` scene. Artboard export at 1×/2×/3×
+(Boards.export_scale, scale picker beside Export, @2x names, DPI × k).
+The three divergences from the 2026-12-13 plan are done. Still waiting on
+the user's happypaint gradient fix (not on GitHub dev as of 67d35d17).
 The user mentioned a happypaint gradient fix that wasn't pushed yet (as of
 2026-12-13): port it when it lands.
 

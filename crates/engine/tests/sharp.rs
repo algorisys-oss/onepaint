@@ -59,3 +59,63 @@ fn a_region_too_big_or_unenlargeable_gets_no_stage() {
     s.execute(Command::AddAdjustmentLayer { kind: "gaussian-blur".into(), params }).unwrap();
     assert!(s.sharp_job([0.0, 0.0, 200.0, 100.0], 8.0, u64::MAX).is_none());
 }
+
+/// The stage at `scale`, sampled at the centre of document pixel (x, y),
+/// against the document's own composite there: the mean difference over the
+/// document pixels a stage covers, skipping `skip` px around the square's
+/// edge (where the stage is meant to differ: it is sharper).
+fn stage_vs_doc(s: &Session, view: [f64; 4], scale: f64) -> f32 {
+    let st = s.sharp_job(view, scale, u64::MAX).expect("a stage").run();
+    let doc = onepaint_compose::flatten(s.doc(), None);
+    let dw = s.doc().width as usize;
+    let (mut sum, mut n) = (0.0, 0);
+    for y in view[1] as usize..(view[1] + view[3]) as usize {
+        for x in view[0] as usize..(view[0] + view[2]) as usize {
+            let near_edge = (x as f64 - 50.3).abs() < 2.0
+                || (x as f64 - 150.3).abs() < 2.0
+                || (y as f64 - 25.0).abs() < 2.0
+                || (y as f64 - 75.0).abs() < 2.0;
+            if near_edge {
+                continue;
+            }
+            let i = ((x as f64 + 0.5 - st.x) * scale) as usize;
+            let j = ((y as f64 + 0.5 - st.y) * scale) as usize;
+            for c in 0..4 {
+                sum += (st.pixels[(j * st.width as usize + i) * 4 + c] - doc[(y * dw + x) * 4 + c]).abs();
+                n += 1;
+            }
+        }
+    }
+    sum / n as f32
+}
+
+#[test]
+fn styles_and_paper_are_staged_at_scale() {
+    let mut s = session_with_square();
+    let v = s.active().to_string();
+    let styles = serde_json::json!({"fillOpacity": 1.0, "effects": [
+        {"kind": "drop-shadow", "enabled": true, "opacity": 0.8, "color": "#ff0000", "angle": 120.0, "distance": 12.0, "size": 4.0, "spread": 0.0},
+        {"kind": "stroke", "enabled": true, "opacity": 1.0, "color": "#0000ff", "size": 3.0, "position": "outside"}
+    ]});
+    let props = onepaint_engine::LayerProps { styles: Some(Some(styles)), ..Default::default() };
+    s.execute(Command::SetLayerProps { id: v, props }).expect("styles");
+    // The whole document, and a corner of it whose shadow comes from
+    // outside the view (the stage reaches past it).
+    for view in [[0.0, 0.0, 200.0, 100.0], [140.0, 60.0, 40.0, 30.0]] {
+        let d = stage_vs_doc(&s, view, 4.0);
+        assert!(d < 0.01, "{view:?}: mean difference {d}");
+    }
+    // Overlays tied to document positions stay enlarged.
+    let v = s.active().to_string();
+    let over = serde_json::json!({"fillOpacity": 1.0, "effects": [{"kind": "pattern-overlay", "enabled": true, "opacity": 1.0}]});
+    let props = onepaint_engine::LayerProps { styles: Some(Some(over)), ..Default::default() };
+    s.execute(Command::SetLayerProps { id: v.clone(), props }).expect("styles");
+    assert!(s.sharp_job([0.0, 0.0, 200.0, 100.0], 4.0, u64::MAX).is_none());
+    s.execute(Command::SetLayerProps { id: v, props: onepaint_engine::LayerProps { styles: Some(None), ..Default::default() } }).unwrap();
+
+    // Paper: the tooth shades the stage where it shades the document.
+    let paper = onepaint_doc::Paper { grain_id: "rough-tooth".into(), scale: None, strength: 0.85 };
+    s.execute(Command::SetPaper { paper: Some(paper) }).expect("paper");
+    let d = stage_vs_doc(&s, [0.0, 0.0, 200.0, 100.0], 4.0);
+    assert!(d < 0.01, "paper: mean difference {d}");
+}

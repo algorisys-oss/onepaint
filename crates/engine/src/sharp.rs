@@ -7,11 +7,16 @@
 //! composited at document resolution and enlarged as one backdrop (what the
 //! canvas shows anyway); the stack from that node up is enlarged layer by
 //! layer, sharp layers redrawn, and composited at the stage's size. That
-//! stack must be one the compositor draws the same at any scale: no layer
-//! styles, impasto, vector masks, comic panels, knockout or position-bound
-//! adjustments; and no paper (its tooth sits on document pixels). A job runs
-//! off the UI thread: [`Session::sharp_job`] takes what it needs.
+//! stack must be one the compositor draws the same at any scale: no impasto,
+//! vector masks, comic panels, knockout or position-bound adjustments. Layer
+//! styles scale with the stage (their px sizes times the scale; not gradient
+//! or pattern overlays or bevel texture, which sit on document positions),
+//! the stage reaching past the view as far as they do. The paper's tooth
+//! shades the finished stage at document positions, as it shades the
+//! document. A job runs off the UI thread: [`Session::sharp_job`] takes what
+//! it needs.
 
+use onepaint_doc::styles::{EffectKind, LayerStyles, MAX_EFFECT_PX};
 use onepaint_doc::{Document, Layer, Node};
 use onepaint_filters::Kind;
 use onepaint_raster::{Rect, Surface};
@@ -50,6 +55,8 @@ pub struct SharpJob {
     scale: f64,
     width: u32,
     height: u32,
+    /// Stage pixels composited past each side, for layer styles' reach.
+    pad: u32,
 }
 
 /// A layer drawn from its objects: text without balloons, or vector shapes
@@ -75,13 +82,52 @@ fn pointwise(kind: &str) -> bool {
     Kind::parse(kind).is_some_and(|k| k.is_color() && !k.is_fill() && !matches!(k, Kind::Noise | Kind::Tone))
 }
 
-/// Does `n` composite the same, enlarged, at any scale?
-fn scale_free(n: &Node) -> bool {
+/// The soften the parser allows (`sanitizeEffect`).
+const MAX_SOFTEN: f32 = 16.0;
+
+/// Can `s` be drawn at `scale` by scaling its px sizes? Not overlays bound
+/// to document positions, and nothing scaled past what the parser keeps.
+fn styles_scale(s: &LayerStyles, scale: f64) -> bool {
+    let k = scale as f32;
+    s.effects.iter().filter(|e| e.active()).all(|e| {
+        !matches!(e.kind, EffectKind::GradientOverlay | EffectKind::PatternOverlay)
+            && !(e.kind == EffectKind::Bevel && e.bevel.texture_on)
+            && e.size * k <= MAX_EFFECT_PX
+            && e.distance * k <= MAX_EFFECT_PX
+            && e.bevel.soften * k <= MAX_SOFTEN
+    })
+}
+
+/// `s` with its px sizes times `scale`.
+fn scaled_styles(s: &LayerStyles, scale: f64) -> LayerStyles {
+    let k = scale as f32;
+    let mut s = s.clone();
+    for e in &mut s.effects {
+        e.size *= k;
+        e.distance *= k;
+        e.bevel.soften *= k;
+    }
+    s
+}
+
+/// The furthest the styles in `n` reach, document px.
+fn reach(n: &Node) -> i32 {
+    let own = |st: Option<LayerStyles>| st.filter(LayerStyles::is_active).map_or(0, |s| s.reach());
     match n {
-        Node::Group(g) => !g.visible || (g.styles().is_none_or(|s| !s.is_active()) && g.children.iter().all(scale_free)),
+        Node::Group(g) if g.visible => g.children.iter().map(reach).fold(own(g.styles()), i32::max),
+        Node::Layer(l) if l.visible => own(l.styles()),
+        _ => 0,
+    }
+}
+
+/// Does `n` composite the same, enlarged, at `scale`?
+fn scale_free(n: &Node, scale: f64) -> bool {
+    let styles_ok = |st: Option<LayerStyles>| st.is_none_or(|s| !s.is_active() || styles_scale(&s, scale));
+    match n {
+        Node::Group(g) => !g.visible || (styles_ok(g.styles()) && g.children.iter().all(|c| scale_free(c, scale))),
         Node::Layer(l) => {
             !l.visible
-                || (l.styles().is_none_or(|s| !s.is_active())
+                || (styles_ok(l.styles())
                     && l.height.is_none()
                     && l.vector_mask().is_none_or(|v| !v.active())
                     && !l.extra.contains_key("panel")
@@ -126,26 +172,26 @@ impl Session {
         let (x0, y0) = (x0.floor(), y0.floor());
         let view = [x0, y0, x1.ceil() - x0, y1.ceil() - y0];
         let (width, height) = stage_size(view, scale);
-        if width > MAX_SIDE || height > MAX_SIDE || u64::from(width) * u64::from(height) > max_px {
-            return None;
-        }
-        if doc.paper().is_some() {
-            return None;
-        }
         let mut start = doc.root.iter().position(holds_sharp)?;
         // A clipped layer needs its base.
         while start > 0 && matches!(&doc.root[start], Node::Layer(l) if l.clipped) {
             start -= 1;
         }
-        if !doc.root[start..].iter().all(scale_free) {
+        if !doc.root[start..].iter().all(|n| scale_free(n, scale)) {
             return None;
         }
         // A blur or other spatial layer above a sharp one bakes it into its
         // document-resolution pixels: nothing would come out sharper.
-        if !self.doc.root.iter().skip_while(|n| !holds_sharp(n)).all(scale_free) {
+        if !self.doc.root.iter().skip_while(|n| !holds_sharp(n)).all(|n| scale_free(n, scale)) {
             return None;
         }
-        Some(SharpJob { doc, start, x: view[0], y: view[1], scale, width, height })
+        let r = doc.root[start..].iter().map(reach).max().unwrap_or(0);
+        let pad = if r > 0 { (f64::from(r) * scale).ceil() as u32 + 2 } else { 0 };
+        let (pw, ph) = (width + 2 * pad, height + 2 * pad);
+        if pw > MAX_SIDE || ph > MAX_SIDE || u64::from(pw) * u64::from(ph) > max_px {
+            return None;
+        }
+        Some(SharpJob { doc, start, x: view[0], y: view[1], scale, width, height, pad })
     }
 }
 
@@ -156,9 +202,10 @@ impl SharpJob {
     }
 
     pub fn run(self) -> Stage {
-        let SharpJob { doc, start, x, y, scale, width, height } = self;
+        let SharpJob { doc, start, x, y, scale, width, height, pad } = self;
         let space = doc.space();
-        let place = Place { x, y, scale, width, height };
+        let p = f64::from(pad) / scale;
+        let place = Place { x: x - p, y: y - p, scale, width: width + 2 * pad, height: height + 2 * pad };
         // Below: composited at document resolution, enlarged.
         let mut below = doc.clone();
         below.root.truncate(start);
@@ -184,10 +231,49 @@ impl SharpJob {
         bl.pixels = backdrop;
         let mut root = vec![Node::Layer(bl)];
         root.extend(doc.root[start..].iter().map(|n| place.node(n, space)));
-        let stage = Document { width, height, root, extra: Default::default(), ..doc };
-        let pixels = onepaint_compose::flatten(&stage, None);
+        let paper = doc.paper();
+        let dpi = doc.dpi;
+        let stage = Document { width: place.width, height: place.height, root, extra: Default::default(), ..doc };
+        let padded = onepaint_compose::flatten(&stage, None);
+        let mut pixels = crop(&padded, place.width, pad, width, height);
+        if let Some(paper) = paper
+            && let Some(tex) = onepaint_brush::paper::PaperTexture::new(&paper, dpi)
+        {
+            shade_paper(&mut pixels, &tex, paper.strength(), Place { x, y, scale, width, height }, space);
+        }
         Stage { x, y, scale, width, height, pixels }
     }
+}
+
+/// The `width` × `height` stage inside `src` (`src_w` wide), `pad` in.
+fn crop(src: &[f32], src_w: u32, pad: u32, width: u32, height: u32) -> Vec<f32> {
+    if pad == 0 {
+        return src.to_vec();
+    }
+    let (sw, p, w) = (src_w as usize, pad as usize, width as usize);
+    (0..height as usize).flat_map(|j| &src[((j + p) * sw + p) * 4..((j + p) * sw + p + w) * 4]).copied().collect()
+}
+
+/// The paper's visible tooth on the stage, at the document positions of
+/// its pixels (as `compose` shades the document: `paper::shade_tile`).
+fn shade_paper(px: &mut [f32], tex: &onepaint_brush::paper::PaperTexture, strength: f64, at: Place, space: onepaint_color::Space) {
+    let amt = onepaint_brush::paper::visible_amount(strength);
+    if amt <= 0.0 {
+        return;
+    }
+    let w = at.width as usize;
+    px.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
+        let dy = at.y + (j as f64 + 0.5) / at.scale;
+        for (i, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if p[0] == 0.0 && p[1] == 0.0 && p[2] == 0.0 {
+                continue;
+            }
+            let k = onepaint_brush::paper::shade_at(tex, amt, at.x + (i as f64 + 0.5) / at.scale, dy, space);
+            for c in 0..3 {
+                p[c] = (p[c] * k[c]).min(p[3]);
+            }
+        }
+    });
 }
 
 /// Where the stage sits in the document.
@@ -216,13 +302,23 @@ impl Place {
     }
 
     fn node(&self, n: &Node, space: onepaint_color::Space) -> Node {
+        let scale = |st: Option<LayerStyles>| st.filter(LayerStyles::is_active).map(|s| scaled_styles(&s, self.scale));
         match n {
             Node::Group(g) => {
                 let mut g = g.clone();
                 g.children = g.children.iter().map(|c| self.node(c, space)).collect();
+                if let Some(s) = scale(g.styles()) {
+                    g.set_styles(Some(s));
+                }
                 Node::Group(g)
             }
-            Node::Layer(l) => Node::Layer(self.layer(l, space)),
+            Node::Layer(l) => {
+                let mut l = self.layer(l, space);
+                if let Some(s) = scale(l.styles()) {
+                    l.set_styles(Some(s));
+                }
+                Node::Layer(l)
+            }
         }
     }
 

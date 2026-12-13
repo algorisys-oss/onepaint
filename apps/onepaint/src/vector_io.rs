@@ -132,16 +132,19 @@ pub fn export_pdf(app: &mut App, now: f64) {
 }
 
 /// File ▸ Export artboards as PDF: one page per board (`flat`: each board
-/// as a picture on white).
+/// as a picture on white, at the artboard export scale: the image
+/// resolution goes up, the page size stays).
 pub fn export_artboards_pdf(app: &mut App, flat: bool, now: f64) {
-    let r = if flat { app.session.export_pdf_artboards_flat(1.0) } else { app.session.export_pdf_artboards() };
+    let k = if flat { app.canvas.boards.scale() } else { 1 };
+    let suffix = crate::artboard_tool::scale_suffix(k);
+    let r = if flat { app.session.export_pdf_artboards_flat(f64::from(k)) } else { app.session.export_pdf_artboards() };
     match r {
         Ok(None) => app.notify("No artboards to export", now),
         Ok(Some(bytes)) => {
             let boards = app.session.artboards();
             let stem = match boards.as_slice() {
-                [one] => crate::artboard_tool::file_names(std::slice::from_ref(one)).remove(0),
-                _ => format!("{}-artboards", app.session.doc().name),
+                [one] => crate::artboard_tool::file_names(std::slice::from_ref(one)).remove(0) + &suffix,
+                _ => format!("{}-artboards{suffix}", app.session.doc().name),
             };
             save(app, Ok(bytes), "pdf", "PDF document", &stem, now);
         }

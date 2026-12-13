@@ -715,6 +715,17 @@ fn vector_scene(app: &mut App, mode: &str) {
             crate::text_ui::finish(app);
             app.set_tool(onepaint_engine::Tool::Brush);
             app.canvas.vector.sel.clear();
+            // ONEPAINT_SHARP_STYLED=1: with a drop shadow on the type and paper.
+            if std::env::var_os("ONEPAINT_SHARP_STYLED").is_some() {
+                let id = app.session.active().to_string();
+                let styles = serde_json::json!({"fillOpacity": 1.0, "effects": [
+                    {"kind": "drop-shadow", "enabled": true, "opacity": 0.6, "color": "#3050c0", "angle": 120.0, "distance": 4.0, "size": 2.0}
+                ]});
+                let props = onepaint_engine::LayerProps { styles: Some(Some(styles)), ..Default::default() };
+                let _ = app.session.execute(Command::SetLayerProps { id, props });
+                let paper = onepaint_doc::Paper { grain_id: "rough-tooth".into(), scale: None, strength: 0.85 };
+                let _ = app.session.execute(Command::SetPaper { paper: Some(paper) });
+            }
             app.canvas.zoom_debug(6.0, [0.735, 0.645]);
         }
         // V5: two artboards, the second picked under the Artboard tool.

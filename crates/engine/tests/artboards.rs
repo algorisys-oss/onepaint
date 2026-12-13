@@ -39,4 +39,17 @@ fn boards_undo_follow_the_canvas_and_export() {
     let px = img.to_rgba8();
     assert_eq!(px.get_pixel(5, 5)[3], 255);
     assert_eq!(px.get_pixel(35, 5)[3], 0);
+    // @2x: twice the pixels, twice the DPI (the print size stays); scales
+    // are whole, 1 to 3.
+    let o2 = ExportOptions { format: ExportFormat::Png, scale: 2.0, ..Default::default() };
+    let files = s.export_artboards(&o2).unwrap();
+    let img = image::load_from_memory(&files[1].1).unwrap();
+    assert_eq!((img.width(), img.height()), (80, 40));
+    let png = &files[1].1;
+    let at = png.windows(4).position(|w| w == b"pHYs").expect("a pHYs chunk") + 4;
+    let dpi = f64::from(u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]])) * 0.0254;
+    assert!((dpi - 2.0 * s.doc().dpi).abs() < 1.0, "{dpi}");
+    let o9 = ExportOptions { format: ExportFormat::Png, scale: 9.0, ..Default::default() };
+    let img = image::load_from_memory(&s.export_artboards(&o9).unwrap()[1].1).unwrap();
+    assert_eq!(img.width(), 120);
 }
