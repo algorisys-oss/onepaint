@@ -1433,6 +1433,39 @@ fn type_on_path_follows_a_shape_and_outlines_make_shapes() {
 }
 
 #[test]
+fn without_a_licence_the_vector_tools_and_layer_count_are_gated() {
+    let mut h = harness();
+    h.state_mut().as_unlicensed = true;
+    h.run();
+    // A locked tool keeps the current one and says why.
+    let was = h.state().session.tool();
+    h.state_mut().set_tool(Tool::SelectShape);
+    assert_eq!(h.state().session.tool(), was);
+    assert_eq!(h.state().locked.as_ref().map(|l| l.0.as_str()), Some("Select Shape needs a onepaint licence."));
+    // The two marked menu items.
+    let menus = format!("{:?}", crate::menus::build(h.state()).iter().map(|m| &m.entries).collect::<Vec<_>>());
+    assert!(menus.contains("New vector layer (licence)") && menus.contains("Import SVG as vector layer… (licence)"));
+    // Enter licence opens Help ▸ Licence… (step: a run outlasts the prompt).
+    h.step();
+    h.step();
+    h.get_by_label("Enter licence").click();
+    h.run();
+    assert!(h.state().locked.is_none());
+    assert_eq!(h.state().popover, Some(crate::Popover::Licence));
+    h.state_mut().popover = None;
+    // Ten layers, then no more.
+    for _ in 0..12 {
+        let _ = h.state_mut().session.execute(Command::AddLayer);
+    }
+    h.step();
+    assert_eq!(onepaint_engine::layer_limit::layer_count(&h.state().session.doc().root), 10);
+    assert_eq!(h.state().locked.as_ref().map(|l| l.0.as_str()), Some("Without a licence a drawing can have 10 layers."));
+    // Free tools stay free.
+    h.state_mut().set_tool(Tool::Pen);
+    assert_eq!(h.state().session.tool(), Tool::Pen);
+}
+
+#[test]
 fn svg_imports_as_a_vector_layer() {
     let mut h = harness();
     h.run();

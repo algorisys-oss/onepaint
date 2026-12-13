@@ -93,9 +93,7 @@ impl Licence {
         lic::licence_status(self.record.as_ref(), now_ms())
     }
 
-    /// May premium features run? The single gate they should read. Nothing
-    /// is gated yet.
-    #[allow(dead_code)]
+    /// May premium features run? The single gate they read (`gating`).
     pub fn is_premium(&self) -> bool {
         self.status().is_premium()
     }

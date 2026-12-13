@@ -66,6 +66,9 @@ impl Session {
 
     /// Paste in place on a new "Pasted" layer, fitted into the canvas (PE:5537-5577).
     pub fn paste_region(&mut self, r: &Region) {
+        if self.layer_room(1).is_err() {
+            return;
+        }
         self.commit_transform();
         let (dw, dh) = (self.doc.width as i32, self.doc.height as i32);
         let (w, h) = (r.rect.w.min(dw), r.rect.h.min(dh));
@@ -87,6 +90,9 @@ impl Session {
 
     /// Place an image as a new "Image" layer, scaled down to fit and centred.
     pub fn place_image(&mut self, img: &DecodedImage) {
+        if self.layer_room(1).is_err() {
+            return;
+        }
         self.commit_transform();
         let (dw, dh) = (self.doc.width as f64, self.doc.height as f64);
         let (iw, ih) = (img.width as f64, img.height as f64);

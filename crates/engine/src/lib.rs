@@ -30,10 +30,12 @@ pub mod path_ops;
 /// Shape trees, hit tests and handles for vector layers (spec 66).
 pub use onepaint_vector as vector;
 mod doc_key_ops;
+pub mod layer_limit;
 mod pdf_ops;
 pub mod recording;
 mod saved_selection_ops;
 mod selection_ops;
+pub mod sharp;
 pub mod smart_filter_ops;
 mod smudge_ops;
 mod structure_ops;
@@ -267,6 +269,8 @@ pub enum Event {
     SavedSelectionsChanged,
     /// A document-level key changed (`symbols`, `artboards`).
     DocKeyChanged(String),
+    /// A command would have taken the drawing past its layer limit.
+    LayerLimit,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -285,6 +289,8 @@ pub enum EngineError {
     Format(String),
     #[error("{0}")]
     Invalid(String),
+    #[error("a drawing can have {0} layers")]
+    LayerLimit(usize),
 }
 
 impl From<onepaint_formats::FormatError> for EngineError {
@@ -546,6 +552,8 @@ pub struct Session {
     /// Where the last brush or eraser stroke ended (doc px), for Shift+click.
     last_stroke_end: Option<[f64; 2]>,
     events: Vec<Event>,
+    /// The most layers a drawing may grow to (the free limit), if any.
+    layer_limit: Option<usize>,
     dirty: BTreeSet<(i32, i32)>,
     seed: u32,
     selection: Option<Arc<onepaint_selection::Mask>>,
@@ -657,6 +665,7 @@ impl Session {
             closed: false,
             last_stroke_end: None,
             events: Vec::new(),
+            layer_limit: None,
             dirty: BTreeSet::new(),
             seed: 1,
             selection: None,
@@ -1433,6 +1442,7 @@ impl Session {
         if self.color_drop.is_some() {
             self.cancel_color_drop();
         }
+        self.check_layer_room(&cmd)?;
         if self.recorder.is_some() {
             let c = cmd.clone();
             self.rec(|t| recording::RecEvent::Cmd { t, cmd: Box::new(c) });

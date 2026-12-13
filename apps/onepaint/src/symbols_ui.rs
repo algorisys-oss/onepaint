@@ -243,6 +243,9 @@ pub enum MenuAction {
 }
 
 pub fn run(app: &mut App, a: MenuAction, now: f64) {
+    if !app.require(onepaint_licence::features::Feature::VectorSymbols) {
+        return;
+    }
     match a {
         MenuAction::New => new_symbol(app, now),
         MenuAction::Redefine => redefine(app, now),

@@ -30,6 +30,7 @@ mod debug;
 mod dock;
 mod export_preview_ui;
 mod gallery;
+mod gating;
 mod gestures;
 mod gradient_ui;
 mod help;
@@ -54,6 +55,7 @@ mod progressive;
 mod reference;
 mod saving;
 mod settings;
+mod sharp_view;
 mod status_bar;
 mod style_presets;
 mod styles_ui;
@@ -317,6 +319,12 @@ pub struct App {
     pub palette_rename: Option<String>,
     pub thumbs: thumbs::Thumbs,
     pub toast: Option<(String, f64)>,
+    /// The locked prompt (spec 67): its text and when it goes.
+    pub locked: Option<(String, f64)>,
+    /// `ONEPAINT_AS_UNLICENSED=1`: a development build acts unlicensed.
+    pub as_unlicensed: bool,
+    /// This frame's time (s), for gates called without one.
+    pub clock: f64,
     /// The open in-app question (`ask.rs`).
     pub ask: Option<ask::Ask>,
     /// Where the Gradient tool's state persists, and its selected stop.
@@ -476,6 +484,9 @@ impl App {
             palette_rename: None,
             thumbs: thumbs::Thumbs::default(),
             toast: None,
+            locked: None,
+            as_unlicensed: std::env::var("ONEPAINT_AS_UNLICENSED").is_ok_and(|v| v == "1"),
+            clock: 0.0,
             ask: None,
             gradient_path: None,
             gradient_sel: 0,
@@ -1286,6 +1297,16 @@ impl App {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        // A locked tool keeps the current one (spec 67).
+        use onepaint_licence::features::Feature;
+        let gate = match tool {
+            Tool::SelectShape => Some(Feature::VectorSelect),
+            Tool::Artboard => Some(Feature::Artboards),
+            _ => None,
+        };
+        if gate.is_some_and(|f| !self.require(f)) {
+            return;
+        }
         let was = self.session.tool();
         if tool != Tool::Pen {
             self.canvas.pen.building = None;
@@ -1830,8 +1851,10 @@ impl eframe::App for App {
             self.push_recent();
         }
         let mut memory_check = false;
+        let now = ctx.input(|i| i.time);
         for e in self.session.drain_events() {
             match e {
+                Event::LayerLimit => self.layer_limit_hit(),
                 Event::LayersChanged | Event::DocumentReplaced => {
                     self.thumbs.clear();
                     memory_check = true;
@@ -1843,7 +1866,6 @@ impl eframe::App for App {
                 _ => {}
             }
         }
-        let now = ctx.input(|i| i.time);
         self.check_gpu(now);
         if memory_check {
             self.check_memory(now);
@@ -1895,6 +1917,7 @@ impl eframe::App for App {
             self.licence.tick(&ctx);
             update_ui::tick(self, &ctx);
         }
+        gating::sync(self, ctx.input(|i| i.time));
         update_ui::card(self, &ctx);
         ask::show(self, &ctx);
         loading::show(self, &ctx);

@@ -30,6 +30,10 @@ struct Uniforms {
     // Spec 50: x = 1 when the composite holds premultiplied sRGB values.
     // y, z = 1 when the view is mirrored left–right, top–bottom.
     space: vec4<f32>,
+    // Spec 66 V8: the sharp stage's corner (doc px), scale and shown flag;
+    // its size in stage px.
+    sharp: vec4<f32>,
+    sharp_size: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -38,6 +42,8 @@ struct Uniforms {
 @group(0) @binding(3) var sel_tex: texture_2d_array<f32>;
 // The press's proof LUT (gamma sRGB on white → print, ΔE in alpha), 33³.
 @group(0) @binding(4) var proof_lut: texture_3d<f32>;
+// The visible region composited at screen resolution (spec 66 V8).
+@group(0) @binding(5) var sharp_tex: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -79,6 +85,13 @@ fn load_doc(p: vec2<i32>, level: u32, size: vec2<i32>) -> vec4<f32> {
 // box-filtered pyramid, so zoomed-out views read one level, bilinearly. Across
 // several sheets the bilinear filter is done by hand, so seams don't show.
 fn sample_doc(d: vec2<f32>) -> vec4<f32> {
+    // Zoomed in: the sharp stage where it reaches (spec 66 V8).
+    if (u.sharp.w > 0.5) {
+        let s = (d - u.sharp.xy) * u.sharp.z;
+        if (all(s >= vec2<f32>(0.0)) && all(s < u.sharp_size.xy)) {
+            return textureSampleLevel(sharp_tex, samp, s / u.sharp_size.xy, 0.0);
+        }
+    }
     if (u.sheets.z * u.sheets.w < 1.5) {
         return textureSampleLevel(tex, samp, d / u.doc_size, 0, u.sel.z);
     }

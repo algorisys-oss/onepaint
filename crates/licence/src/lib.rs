@@ -5,10 +5,10 @@
 //!
 //! Pure: no I/O, no clock, no randomness. The app passes the time in, owns
 //! the device id and the stored record, and supplies the HTTP [`Transport`].
-//! Nothing is gated on the licence yet; [`LicenceStatus::is_premium`] is the
-//! seam premium features will read.
+//! [`LicenceStatus::is_premium`] decides what [`features`] allows (spec 67).
 
 mod api;
+pub mod features;
 mod flow;
 mod key;
 mod status;

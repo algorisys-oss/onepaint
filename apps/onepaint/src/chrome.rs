@@ -104,6 +104,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         }
     }
     toast(app, ctx, screen);
+    crate::gating::prompt(app, ctx, screen);
     resize_edges(app, ctx);
 }
 

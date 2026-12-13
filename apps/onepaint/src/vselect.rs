@@ -669,6 +669,9 @@ pub fn paste(app: &mut App) -> bool {
     let id = match active_editable(app) {
         Some(id) => id,
         None => {
+            if !app.require(onepaint_licence::features::Feature::VectorLayers) {
+                return false;
+            }
             let _ = app.session.execute(Command::CreateVectorLayer { name: None });
             app.session.active().to_string()
         }

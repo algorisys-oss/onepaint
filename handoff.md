@@ -56,9 +56,13 @@ TextSpec.on_path; engine text_path_ops.rs (Command::CreateOutlines,
 sync_linked_texts in every path edit's tree_edit, moving a linked text
 carries its shape); app text_shapes.rs (Path ▾ Type on Path, Layer ▸
 Create outlines / Ctrl+Shift+O, the editor's Path rows).
-ONEPAINT_VECTOR=textpath is the visual check. Next: V8 (sharp zoom), then
-parity item 29 (licence gating). Specs for both: spec 66 and the V7/V8
-read-through (v7-spec.md in the old scratchpad; re-read happypaint if gone).
+ONEPAINT_VECTOR=textpath is the visual check. V6+V7 committed (cb29994).
+V8 done: engine sharp.rs (Session::sharp_job → SharpJob::run → Stage,
+eligibility, backdrop + enlarged stack), app sharp_view.rs (settle, worker,
+revision), gpu set_sharp + canvas.wgsl binding 5. Visual check:
+ONEPAINT_VECTOR=sharp ONEPAINT_SHOT_AT=4 (new: delayed screenshot).
+Item 29 done: spec 67 (licence features table, engine layer_limit.rs,
+app gating.rs). Parity delta 2026-12-12 is complete.
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

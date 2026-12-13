@@ -5,12 +5,16 @@
 use crate::App;
 use crate::canvas::TextEdit;
 use onepaint_engine::{Command, Tool};
+use onepaint_licence::features::Feature;
 use onepaint_text::TextSpec;
 use onepaint_text::on_path::{PathSource, TextPath, VAlign, first_usable, to_text_path};
 
 /// Path ▾ Type on Path: a new text layer running along the one selected
 /// shape, following it as it changes.
 pub fn type_on_path(app: &mut App, now: f64) {
+    if !app.require(Feature::TypeOnPath) {
+        return;
+    }
     let vs = &app.canvas.vector;
     let active = app.session.active().to_string();
     let layer = app.session.is_editable_vector_layer(&active).then_some(active);
@@ -64,6 +68,9 @@ pub fn create_outlines_here(app: &mut App, now: f64) {
 }
 
 pub fn create_outlines(app: &mut App, id: &str, indices: Option<Vec<usize>>, now: f64) {
+    if !app.require(Feature::TextOutlines) {
+        return;
+    }
     let texts = app.session.texts(id);
     let wanted: Vec<usize> = indices.clone().unwrap_or_else(|| (0..texts.len()).collect());
     let balloons = wanted.iter().filter(|&&i| texts.get(i).is_some_and(|t| t.balloon.is_some())).count();

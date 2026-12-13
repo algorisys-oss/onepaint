@@ -17,7 +17,7 @@
 //!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points, `aim` aims the
 //!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder, `isolate` groups the
 //!   first two and works inside the group with the shape rows open in Layers, `artboards` adds two
-//!   artboards under the Artboard tool, `textpath` sets type along the ellipse.
+//!   artboards under the Artboard tool, `textpath` sets type along the ellipse, `locked` shows the licence prompt.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -51,6 +51,9 @@ use onepaint_stroke::StrokePoint;
 pub struct Debug {
     frame: u64,
     shot: Option<String>,
+    /// `ONEPAINT_SHOT_AT`: seconds to wait before the screenshot (for
+    /// things that settle, like sharp zoom).
+    shot_at: Option<f64>,
     demo: bool,
     popover: Option<Popover>,
     exit: bool,
@@ -102,6 +105,7 @@ impl Debug {
         Self {
             frame: 0,
             shot: var("ONEPAINT_SCREENSHOT"),
+            shot_at: var("ONEPAINT_SHOT_AT").and_then(|v| v.parse().ok()),
             demo: var("ONEPAINT_DEMO").is_some(),
             popover: var("ONEPAINT_POPOVER").and_then(|p| match p.as_str() {
                 "layers" => Some(Popover::Layers),
@@ -548,11 +552,17 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         let b = app.session.current_brush().clone();
         app.studio.scribble(&b, [lin[0], lin[1], lin[2]]);
     }
-    if frame == 12 && app.debug.shot.is_some() {
+    let due = match app.debug.shot_at {
+        Some(at) => frame > 12 && ctx.input(|i| i.time) >= at && app.debug.shot.is_some(),
+        None => frame == 12 && app.debug.shot.is_some(),
+    };
+    if due {
+        app.debug.shot_at = None;
+        app.debug.frame = 13;
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
     }
     let active = app.debug.demo || app.debug.popover.is_some() || app.debug.shot.is_some();
-    if active && frame < 40 {
+    if active && (frame < 40 || app.debug.shot_at.is_some()) {
         ctx.request_repaint();
     }
     let shots: Vec<_> = ctx.input(|i| {
@@ -670,6 +680,15 @@ fn vector_scene(app: &mut App, mode: &str) {
             app.canvas.vector.sel = vec![1];
             app.vector_rows.open.insert(id.clone());
         }
+        // Spec 67: acting unlicensed, Select Shape asks for a licence.
+        "locked" => {
+            app.as_unlicensed = true;
+            app.set_tool(onepaint_engine::Tool::SelectShape);
+            // Held up for the screenshot.
+            if let Some(l) = app.locked.as_mut() {
+                l.1 = f64::MAX;
+            }
+        }
         // V7: type on the ellipse.
         "textpath" => {
             app.set_tool(onepaint_engine::Tool::SelectShape);
@@ -681,6 +700,22 @@ fn vector_scene(app: &mut App, mode: &str) {
                 te.spec.font_size_px = 80.0;
                 crate::text_ui::apply(app);
             }
+        }
+        // V8: zoomed in on the type, for sharp zoom (with ONEPAINT_SHOT_AT).
+        "sharp" => {
+            app.set_tool(onepaint_engine::Tool::SelectShape);
+            app.canvas.vector.sync(&app.session);
+            app.canvas.vector.sel = vec![1];
+            crate::text_shapes::type_on_path(app, 0.0);
+            if let Some(te) = app.canvas.text_edit.as_mut() {
+                te.spec.text = "sharp at any zoom".into();
+                te.spec.font_size_px = 60.0;
+                crate::text_ui::apply(app);
+            }
+            crate::text_ui::finish(app);
+            app.set_tool(onepaint_engine::Tool::Brush);
+            app.canvas.vector.sel.clear();
+            app.canvas.zoom_debug(6.0, [0.735, 0.645]);
         }
         // V5: two artboards, the second picked under the Artboard tool.
         "artboards" => {

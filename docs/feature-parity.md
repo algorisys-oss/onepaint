@@ -85,7 +85,7 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] SVG (V6): File ▸ Import SVG as vector layer (paths, basic shapes, transforms, styles, gradients, `<use>`/`<symbol>`, groups, clip paths; scaled to fit); Export dialog SVG (plain vector layers as paths with gradients, groups, clipping masks and symbols; other layers as PNGs; opacity, blend modes, hidden layers, masks); artboards as SVG
 - [x] PDF (V6): the Export dialog's PDF (plain vector layers as paths with gradient shadings and soft masks, clipping masks as clip paths, other layers as lossless images, opacity/blend/mask as transparency groups, page size from the DPI, sRGB output intent); artboards as a multi-page vector PDF or a flattened one
 - [x] Text and shapes (V7): Path ▾ Type on Path (text follows its shape; start, end, align to path, Flip, Release, Unlink in the Text editor); Create Outlines (Layer menu, Ctrl+Shift+O, the Text editor) turns text into one vector shape per letter, grouped per object
-- [ ] Vector layers V8: sharp zoom
+- [x] Sharp zoom (V8): zoomed in past 125 %, text and vector layers are redrawn at screen resolution once the view rests (120 ms), composited on a worker
 - [x] Adjustment layers and fill layers (colour, fill and spatial kinds all composite live)
 - [x] Per-layer smart-filter stacks (add from any filter, toggle, edit, remove, bake; cached; exported)
 - [x] Layer styles on layers and groups: all 10 effects, Fill opacity, Global Light, built-in and user presets, `.asl` import, Bake, on the GPU and in PSD `lfx2`/`lmfx` (happypaint v0.196; spec 56)
@@ -265,6 +265,12 @@ Source: `components/toolbar/toolbar.tsx`, `components/dock/`, `state/dock-store.
   30-day offline grace, daily re-check, Check now, Remove from this device
   (frees the seat) (happypaint v0.213.0/v0.215.0; `crates/licence`,
   divergence 65)
+- [x] Licence gating (spec 67): the vector tools (vector layers and shapes,
+  Select Shape, shape gradients, Pathfinder, Offset Path / Outline Stroke,
+  symbols, Create Outlines, type on a path, artboards, SVG import) need a
+  licence, with a prompt that offers Enter licence; without one a drawing
+  holds 10 layers. Text, the Pen and every export stay free; development
+  builds are unlocked (`ONEPAINT_AS_UNLICENSED=1` to test)
 - [x] Self-update: feed check after start and every 6 h, Install and restart
   / Later card, signed downloads, Help ▸ Check for updates (happypaint
   v0.214.0; divergences 66, 67)

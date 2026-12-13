@@ -103,6 +103,8 @@ struct CanvasCallback {
     interactive: bool,
     /// Where tiles the GPU couldn't take go, for the CPU next frame.
     failed: Arc<std::sync::Mutex<Vec<(i32, i32)>>>,
+    /// A new sharp stage to show, or none (spec 66 V8).
+    sharp: crate::sharp_view::SharpUpload,
 }
 
 impl CallbackTrait for CanvasCallback {
@@ -132,6 +134,17 @@ impl CallbackTrait for CanvasCallback {
             }
             gpu.set_view_modes(device, queue, &self.view, self.press.as_ref());
             gpu.set_space(self.space);
+            if let Some(s) = &self.sharp {
+                let image = s.as_deref().map(|s| onepaint_gpu::SharpImage {
+                    x: s.x as f32,
+                    y: s.y as f32,
+                    scale: s.scale as f32,
+                    width: s.width,
+                    height: s.height,
+                    pixels: &s.pixels,
+                });
+                gpu.set_sharp(device, queue, image);
+            }
             gpu.set_view(queue, &self.params);
         }
         Vec::new()
@@ -473,6 +486,12 @@ pub struct Canvas {
     /// Tiles the GPU compositor couldn't take, reported by the paint
     /// callback; the next frame composites them on the CPU.
     gpu_failed: Arc<std::sync::Mutex<Vec<(i32, i32)>>>,
+    /// Sharp zoom's stage (spec 66 V8).
+    sharp: crate::sharp_view::SharpView,
+    /// What the licence allows (spec 67), and a locked feature the canvas
+    /// turned away this frame, for the app to explain.
+    pub access: onepaint_licence::features::Access,
+    pub locked_hit: Option<onepaint_licence::features::Feature>,
     cpu_only: std::collections::BTreeSet<(i32, i32)>,
     /// The level shown, from the zoom.
     lod: usize,
@@ -560,6 +579,9 @@ impl Canvas {
             hold: HoldTracker::default(),
             levels: Default::default(),
             gpu_failed: Default::default(),
+            sharp: Default::default(),
+            access: Default::default(),
+            locked_hit: None,
             cpu_only: Default::default(),
             lod: 0,
             warm_layer: None,
@@ -790,6 +812,16 @@ impl Canvas {
     pub fn doc_to_win(&self, d: Pt) -> [f64; 2] {
         let s = self.view.doc_to_screen(d);
         [s[0] + self.screen_origin.x as f64, s[1] + self.screen_origin.y as f64]
+    }
+
+    /// Debug scenes: `scale` doc → screen px, centred on a point given as
+    /// fractions of the document.
+    pub fn zoom_debug(&mut self, scale: f64, at: [f64; 2]) {
+        // The view centre shows doc point p when offset = -(p - doc / 2) · scale.
+        let d = [self.doc_size[0] as f64, self.doc_size[1] as f64];
+        self.view.scale = scale;
+        self.view.rotation = 0.0;
+        self.view.offset = [-(at[0] - 0.5) * d[0] * scale, -(at[1] - 0.5) * d[1] * scale];
     }
 
     fn doc_pt(&self, p: Pos2) -> Pt {
@@ -1066,6 +1098,14 @@ impl Canvas {
                 let stops = self.gradient_stops(session);
                 session.gradient_update(d, d, self.gradient.shape, &stops);
                 Drag::Gradient { start: d }
+            }
+            // Vector shapes need a licence (spec 67).
+            Tool::Shape
+                if session.is_editable_vector_layer(session.active())
+                    && !self.access.enabled(onepaint_licence::features::Feature::VectorShapes) =>
+            {
+                self.locked_hit = Some(onepaint_licence::features::Feature::VectorShapes);
+                Drag::None
             }
             Tool::Shape if session.is_editable_vector_layer(session.active()) => {
                 let o = self.options;
@@ -1756,7 +1796,11 @@ impl Canvas {
         self.vector.hover = self.hover_doc;
 
         // ── Display ──
-        self.levels.dirty(session.take_dirty_tiles());
+        let dirty = session.take_dirty_tiles();
+        if !dirty.is_empty() {
+            self.sharp.dirty();
+        }
+        self.levels.dirty(dirty);
         let failed = std::mem::take(&mut *self.gpu_failed.lock().unwrap_or_else(|e| e.into_inner()));
         if !failed.is_empty() {
             self.levels.dirty(failed.iter().copied());
@@ -1775,6 +1819,16 @@ impl Canvas {
             None
         };
         let now = ui.input(|i| i.time);
+        let sharp = if gpu {
+            let corners = [pos2(0.0, 0.0), pos2(rect.width(), 0.0), pos2(0.0, rect.height()), pos2(rect.width(), rect.height())]
+                .map(|p| self.doc_pt(p));
+            let (x0, x1) = corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+            let (y0, y1) = corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+            let fb = f64::from(rect.width() * ppp) * f64::from(rect.height() * ppp);
+            self.sharp.frame(session, [x0, y0, x1 - x0, y1 - y0], self.view.scale * ppp as f64, (fb * 4.0) as u64, now, ui.ctx())
+        } else {
+            None
+        };
         let params = ViewParams {
             origin: [rect.left() * ppp, rect.top() * ppp],
             size: [rect.width() * ppp, rect.height() * ppp],
@@ -1805,6 +1859,7 @@ impl Canvas {
                     space: session.doc().space(),
                     interactive: session.is_stroking(),
                     failed: self.gpu_failed.clone(),
+                    sharp,
                 },
             ));
         }

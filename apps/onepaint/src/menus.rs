@@ -9,6 +9,7 @@ use crate::{App, Popover, dock};
 use egui::Context;
 use onepaint_engine::Command;
 use onepaint_filters::Kind;
+use onepaint_licence::features::Feature;
 use onepaint_ui_kit::menu_bar::{Menu, MenuEntry, MenuItem};
 
 macro_rules! cmds {
@@ -117,7 +118,7 @@ pub fn build(app: &App) -> Vec<Menu> {
         Item(item(Cmd::ExportBoardsPdfFlat, "Export artboards as PDF (flattened image)…").enabled(!app.session.artboards().is_empty())),
         Sep,
         row(Cmd::PlaceImage, "Insert image…"),
-        row(Cmd::ImportSvg, "Import SVG as vector layer…"),
+        row(Cmd::ImportSvg, &crate::gating::label(app, Feature::SvgImport, "Import SVG as vector layer…")),
         row(Cmd::PasteImage, "Paste image from clipboard"),
         Sep,
         row(Cmd::Paper, "Paper…"),
@@ -258,7 +259,7 @@ pub fn build(app: &App) -> Vec<Menu> {
     let mask = layer.is_some_and(|l| l.mask.is_some());
     let mut layer_menu = vec![
         row(Cmd::NewLayer, "New layer"),
-        row(Cmd::NewVectorLayer, "New vector layer"),
+        row(Cmd::NewVectorLayer, &crate::gating::label(app, Feature::VectorLayers, "New vector layer")),
         row(Cmd::NewGroup, "New group"),
         Item(item(Cmd::Duplicate, if group { "Duplicate group" } else { "Duplicate" }).enabled(has)),
         Item(item(Cmd::Delete, if group { "Delete group" } else { "Delete" }).enabled(has)),
@@ -610,7 +611,11 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::MergeVisible => exec(app, Command::MergeVisible),
         Cmd::Flatten => exec(app, Command::FlattenImage),
         Cmd::NewLayer => exec(app, Command::AddLayer),
-        Cmd::NewVectorLayer => exec(app, Command::CreateVectorLayer { name: None }),
+        Cmd::NewVectorLayer => {
+            if app.require(Feature::VectorLayers) {
+                exec(app, Command::CreateVectorLayer { name: None });
+            }
+        }
         Cmd::NewGroup => exec(app, Command::AddGroup),
         Cmd::Duplicate => exec(app, Command::DuplicateLayer { id: active }),
         Cmd::Delete => exec(app, Command::DeleteLayer { id: active }),

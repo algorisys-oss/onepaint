@@ -13,6 +13,7 @@ use onepaint_engine::vector::pathfinder::{self, DIVIDE_MAX, PathfinderOp, ShapeF
 use onepaint_engine::vector::tree::{self, VectorNode};
 use onepaint_engine::vector::{compound, edit, select};
 use onepaint_engine::{Command, Session};
+use onepaint_licence::features::Feature;
 use onepaint_stroke::bezier::{Gradient, PathSpec, Pt, flatten_subpath};
 use onepaint_ui_kit::{Tokens, icons};
 use std::collections::HashSet;
@@ -171,6 +172,9 @@ fn swatches(app: &App) -> ([f32; 3], [f32; 3]) {
 
 /// The Fill picker: a new gradient runs foreground → background.
 pub fn set_fill_kind(app: &mut App, kind: FillKind) {
+    if matches!(kind, FillKind::Linear | FillKind::Radial) && !app.require(Feature::VectorGradients) {
+        return;
+    }
     let Some(id) = active_editable(app) else { return };
     let (from, to) = swatches(app);
     let sel = app.canvas.vector.sel.clone();
@@ -200,6 +204,9 @@ pub fn toggle_aim(app: &mut App, now: f64) {
 }
 
 pub fn toggle_builder(app: &mut App, now: f64) {
+    if !app.canvas.vector.building && !app.require(Feature::VectorPathfinder) {
+        return;
+    }
     if app.canvas.vector.building {
         app.canvas.vector.building = false;
         return;
@@ -228,6 +235,9 @@ fn replace_selection(app: &mut App, id: &str, added: &[PathSpec], front: bool) {
 }
 
 pub fn run_pathfinder(app: &mut App, op: PathfinderOp, now: f64) {
+    if !app.require(Feature::VectorPathfinder) {
+        return;
+    }
     if app.canvas.vector.sel.len() < 2 {
         app.notify("Select two or more shapes (Shift+click) for Pathfinder", now);
         return;
@@ -286,6 +296,9 @@ pub fn offset_path(app: &mut App, d: f64, now: f64) {
 /// Outline Stroke: each selected shape's stroke becomes a filled shape
 /// (its fill, if any, stays as a shape of its own).
 pub fn outline_stroke(app: &mut App, now: f64) {
+    if !app.require(Feature::VectorPathOps) {
+        return;
+    }
     if app.canvas.vector.sel.is_empty() {
         app.notify("Select stroked shapes to outline", now);
         return;
@@ -342,6 +355,9 @@ pub fn parse_offset(text: &str) -> Option<f64> {
 }
 
 pub fn ask_offset(app: &mut App) {
+    if !app.require(Feature::VectorPathOps) {
+        return;
+    }
     let d = app.settings.offset_distance;
     let d = if d.is_finite() && d != 0.0 { d.clamp(-OFFSET_MAX, OFFSET_MAX) } else { 10.0 };
     app.ask = Some(Ask {

@@ -65,6 +65,10 @@ pub fn import_text(app: &mut App, text: &str, name: &str, now: f64) {
 
 /// File ▸ Import SVG as vector layer…
 pub fn import_file(app: &mut App, now: f64) {
+    // Asked before the file picker (happypaint svg-import-action.ts).
+    if !app.require(onepaint_licence::features::Feature::SvgImport) {
+        return;
+    }
     let Some(path) = rfd::FileDialog::new().add_filter("SVG image", &["svg"]).pick_file() else { return };
     let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     match std::fs::read(&path) {

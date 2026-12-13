@@ -71,6 +71,21 @@ struct Uniforms {
     hi: [f32; 4],
     /// x: 1 when the composite holds sRGB values (8-bit documents, spec 50).
     space: [f32; 4],
+    /// Sharp zoom (spec 66 V8): the stage's corner in document px, its
+    /// scale, and 1 when shown; then its size in stage px.
+    sharp: [f32; 4],
+    sharp_size: [f32; 4],
+}
+
+/// A region of the document composited at screen resolution (spec 66 V8):
+/// premultiplied f32 RGBA, row-major, in the composite's space.
+pub struct SharpImage<'a> {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: &'a [f32],
 }
 
 struct DocTextures {
@@ -107,6 +122,9 @@ pub struct CanvasGpu {
     proof_dummy: wgpu::TextureView,
     /// The document's pixel values are sRGB (spec 50).
     gamma: bool,
+    /// The sharp stage (spec 66 V8): its view and place (x, y, scale, size).
+    sharp: Option<(wgpu::TextureView, [f32; 4], [f32; 4])>,
+    sharp_dummy: wgpu::TextureView,
 }
 
 impl CanvasGpu {
@@ -162,6 +180,16 @@ impl CanvasGpu {
                         multisampled: false,
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D3,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
                     },
                     count: None,
                 },
@@ -234,6 +262,61 @@ impl CanvasGpu {
                     view_formats: &[],
                 })
                 .create_view(&Default::default()),
+            sharp: None,
+            sharp_dummy: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("onepaint_sharp (unused)"),
+                    size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default()),
+        }
+    }
+
+    /// Show `stage` over its region of the composite (spec 66 V8), or stop
+    /// showing one. Takes effect at the next `set_view`.
+    pub fn set_sharp(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, stage: Option<SharpImage<'_>>) {
+        self.sharp = stage.filter(|s| s.width > 0 && s.height > 0 && s.pixels.len() == (s.width * s.height * 4) as usize).map(|s| {
+            let size = wgpu::Extent3d { width: s.width, height: s.height, depth_or_array_layers: 1 };
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("onepaint_sharp"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let half: Vec<half::f16> = s.pixels.iter().map(|&v| half::f16::from_f32(v)).collect();
+            queue.write_texture(
+                tex.as_image_copy(),
+                bytemuck::cast_slice(&half),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s.width * 8), rows_per_image: Some(s.height) },
+                size,
+            );
+            (tex.create_view(&Default::default()), [s.x, s.y, s.scale, 1.0], [s.width as f32, s.height as f32, 0.0, 0.0])
+        });
+        self.rebind(device);
+    }
+
+    /// Rebuild the bind group (a new proof LUT or sharp stage).
+    fn rebind(&mut self, device: &wgpu::Device) {
+        if let Some(t) = &mut self.texture {
+            t.bind = Self::bind_group(
+                device,
+                &self.layout,
+                &self.uniforms,
+                &self.sampler,
+                &t.texture,
+                &t.selection,
+                [self.proof.as_ref().map_or(&self.proof_dummy, |(_, v)| v), self.sharp.as_ref().map_or(&self.sharp_dummy, |(v, ..)| v)],
+            );
         }
     }
 
@@ -284,17 +367,7 @@ impl CanvasGpu {
         );
         self.proof = Some((owner.cloned(), tex.create_view(&Default::default())));
         // The bind group holds the old LUT: rebuild it with the composite.
-        if let Some(t) = &mut self.texture {
-            t.bind = Self::bind_group(
-                device,
-                &self.layout,
-                &self.uniforms,
-                &self.sampler,
-                &t.texture,
-                &t.selection,
-                self.proof.as_ref().map_or(&self.proof_dummy, |(_, v)| v),
-            );
-        }
+        self.rebind(device);
     }
 
     fn bind_group(
@@ -304,7 +377,8 @@ impl CanvasGpu {
         sampler: &wgpu::Sampler,
         composite: &wgpu::Texture,
         selection: &wgpu::Texture,
-        proof: &wgpu::TextureView,
+        // The proof LUT and the sharp stage (or their stand-ins).
+        [proof, sharp]: [&wgpu::TextureView; 2],
     ) -> wgpu::BindGroup {
         let array = wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() };
         let (view, sel_view) = (composite.create_view(&array), selection.create_view(&array));
@@ -317,6 +391,7 @@ impl CanvasGpu {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sel_view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(proof) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(sharp) },
             ],
         })
     }
@@ -447,7 +522,9 @@ impl CanvasGpu {
             view_formats: &[],
         });
         let proof = self.proof.as_ref().map_or(&self.proof_dummy, |(_, v)| v);
-        let bind = Self::bind_group(device, &self.layout, &self.uniforms, &self.sampler, &texture, &selection, proof);
+        // A new document size: the old stage no longer fits.
+        self.sharp = None;
+        let bind = Self::bind_group(device, &self.layout, &self.uniforms, &self.sampler, &texture, &selection, [proof, &self.sharp_dummy]);
         self.texture = Some(DocTextures { texture, storage, selection, bind, sheets });
         self.has_selection = false;
         true
@@ -537,6 +614,8 @@ impl CanvasGpu {
             lo: self.view[1],
             hi: self.view[2],
             space: [if self.gamma { 1.0 } else { 0.0 }, f32::from(u8::from(v.flip[0])), f32::from(u8::from(v.flip[1])), 0.0],
+            sharp: self.sharp.as_ref().map_or([0.0; 4], |s| s.1),
+            sharp_size: self.sharp.as_ref().map_or([0.0; 4], |s| s.2),
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
     }
