@@ -4,7 +4,7 @@
 use super::*;
 use onepaint_text::{Renderer, TextSpec, quad_contains};
 
-fn read_texts(l: &Layer) -> Vec<TextSpec> {
+pub(crate) fn read_texts(l: &Layer) -> Vec<TextSpec> {
     if let Some(v) = l.extra.get("texts") {
         return serde_json::from_value(v.clone()).unwrap_or_default();
     }
@@ -79,6 +79,14 @@ impl Session {
         // Live edits of one text object (typing, dragging) coalesce into one undo step.
         let key = spec.is_some().then(|| format!("text:{id}:{index}"));
         self.tree_edit(key, |s| {
+            let mut follow = None;
+            if let Some(old) = s.doc.layer(id).map(read_texts).and_then(|t| t.get(index).cloned())
+                && let Some(sp) = spec.as_ref()
+            {
+                // A text on a shape carries the shape when it moves.
+                Session::carry_linked_shape(&mut s.doc, &old, sp);
+                follow = sp.on_path.as_ref().and_then(|p| p.source.as_ref()).map(|src| src.layer.clone());
+            }
             if let Some(l) = s.doc.layer_mut(id) {
                 let mut specs = read_texts(l);
                 match spec {
@@ -88,6 +96,9 @@ impl Session {
                     }
                 }
                 write_texts(l, &specs, w, h, space);
+            }
+            if let Some(layer) = follow {
+                crate::text_path_ops::sync_linked_texts(&mut s.doc, &layer);
             }
             Ok(())
         })

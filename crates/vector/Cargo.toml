@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 onepaint-stroke = { workspace = true }
+roxmltree = { workspace = true }
+thiserror = { workspace = true }
 onepaint-filters = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }

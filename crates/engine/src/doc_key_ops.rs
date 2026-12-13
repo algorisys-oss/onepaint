@@ -63,18 +63,15 @@ impl Session {
 
     /// Every artboard cut from what you see and encoded: (board, bytes).
     /// Parts of a board off the canvas are transparent (white in a JPEG).
-    pub fn export_artboards(
-        &self,
-        o: &onepaint_formats::export::ExportOptions,
-    ) -> Result<Vec<(onepaint_doc::artboards::Artboard, Vec<u8>)>, EngineError> {
+    /// Every artboard cut from what you see: (board, linear premultiplied
+    /// pixels, width, height). Off-canvas parts are transparent.
+    pub(crate) fn artboard_crops(&self) -> Vec<(onepaint_doc::artboards::Artboard, Vec<f32>, u32, u32)> {
         let boards = self.artboards();
         if boards.is_empty() {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let flat = self.flatten_linear();
         let (cw, ch) = (self.doc.width as i64, self.doc.height as i64);
-        let o = onepaint_formats::export::ExportOptions { dpi: self.doc.dpi, display_p3: self.doc.color_space == "display-p3", ..*o };
-        let press = onepaint_color::cmyk::builtin_press();
         let mut out = Vec::with_capacity(boards.len());
         for b in boards {
             let (bx, by, bw, bh) = (b.x as i64, b.y as i64, (b.width as i64).max(1), (b.height as i64).max(1));
@@ -93,7 +90,22 @@ impl Session {
                 let dst = ((y * bw + (x0 - bx)) * 4) as usize;
                 px[dst..dst + src.len()].copy_from_slice(&flat[src]);
             }
-            let bytes = onepaint_formats::export::export_flat_with(&px, bw as u32, bh as u32, &o, press)?.0;
+            out.push((b, px, bw as u32, bh as u32));
+        }
+        out
+    }
+
+    /// Every artboard cut from what you see and encoded: (board, bytes).
+    /// Parts of a board off the canvas are transparent (white in a JPEG).
+    pub fn export_artboards(
+        &self,
+        o: &onepaint_formats::export::ExportOptions,
+    ) -> Result<Vec<(onepaint_doc::artboards::Artboard, Vec<u8>)>, EngineError> {
+        let o = onepaint_formats::export::ExportOptions { dpi: self.doc.dpi, display_p3: self.doc.color_space == "display-p3", ..*o };
+        let press = onepaint_color::cmyk::builtin_press();
+        let mut out = Vec::new();
+        for (b, px, w, h) in self.artboard_crops() {
+            let bytes = onepaint_formats::export::export_flat_with(&px, w, h, &o, press)?.0;
             out.push((b, bytes));
         }
         Ok(out)

@@ -17,7 +17,7 @@
 //!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points, `aim` aims the
 //!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder, `isolate` groups the
 //!   first two and works inside the group with the shape rows open in Layers, `artboards` adds two
-//!   artboards under the Artboard tool.
+//!   artboards under the Artboard tool, `textpath` sets type along the ellipse.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -669,6 +669,18 @@ fn vector_scene(app: &mut App, mode: &str) {
             }
             app.canvas.vector.sel = vec![1];
             app.vector_rows.open.insert(id.clone());
+        }
+        // V7: type on the ellipse.
+        "textpath" => {
+            app.set_tool(onepaint_engine::Tool::SelectShape);
+            app.canvas.vector.sync(&app.session);
+            app.canvas.vector.sel = vec![1];
+            crate::text_shapes::type_on_path(app, 0.0);
+            if let Some(te) = app.canvas.text_edit.as_mut() {
+                te.spec.text = "onepaint sets type along any path".into();
+                te.spec.font_size_px = 80.0;
+                crate::text_ui::apply(app);
+            }
         }
         // V5: two artboards, the second picked under the Artboard tool.
         "artboards" => {

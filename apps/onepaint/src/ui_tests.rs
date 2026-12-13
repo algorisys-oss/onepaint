@@ -1388,6 +1388,80 @@ fn symbols_make_copy_edit_place_and_break() {
 }
 
 #[test]
+fn type_on_path_follows_a_shape_and_outlines_make_shapes() {
+    use onepaint_stroke::bezier::{PathAnchor, PathSpec, PathStroke, StrokeKind, Subpath};
+    let mut h = harness();
+    h.run();
+    let toast = |h: &Harness<'_, App>| h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let vid = h.state().session.active().to_string();
+    let line = PathSpec {
+        subpaths: vec![Subpath { anchors: vec![PathAnchor::corner(100.0, 300.0), PathAnchor::corner(900.0, 300.0)], closed: false }],
+        stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 2.0, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::SetPathObjects { id: vid.clone(), specs: vec![line], tree: None, live: false }).unwrap();
+    h.state_mut().set_tool(Tool::SelectShape);
+    {
+        let app = h.state_mut();
+        app.canvas.vector.sync(&app.session);
+    }
+    // Nothing picked: says so.
+    crate::text_shapes::type_on_path(h.state_mut(), 0.0);
+    assert_eq!(toast(&h), "Select one shape to put type on");
+    h.state_mut().canvas.vector.sel = vec![0];
+    crate::text_shapes::type_on_path(h.state_mut(), 0.0);
+    let s = &h.state().session;
+    let tl = s.active().to_string();
+    let spec = &s.texts(&tl)[0];
+    assert_eq!(spec.text, "Type on a path");
+    assert_eq!((spec.x, spec.y), (100.0, 300.0));
+    assert_eq!(spec.on_path.as_ref().unwrap().source.as_ref().unwrap().layer, vid);
+    assert_eq!(s.tool(), Tool::Text);
+    assert!(h.state().canvas.text_edit.as_ref().is_some_and(|te| te.target == Some((tl.clone(), 0))));
+    h.run();
+    // The editor shows the path rows.
+    assert!(h.query_by_label("Flip").is_some() && h.query_by_label("Release").is_some());
+    // Create Outlines on the edited object.
+    crate::text_shapes::create_outlines_here(h.state_mut(), 0.0);
+    assert!(toast(&h).starts_with("Created outlines: "), "{}", toast(&h));
+    let s = &h.state().session;
+    assert!(!s.is_text_layer(s.active()) && s.paths(s.active()).len() >= 10);
+    // Nothing to outline on a vector layer.
+    crate::text_shapes::create_outlines_here(h.state_mut(), 0.0);
+    assert_eq!(toast(&h), "Select a text layer or text object to create outlines");
+}
+
+#[test]
+fn svg_imports_as_a_vector_layer() {
+    let mut h = harness();
+    h.run();
+    let toast = |h: &Harness<'_, App>| h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    let layers = h.state().session.doc().root.len();
+    // Bigger than the canvas: scaled to fit, from the top-left.
+    let (w, ht) = (h.state().session.doc().width, h.state().session.doc().height);
+    let (bw, bh) = (f64::from(w) * 2.0, f64::from(ht) * 2.0);
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{bw}" height="{bh}"><rect width="{bw}" height="10" fill="red"/><circle cx="50" cy="50" r="20"/><text>x</text></svg>"#
+    );
+    crate::vector_io::import_text(h.state_mut(), &svg, "logo", 0.0);
+    assert_eq!(toast(&h), "Imported 2 shapes, scaled to 50% to fit (1 text / image item skipped)");
+    h.run();
+    let s = &h.state().session;
+    assert_eq!(s.doc().root.len(), layers + 1);
+    assert_eq!(s.doc().layer(s.active()).unwrap().name, "logo");
+    let specs = s.paths(s.active());
+    assert_eq!(specs.len(), 2);
+    let b = onepaint_engine::vector::select::geometry_box(&specs[..1]).unwrap();
+    assert!((b[2] - f64::from(w)).abs() < 1e-6, "{b:?}");
+    crate::vector_io::import_text(h.state_mut(), "<svg xmlns='http://www.w3.org/2000/svg'><text>hi</text></svg>", "t", 0.0);
+    assert_eq!(toast(&h), "No shapes to import — that SVG holds only text or images");
+    crate::vector_io::import_text(h.state_mut(), "hello", "t", 0.0);
+    assert_eq!(toast(&h), "That file is not an SVG drawing");
+    assert_eq!(h.state().session.doc().root.len(), layers + 1);
+}
+
+#[test]
 fn artboards_draw_move_duplicate_resize_and_delete() {
     use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
     let mut h = harness();

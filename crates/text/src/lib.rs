@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 
 pub mod balloon;
+pub mod on_path;
+pub mod outline;
 pub mod runs;
 
 use balloon::{Balloon, balloon_extra_local_points, balloon_pad, balloon_paths, spec_font_size};
@@ -100,6 +102,9 @@ pub struct TextSpec {
     pub box_width: Option<f64>,
     #[serde(default)]
     pub rotation: f64,
+    /// Type on a path (spec 66 V7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_path: Option<on_path::TextPath>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -126,6 +131,7 @@ impl Default for TextSpec {
             y: 0.0,
             box_width: None,
             rotation: 0.0,
+            on_path: None,
             extra: serde_json::Map::new(),
         }
     }
@@ -381,6 +387,10 @@ impl Renderer {
         let mut out = Surface::new();
         let doc = Rect::new(0, 0, w as i32, h as i32);
         for s in specs {
+            if s.on_path.is_some() {
+                self.render_shapes(&outline::outline_specs(s), &mut out, doc);
+                continue;
+            }
             let Some(Laid { local, ox, oy, .. }) = self.layout(s) else { continue };
             let (c, sn) = (s.rotation.cos(), s.rotation.sin());
             // Doc-space bounds of the rotated local canvas.
@@ -415,6 +425,70 @@ impl Renderer {
         out
     }
 
+    /// Draw outline shapes (filled glyphs, a stroked outline) over `out`.
+    fn render_shapes(&self, specs: &[onepaint_stroke::bezier::PathSpec], out: &mut Surface, doc: Rect) {
+        for sp in specs {
+            let mut pb = tiny_skia::PathBuilder::new();
+            for sub in &sp.subpaths {
+                let Some(f) = sub.anchors.first() else { continue };
+                pb.move_to(f.x as f32, f.y as f32);
+                let n = sub.anchors.len();
+                let segs = if sub.closed { n } else { n - 1 };
+                for k in 0..segs {
+                    let (a, b) = (&sub.anchors[k], &sub.anchors[(k + 1) % n]);
+                    let c = onepaint_stroke::bezier::segment_controls(a, b);
+                    pb.cubic_to(c[1][0] as f32, c[1][1] as f32, c[2][0] as f32, c[2][1] as f32, c[3][0] as f32, c[3][1] as f32);
+                }
+                if sub.closed {
+                    pb.close();
+                }
+            }
+            let Some(path) = pb.finish() else { continue };
+            let stroke = sp.stroke.as_ref();
+            let grow = stroke.map_or(1.0, |k| k.size / 2.0 + 1.0) as f32;
+            let b = path.bounds();
+            let Some(r) = Rect::covering(b.left() - grow, b.top() - grow, b.right() + grow, b.bottom() + grow).intersect(&doc) else {
+                continue;
+            };
+            let Some(mut pm) = tiny_skia::Pixmap::new(r.w as u32, r.h as u32) else { continue };
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(255, 255, 255, 255);
+            paint.anti_alias = true;
+            let t = tiny_skia::Transform::from_translate(-r.x as f32, -r.y as f32);
+            let color = match stroke {
+                Some(k) => {
+                    let st = tiny_skia::Stroke {
+                        width: k.size as f32,
+                        line_join: tiny_skia::LineJoin::Round,
+                        line_cap: tiny_skia::LineCap::Round,
+                        ..Default::default()
+                    };
+                    pm.stroke_path(&path, &paint, &st, t, None);
+                    k.color
+                }
+                None => {
+                    pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, t, None);
+                    sp.fill.as_ref().map_or([0.0; 3], |f| f.color)
+                }
+            };
+            let c = self.lin(Rgba::new(color[0], color[1], color[2], 1.0));
+            let mut dst = out.read_rect(r);
+            for (i, px) in pm.pixels().iter().enumerate() {
+                let a = f32::from(px.alpha()) / 255.0;
+                if a <= 0.0 {
+                    continue;
+                }
+                let d = &mut dst[i * 4..i * 4 + 4];
+                let k = 1.0 - a;
+                d[0] = c[0] * a + d[0] * k;
+                d[1] = c[1] * a + d[1] * k;
+                d[2] = c[2] * a + d[2] * k;
+                d[3] = a + d[3] * k;
+            }
+            out.write_rect(r, &dst);
+        }
+    }
+
     /// Lay out and draw one spec into its local canvas.
     fn layout(&self, s: &TextSpec) -> Option<Laid> {
         let rich = s.runs.as_ref().is_some_and(|r| !r.is_empty());
@@ -426,44 +500,9 @@ impl Renderer {
             return None;
         }
         let size = s.font_size_px.max(1.0) as f32;
-        let line_h = size * s.line_height.max(0.1) as f32;
         let mut guard = fonts().lock().ok()?;
         let Fonts { system, cache, aliases } = &mut *guard;
-        let base_family = family_name(system, aliases, &s.font_family).unwrap_or_else(|| "sans-serif".into());
-        let run_families: Vec<String> = runs
-            .iter()
-            .map(|r| r.font_family.as_deref().and_then(|f| family_name(system, aliases, f)).unwrap_or_else(|| base_family.clone()))
-            .collect();
-        let mut buffer = Buffer::new(system, Metrics::new(size, line_h));
-        buffer.set_wrap(if s.box_width.is_some_and(|w| w > 0.0) { Wrap::Word } else { Wrap::None });
-        buffer.set_size(s.box_width.filter(|w| *w > 0.0).map(|w| w as f32), None);
-        let spacing = if s.letter_spacing != 0.0 { Some(LetterSpacing((s.letter_spacing / s.font_size_px.max(1.0)) as f32)) } else { None };
-        let attrs_for = |i: usize| {
-            let r = &runs[i];
-            let bold = r.bold.unwrap_or(s.bold);
-            let italic = r.italic.unwrap_or(s.italic);
-            let c = hex(r.color.as_deref().unwrap_or(&s.color));
-            let rs = r.font_size_px.unwrap_or(s.font_size_px).max(1.0) as f32;
-            let mut a = Attrs::new()
-                .family(to_family(&run_families[i]))
-                .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
-                .style(if italic { Style::Italic } else { Style::Normal })
-                .color(Color::rgba((c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, 255))
-                .metadata(i);
-            if (rs - size).abs() > 1e-3 {
-                a = a.metrics(Metrics::new(rs, rs * s.line_height.max(0.1) as f32));
-            }
-            a.letter_spacing_opt = spacing;
-            a
-        };
-        let align = Some(match s.align {
-            Align::Left => cosmic_text::Align::Left,
-            Align::Center => cosmic_text::Align::Center,
-            Align::Right => cosmic_text::Align::Right,
-        });
-        let spans: Vec<(&str, Attrs)> = runs.iter().enumerate().map(|(i, r)| (r.text.as_str(), attrs_for(i))).collect();
-        buffer.set_rich_text(spans, &attrs_for(0), Shaping::Advanced, align);
-        buffer.shape_until_scroll(system, false);
+        let mut buffer = make_buffer(system, aliases, s, &runs, false);
         let mut block_w: f32 = 0.0;
         let mut block_h: f32 = 0.0;
         let mut lines = Vec::new();
@@ -609,6 +648,9 @@ impl Renderer {
     /// corners TL, TR, BR, BL. With a balloon it grows to the balloon pad and
     /// the tail (TR:681-725); otherwise it hugs the block, even with `bgColor`.
     pub fn quad(&self, s: &TextSpec) -> Option<[[f64; 2]; 4]> {
+        if s.on_path.is_some() {
+            return outline::path_quad(s);
+        }
         let Laid { block_w: bw, block_h: bh, .. } = self.layout(s)?;
         let (mut lo, mut hi) = ([0.0, 0.0], [bw, bh]);
         if s.balloon.is_some() {
@@ -625,6 +667,55 @@ impl Renderer {
                 .map(|p| [s.x + p[0] * c - p[1] * sn, s.y + p[0] * sn + p[1] * c]),
         )
     }
+}
+
+/// Lay out `runs` of `s` (one unwrapped line when `one_line`).
+pub(crate) fn make_buffer(
+    system: &mut FontSystem,
+    aliases: &std::collections::HashMap<String, (String, u64)>,
+    s: &TextSpec,
+    runs: &[TextRun],
+    one_line: bool,
+) -> Buffer {
+    let size = s.font_size_px.max(1.0) as f32;
+    let line_h = size * s.line_height.max(0.1) as f32;
+    let base_family = family_name(system, aliases, &s.font_family).unwrap_or_else(|| "sans-serif".into());
+    let run_families: Vec<String> = runs
+        .iter()
+        .map(|r| r.font_family.as_deref().and_then(|f| family_name(system, aliases, f)).unwrap_or_else(|| base_family.clone()))
+        .collect();
+    let mut buffer = Buffer::new(system, Metrics::new(size, line_h));
+    let wrap = !one_line && s.box_width.is_some_and(|w| w > 0.0);
+    buffer.set_wrap(if wrap { Wrap::Word } else { Wrap::None });
+    buffer.set_size(s.box_width.filter(|w| *w > 0.0 && wrap).map(|w| w as f32), None);
+    let spacing = if s.letter_spacing != 0.0 { Some(LetterSpacing((s.letter_spacing / s.font_size_px.max(1.0)) as f32)) } else { None };
+    let attrs_for = |i: usize| {
+        let r = &runs[i];
+        let bold = r.bold.unwrap_or(s.bold);
+        let italic = r.italic.unwrap_or(s.italic);
+        let c = hex(r.color.as_deref().unwrap_or(&s.color));
+        let rs = r.font_size_px.unwrap_or(s.font_size_px).max(1.0) as f32;
+        let mut a = Attrs::new()
+            .family(to_family(&run_families[i]))
+            .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+            .style(if italic { Style::Italic } else { Style::Normal })
+            .color(Color::rgba((c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, 255))
+            .metadata(i);
+        if (rs - size).abs() > 1e-3 {
+            a = a.metrics(Metrics::new(rs, rs * s.line_height.max(0.1) as f32));
+        }
+        a.letter_spacing_opt = spacing;
+        a
+    };
+    let align = Some(match s.align {
+        Align::Left => cosmic_text::Align::Left,
+        Align::Center => cosmic_text::Align::Center,
+        Align::Right => cosmic_text::Align::Right,
+    });
+    let spans: Vec<(&str, Attrs)> = runs.iter().enumerate().map(|(i, r)| (r.text.as_str(), attrs_for(i))).collect();
+    buffer.set_rich_text(spans, &attrs_for(0), Shaping::Advanced, align);
+    buffer.shape_until_scroll(system, false);
+    buffer
 }
 
 /// Point-in-quad test with `slack` px around the edges.

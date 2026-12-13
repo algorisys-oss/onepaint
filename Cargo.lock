@@ -3125,6 +3125,7 @@ dependencies = [
  "onepaint-filters",
  "onepaint-raster",
  "onepaint-stroke",
+ "onepaint-vector",
  "openh264",
  "png 0.18.1",
  "rayon",
@@ -3220,10 +3221,12 @@ dependencies = [
  "cosmic-text",
  "onepaint-color",
  "onepaint-raster",
+ "onepaint-stroke",
  "png 0.18.1",
  "rayon",
  "serde",
  "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -3243,8 +3246,10 @@ dependencies = [
  "onepaint-filters",
  "onepaint-stroke",
  "rayon",
+ "roxmltree",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tiny-skia",
 ]
 

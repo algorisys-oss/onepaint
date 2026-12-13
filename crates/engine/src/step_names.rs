@@ -55,6 +55,8 @@ pub(crate) fn command_label(cmd: &Command) -> String {
         Command::CreateVectorLayer { .. } => "New vector layer",
         Command::SetPathObjects { .. } => "Edit shapes",
         Command::SetSymbolLibrary { .. } => "Symbols",
+        Command::ImportVectorLayer { .. } => "Import SVG",
+        Command::CreateOutlines { .. } => "Create outlines",
         Command::SetArtboards { .. } => "Artboards",
         Command::MaskFromPath => "Mask from paths",
         Command::AddPathObject { .. } | Command::UpdatePathObject { .. } | Command::CreatePathLayer { .. } => "Edit paths",

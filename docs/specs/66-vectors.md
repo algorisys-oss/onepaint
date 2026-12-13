@@ -1,7 +1,6 @@
 # Spec 66: the vector subsystem (happypaint v0.218.0–v0.241.17)
 
-Status: V1–V5 done (2026-12-13). V6 (SVG import/export, vector PDF) is
-next.
+Status: V1–V7 done (2026-12-13). V8 (sharp zoom) is next.
 
 happypaint grew an Illustrator-style vector layer on top of the Pen tool's
 path layers. onepaint already has the Pen tool, path layers
@@ -100,3 +99,72 @@ the TS under `frontend/src/engine/vector/`, `engine/artboards.ts`,
 
 - System-clipboard SVG exchange with Illustrator/Inkscape (happypaint has
   none).
+
+## V6 notes: happypaint's PDF writers (read-through, 2026-12-13)
+
+Paths are relative to `../happypaint/frontend/src/`.
+
+### Vector PDF: `utils/pdf-vector.ts`
+
+**Page and file structure**
+- Page size is `widthPt = (W/dpi)*72`. Whole document: `savePdf`, `editor.tsx:1049`. Artboards: one page each, all pages sharing the same node tree, saved as `{doc}-artboards.pdf` or the board name when exporting one board.
+- Header: `%PDF-1.4\n%\xE2\xE3\xCF\xD3\n`.
+- Object numbers: catalog = 1, pages = 2, info = 3, then allocated as needed. The xref uses `%010d 00000 n `.
+- Every stream is Flate-compressed. Number formatting `pdfNum`: round to 4 decimals, no exponent, `-0` becomes `0`.
+- Page coordinates are computed directly, with no `cm` for paths:
+  - `m = {a:s, d:-t, e:-rect.x*s, f:heightPt+rect.y*t}`
+  - `s = widthPt/rect.width`, `t = heightPt/rect.height`
+- Page object: `/MediaBox [0 0 w h] … /Group << /S /Transparency /CS /DeviceRGB >>`.
+- Catalog carries an sRGB `/OutputIntents` (GTS_PDFA1, ICC stream `/N 3 /Alternate /DeviceRGB`).
+- Info: `/Title (…) /Producer (happypaint)`, with `\` and parentheses escaped and non-ASCII replaced by `?`.
+
+**Paths (`pathOps`)**
+- `x y m`, `x y l`, `c1 c2 p c`, `h`, one operator per line.
+- Fill uses closed subpaths with ≥3 anchors only; stroke uses all subpaths.
+
+**Fill (`drawSpec`)**
+- Sequence: `q` [gs] then `r g b rg` or `/Pattern cs /Pn scn`, then path, then `f` (nonzero) or `f*` (default), then `Q`.
+- Uniform alpha becomes `/ca`.
+- If stop opacities differ, the gradient is drawn in grey into a luminosity SMask form (`/CS /DeviceGray`).
+- A gradient with a singular transform falls back to its solid colour.
+
+**Stroke**
+- Sequence: `q` [`/CA` gs], then `RG`, `{size*scale} w`, `{cap} J`, `{join} j`, `{max(1,ml)} M`, `[dash*scale] 0 d`, path, `S`, `Q`.
+- Cap codes: butt 0, round 1, square 2. Join codes: miter 0, round 1, bevel 2.
+
+**Gradients as shadings**
+- ShadingType 2 (linear, Coords `0 0 1 0`) or 3 (radial, `fx fy 0 0 0 1`), with `/Extend [true true]`.
+- Function: type 2 for one segment, type 3 with Bounds and Encode for several.
+- Stops go through `linearStops`, so midpoints are baked.
+- Repeat/reflect: `periodicStops` over 32 periods with coords `-16 0 16 0`. Radial periodic coords are `fx fy 0 fx(1-32) fy(1-32) 32`.
+- Pattern: `/PatternType 2 /Matrix [page∘gradient]`.
+
+**Clips:** `q` + clip path + `W n` (nonzero) or `W* n`, then the shape, then `Q`, per clipped shape.
+
+**Rasters**
+- Uncompressed RGB is Flate-compressed (lossless). Alpha becomes a DeviceGray `/SMask` image, written only if some pixel is not opaque.
+- Drawn as `q a b c d e f cm /In Do Q`.
+
+**Layer opacity, blend and mask**
+- When opacity < 1, there is a blend mode or a mask: a transparency-group form XObject plus an ExtGState `/ca x /CA x [/BM /Multiply…] [/SMask luminosity]`.
+- Hidden layers and opacity ≤ 0 are skipped.
+
+**Text**
+- Text is live when every font can be embedded and the layer has no filters or styles (`paint-canvas.tsx:2575`, `state/pdf-text.ts`).
+- Fonts are Type0/Identity-H subsets: CIDFontType2 with FontFile2, or CFF as FontFile3. They include ToUnicode. Font names are `/T1…`.
+- Content sequence: `rg`, `BT`, `/T1 1 Tf`, then per glyph `a b c d e f Tm <hex> Tj`, then `ET`.
+- Otherwise the text layer goes in as pixels.
+
+**PDF dialog note (:1625)**
+> "PDF (full size, page size from the drawing's DPI) — vector layers drawn with Plain strokes and fills become real paths, with their gradients; every other layer (paint, text, Brush strokes) goes in as its pixels. Keeps opacity, blend modes and masks. For print, a logo hand-off or Illustrator. Text stays pixels unless you Create outlines first."
+
+This is stale: text can be live now. The save call is `'.pdf','PDF document','application/pdf'`. There is no feature id for PDF.
+
+**Flattened variant: `utils/pdf-writer.ts` `buildPdf`**
+- Each artboard is composited onto white (`#ffffff`), scaled ×k (1–3).
+- One RGB Flate image per page. The content stream is uncompressed: `q {w} 0 0 {h} 0 0 cm /Im{i} Do Q\n`.
+- Fixed object numbering: 1 catalog, 2 pages, 3 info, then page / contents / image as 4+3i, 5+3i, 6+3i.
+- Numbers are rounded to 3 decimals.
+- Saved as `{doc}-artboards{@kx}.pdf`.
+
+

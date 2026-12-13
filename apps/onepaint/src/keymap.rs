@@ -80,6 +80,7 @@ actions! {
     VectorReleaseClip = "vector-release-clip", "Release clipping mask", Vectors, ["ctrl+alt+7"];
     VectorCompound = "vector-compound", "Make compound path", Vectors, ["ctrl+8"];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
+    CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
     ToolSelectLasso = "tool-select-lasso", "Lasso select", Tools, ["l"];
     ToolSelectWand = "tool-select-wand", "Magic wand select", Tools, ["w"];

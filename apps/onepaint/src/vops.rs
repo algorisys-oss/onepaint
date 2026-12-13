@@ -534,6 +534,7 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         "Release Compound Path (Ctrl+Alt+Shift+8)",
         "Offset Path…",
         "Outline Stroke",
+        "Type on Path",
     ]
     .map(String::from)
     .to_vec();
@@ -549,8 +550,9 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(5) => release_compound_path(app, now),
         Some(6) => ask_offset(app),
         Some(7) => outline_stroke(app, now),
-        Some(k) if k >= 8 => {
-            if let Some((_, a)) = symbol_items.get(k - 8) {
+        Some(8) => crate::text_shapes::type_on_path(app, now),
+        Some(k) if k >= 9 => {
+            if let Some((_, a)) = symbol_items.get(k - 9) {
                 crate::symbols_ui::run(app, a.clone(), now);
             }
         }

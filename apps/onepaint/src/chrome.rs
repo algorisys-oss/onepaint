@@ -1878,14 +1878,32 @@ fn export_dialog(app: &mut App, ui: &mut Ui) {
     crate::export_preview_ui::show(app, ui);
     let formats = [F::Png, F::Jpeg, F::Tiff, F::Ppm];
     let (opts, psd) = (&mut app.export_opts, &mut app.export_psd);
-    let cur = if *psd { 4 } else { formats.iter().position(|f| *f == opts.format).unwrap_or(0) };
-    if let Some(i) = segmented(ui, &["PNG", "JPEG", "TIFF", "PPM", "PSD"], cur) {
+    let vector = &mut app.export_vector;
+    use crate::vector_io::Vector;
+    let cur = if *vector == Some(Vector::Svg) {
+        5
+    } else if *vector == Some(Vector::Pdf) {
+        6
+    } else if *psd {
+        4
+    } else {
+        formats.iter().position(|f| *f == opts.format).unwrap_or(0)
+    };
+    if let Some(i) = segmented(ui, &["PNG", "JPEG", "TIFF", "PPM", "PSD", "SVG", "PDF"], cur) {
         *psd = i == 4;
+        *vector = match i {
+            5 => Some(Vector::Svg),
+            6 => Some(Vector::Pdf),
+            _ => None,
+        };
         if i < 4 {
             opts.format = formats[i];
         }
     }
-    if *psd {
+    if let Some(v) = *vector {
+        let note = if v == Vector::Svg { crate::vector_io::NOTE } else { crate::vector_io::PDF_NOTE };
+        ui.label(RichText::new(note).font(theme::medium(10.5)).color(t.fg_faint));
+    } else if *psd {
         ui.label(RichText::new("Layers, groups, masks and blend modes, at document size.").font(theme::medium(10.5)).color(t.fg_faint));
     } else {
         let mut pct = (opts.scale * 100.0) as f32;
@@ -1919,7 +1937,15 @@ fn export_dialog(app: &mut App, ui: &mut Ui) {
             let now = ui.input(|i| i.time);
             let (o, psd) = (app.export_opts, app.export_psd);
             app.popover = None;
-            app.export_with(o, psd, now);
+            if let Some(v) = app.export_vector {
+                let _ = app.session.execute(Command::DryWet);
+                match v {
+                    crate::vector_io::Vector::Svg => crate::vector_io::export_file(app, now),
+                    crate::vector_io::Vector::Pdf => crate::vector_io::export_pdf(app, now),
+                }
+            } else {
+                app.export_with(o, psd, now);
+            }
         }
         if widgets::secondary_button(ui, "Cancel", 90.0).clicked() {
             app.popover = None;

@@ -260,6 +260,7 @@ impl Session {
                 let old = tree.or_else(|| onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")));
                 write_paths_tree(l, &specs, old.as_deref(), w, h, space);
             }
+            crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())
         })
     }
@@ -297,6 +298,7 @@ impl Session {
                 }
                 write_paths(l, &specs, w, h, space);
             }
+            crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())
         })
     }

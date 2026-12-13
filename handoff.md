@@ -43,8 +43,22 @@ Artboards done: crates/doc/artboards.rs (artboards.ts port), engine
 SetArtboards / artboards() / export_artboards (doc_key_ops.rs; DocShape
 carries them through canvas resize and image scale), Tool::Artboard,
 app artboard_tool.rs (tool, overlay, bar, export). ONEPAINT_VECTOR=artboards
-is the visual check. Next: V6 (SVG import/export, vector PDF, artboards
-as SVG/PDF).
+is the visual check. V5 committed (991abc9). V6 SVG done: crates/vector svg_export.rs and
+svg_import.rs (roxmltree), engine svg_ops.rs (export_svg,
+export_svg_artboards, Command::ImportVectorLayer), app svg_ui.rs (File >
+Import SVG, Export dialog SVG, artboards as SVG). happypaint read-through
+notes for V6 (PDF too) are summarised in spec 66. PDF done: formats
+pdf.rs (vector + flattened writers), engine pdf_ops.rs (export_pdf,
+export_pdf_artboards, export_pdf_artboards_flat), app vector_io.rs (was
+svg_ui.rs). V7 done: crates/text on_path.rs (text-on-path.ts port) and
+outline.rs (glyph outlines → PathSpec; path text renders from them),
+TextSpec.on_path; engine text_path_ops.rs (Command::CreateOutlines,
+sync_linked_texts in every path edit's tree_edit, moving a linked text
+carries its shape); app text_shapes.rs (Path ▾ Type on Path, Layer ▸
+Create outlines / Ctrl+Shift+O, the editor's Path rows).
+ONEPAINT_VECTOR=textpath is the visual check. Next: V8 (sharp zoom), then
+parity item 29 (licence gating). Specs for both: spec 66 and the V7/V8
+read-through (v7-spec.md in the old scratchpad; re-read happypaint if gone).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

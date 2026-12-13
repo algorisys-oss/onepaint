@@ -24,7 +24,7 @@ macro_rules! cmds {
 }
 
 cmds! {
-    Gallery, NewCanvas, Open, Save, SaveAs, SaveBook, Export, ExportBoardsPng, ExportBoardsJpeg, PlaceImage, PasteImage, Paper,
+    Gallery, NewCanvas, Open, Save, SaveAs, SaveBook, Export, ExportBoardsPng, ExportBoardsJpeg, ExportBoardsSvg, ExportBoardsPdf, ExportBoardsPdfFlat, ImportSvg, PlaceImage, PasteImage, Paper,
     Undo, Redo, Cut, Copy, Paste, CopyToLayer, CutToLayer, FillForeground, FillBackground, Clear, Settings,
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
@@ -36,7 +36,7 @@ cmds! {
     CanvasSize, ImageSize, MergeVisible, Flatten,
     NewLayer, NewVectorLayer, NewGroup, Duplicate, Delete, Group, Ungroup, MergeDown, Clip, AlphaLock, Lock, LayerStyle,
     AddMask, MaskFromSelection, InvertMask, DeleteMask, ApplyMask,
-    FillSolid, FillGradient, FillPattern, ConvertToPaint,
+    FillSolid, FillGradient, FillPattern, ConvertToPaint, CreateOutlines,
     SelectAll, Deselect, InvertSelection, Expand, Contract, Smooth,
     SmartFilters, FocusLines, SpeedLines,
     Shortcuts, Guide, Manual, About, CommandPalette, Licence, CheckUpdates,
@@ -109,11 +109,15 @@ pub fn build(app: &App) -> Vec<Menu> {
         Item(item(Cmd::Save, "Save").shortcut("Ctrl+S")),
         Item(item(Cmd::SaveAs, "Save as…").shortcut("Ctrl+Shift+S")),
         Item(item(Cmd::SaveBook, "Save drawings as book…").enabled(app.tabs.len() > 1)),
-        Item(item(Cmd::Export, "Export… (PNG · JPEG · TIFF · PSD)").shortcut("Ctrl+Shift+E")),
+        Item(item(Cmd::Export, "Export… (PNG · JPEG · TIFF · PSD · SVG · PDF)").shortcut("Ctrl+Shift+E")),
         Item(item(Cmd::ExportBoardsPng, "Export artboards as PNG…").enabled(!app.session.artboards().is_empty())),
         Item(item(Cmd::ExportBoardsJpeg, "Export artboards as JPEG…").enabled(!app.session.artboards().is_empty())),
+        Item(item(Cmd::ExportBoardsSvg, "Export artboards as SVG…").enabled(!app.session.artboards().is_empty())),
+        Item(item(Cmd::ExportBoardsPdf, "Export artboards as PDF…").enabled(!app.session.artboards().is_empty())),
+        Item(item(Cmd::ExportBoardsPdfFlat, "Export artboards as PDF (flattened image)…").enabled(!app.session.artboards().is_empty())),
         Sep,
         row(Cmd::PlaceImage, "Insert image…"),
+        row(Cmd::ImportSvg, "Import SVG as vector layer…"),
         row(Cmd::PasteImage, "Paste image from clipboard"),
         Sep,
         row(Cmd::Paper, "Paper…"),
@@ -286,6 +290,9 @@ pub fn build(app: &App) -> Vec<Menu> {
     ]);
     if layer.is_some_and(|l| l.extra.contains_key("texts") || l.extra.contains_key("paths")) {
         layer_menu.extend([Sep, row(Cmd::ConvertToPaint, "Convert to paint layer")]);
+    }
+    if layer.is_some_and(|l| l.extra.contains_key("texts")) {
+        layer_menu.push(Item(item(Cmd::CreateOutlines, "Create outlines").shortcut("Ctrl+Shift+O")));
     }
     let select = vec![
         Item(item(Cmd::SelectAll, "All").shortcut("Ctrl+A")),
@@ -482,6 +489,10 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::Export => app.popover = Some(Popover::Export),
         Cmd::ExportBoardsPng => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Png, now),
         Cmd::ExportBoardsJpeg => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Jpeg, now),
+        Cmd::ExportBoardsSvg => crate::vector_io::export_artboards(app, now),
+        Cmd::ExportBoardsPdf => crate::vector_io::export_artboards_pdf(app, false, now),
+        Cmd::ExportBoardsPdfFlat => crate::vector_io::export_artboards_pdf(app, true, now),
+        Cmd::ImportSvg => crate::vector_io::import_file(app, now),
         Cmd::PlaceImage => app.place_dialog(ctx),
         Cmd::PasteImage | Cmd::Paste => crate::clip::paste(app),
         Cmd::Paper => app.popover = Some(Popover::Paper),
@@ -622,6 +633,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
             let text = app.session.doc().layer(&active).is_some_and(|l| l.extra.contains_key("texts"));
             exec(app, if text { Command::RasterizeText { id: active } } else { Command::RasterizePath { id: active } });
         }
+        Cmd::CreateOutlines => crate::text_shapes::create_outlines(app, &active, None, now),
         Cmd::SelectAll => exec(app, Command::SelectAll),
         Cmd::Deselect => {
             app.canvas.cancel_poly();

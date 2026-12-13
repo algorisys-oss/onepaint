@@ -459,12 +459,31 @@ pub fn bar(app: &mut crate::App, ui: &mut egui::Ui, now: f64) {
             app.session.execute(Command::ResizeCanvas { width: f.width as u32, height: f.height as u32, dx: f.dx as i32, dy: f.dy as i32 });
     }
     if !boards.is_empty() {
-        match menu_dropdown(ui, "Export", &["Artboards as PNG…", "Artboards as JPEG…"], None) {
+        match menu_dropdown(ui, "Export", &["Artboards as PNG…", "Artboards as JPEG…", "Artboards as SVG…", "Artboards as PDF…"], None)
+        {
             Some(0) => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Png, now),
             Some(1) => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Jpeg, now),
+            Some(2) => crate::vector_io::export_artboards(app, now),
+            Some(3) => crate::vector_io::export_artboards_pdf(app, false, now),
             _ => {}
         }
     }
+}
+
+/// Each board's file name (its name made file-safe, `artboard-N` when
+/// nothing is left), repeats numbered `-2`, `-3`…
+pub fn file_names(boards: &[Artboard]) -> Vec<String> {
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    boards
+        .iter()
+        .enumerate()
+        .map(|(k, b)| {
+            let stem = artboards::artboard_file_name(&b.name, &format!("artboard-{}", k + 1));
+            let n = seen.entry(stem.to_lowercase()).or_insert(0);
+            *n += 1;
+            if *n == 1 { stem } else { format!("{stem}-{n}") }
+        })
+        .collect()
 }
 
 /// File ▸ Export artboards: one file per board into a folder you pick,
@@ -481,8 +500,8 @@ pub fn export(app: &mut crate::App, format: onepaint_formats::export::ExportForm
     match app.session.export_artboards(&o) {
         Ok(files) => {
             let mut written = 0;
-            for (k, (b, bytes)) in files.iter().enumerate() {
-                let stem = artboards::artboard_file_name(&b.name, &format!("artboard-{}", k + 1));
+            let names = file_names(&files.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>());
+            for ((_, bytes), stem) in files.iter().zip(names) {
                 if std::fs::write(dir.join(format!("{stem}.{ext}")), bytes).is_ok() {
                     written += 1;
                 }
@@ -496,6 +515,12 @@ pub fn export(app: &mut crate::App, format: onepaint_formats::export::ExportForm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_file_names_are_safe_and_unique() {
+        let b = |name: &str| Artboard { id: name.into(), name: name.into(), x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+        assert_eq!(file_names(&[b("Home / v2"), b("///"), b("Home / v2")]), ["Home-v2", "artboard-2", "Home-v2-2"]);
+    }
 
     #[test]
     fn the_pasteboard_is_the_page_minus_the_boards() {

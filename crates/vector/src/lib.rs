@@ -12,6 +12,8 @@ pub mod render;
 pub mod select;
 pub mod snap;
 pub mod style;
+pub mod svg_export;
+pub mod svg_import;
 pub mod symbols;
 pub mod tree;
 

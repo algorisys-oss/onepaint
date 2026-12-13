@@ -12,6 +12,7 @@ pub mod happy_rec;
 pub mod icc_embed;
 mod image;
 pub mod palette;
+pub mod pdf;
 mod progress;
 pub mod psd;
 pub mod psd_adjust;

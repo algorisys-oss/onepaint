@@ -30,6 +30,7 @@ pub mod path_ops;
 /// Shape trees, hit tests and handles for vector layers (spec 66).
 pub use onepaint_vector as vector;
 mod doc_key_ops;
+mod pdf_ops;
 pub mod recording;
 mod saved_selection_ops;
 mod selection_ops;
@@ -37,7 +38,9 @@ pub mod smart_filter_ops;
 mod smudge_ops;
 mod structure_ops;
 mod styles_ops;
+mod svg_ops;
 mod text_ops;
+pub mod text_path_ops;
 mod track_ops;
 pub mod transform;
 pub mod transform_numeric;
@@ -1635,6 +1638,8 @@ impl Session {
             Command::GroupLayers { ids } => self.group_nodes(&ids),
             Command::MergeLayers { ids } => self.merge_layers(&ids),
             Command::Batch { commands } => self.batch(commands),
+            Command::ImportVectorLayer { name, specs, tree } => self.import_vector_layer(name, specs, tree),
+            Command::CreateOutlines { id, indices } => self.create_outlines(&id, indices).map(|_| ()),
             Command::Ungroup { id } => self.ungroup(&id),
             Command::MergeVisible => self.merge_visible(),
             Command::FlattenImage => self.flatten_image(),

@@ -59,6 +59,7 @@ mod style_presets;
 mod styles_ui;
 mod symbols_ui;
 mod tablet;
+mod text_shapes;
 mod text_ui;
 mod thumbs;
 mod timeline;
@@ -69,6 +70,7 @@ mod track_grid;
 mod ui_tests;
 mod update;
 mod update_ui;
+mod vector_io;
 mod vector_rows;
 mod vops;
 mod vselect;
@@ -301,6 +303,8 @@ pub struct App {
     pub gallery: gallery::Gallery,
     pub export_opts: onepaint_formats::export::ExportOptions,
     pub export_psd: bool,
+    /// The Export dialog's SVG or PDF (vector layers as paths).
+    pub export_vector: Option<vector_io::Vector>,
     /// The Export dialog's preview, made when it opens (happypaint v0.211.12).
     pub export_preview: crate::export_preview_ui::Preview,
     /// The smart filter whose params are open.
@@ -464,6 +468,7 @@ impl App {
             gallery: gallery::Gallery::load(if cfg!(test) || scripted { None } else { gallery::default_path() }, autosave::dir()),
             export_opts: Default::default(),
             export_psd: false,
+            export_vector: None,
             export_preview: Default::default(),
             smart_edit: None,
             replaying: None,
@@ -1620,6 +1625,9 @@ impl App {
                 if on(Action::VectorReleaseCompound) {
                     vops::release_compound_path(self, now);
                 }
+            }
+            if on(Action::CreateOutlines) {
+                text_shapes::create_outlines_here(self, now);
             }
             if on(Action::ToolSelectShape) {
                 self.set_tool(Tool::SelectShape);
@@ -3716,6 +3724,17 @@ pub(crate) mod tests {
         h.get_by_label("PSD").click();
         h.run();
         assert!(h.state().export_psd);
+        h.get_by_label("SVG").click();
+        h.run();
+        assert!(h.state().export_vector == Some(vector_io::Vector::Svg) && !h.state().export_psd);
+        assert!(h.query_by_label_contains("editable shapes").is_some());
+        h.get_by_label("PDF").click();
+        h.run();
+        assert_eq!(h.state().export_vector, Some(vector_io::Vector::Pdf));
+        assert!(h.query_by_label_contains("real paths").is_some());
+        h.get_by_label("PNG").click();
+        h.run();
+        assert!(h.state().export_vector.is_none());
         h.get_by_label("Cancel").click();
         h.run();
         assert_eq!(h.state().popover, None);

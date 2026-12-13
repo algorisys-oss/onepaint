@@ -11,6 +11,8 @@ workspace = true
 [dependencies]
 onepaint-raster = { workspace = true }
 onepaint-color = { workspace = true }
+onepaint-stroke = { workspace = true }
+tiny-skia = { workspace = true }
 cosmic-text = "0.19"
 serde = { workspace = true }
 serde_json = { workspace = true }

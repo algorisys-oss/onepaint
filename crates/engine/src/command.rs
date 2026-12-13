@@ -149,6 +149,22 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Text objects of a text layer (all, or `indices`) as vector shapes
+    /// (spec 66 V7, Create Outlines).
+    CreateOutlines {
+        id: NodeId,
+        #[serde(default)]
+        indices: Option<Vec<usize>>,
+    },
+    /// A new vector layer holding `specs` (an imported SVG), above the
+    /// active layer, in one undo step; its symbols join the library.
+    ImportVectorLayer {
+        #[serde(default)]
+        name: Option<String>,
+        specs: Vec<onepaint_stroke::bezier::PathSpec>,
+        #[serde(default)]
+        tree: Option<Vec<onepaint_vector::tree::VectorNode>>,
+    },
     /// Replace a vector layer's shapes, and its group tree when given, in
     /// one undo step (`setPathObjects`); `live` edits (a drag) coalesce
     /// until `SealHistory`.

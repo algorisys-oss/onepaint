@@ -16,6 +16,7 @@ onepaint-doc = { workspace = true }
 onepaint-color = { workspace = true }
 onepaint-brush = { workspace = true }
 onepaint-stroke = { workspace = true }
+onepaint-vector = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

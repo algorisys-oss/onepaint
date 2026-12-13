@@ -23,12 +23,18 @@ const SHAPES: [(Option<BalloonShape>, &str); 5] = [
 ];
 
 /// Push the edited spec to the document (creating the object on first text).
-fn apply(app: &mut App) {
+pub fn apply(app: &mut App) {
     let Some(te) = app.canvas.text_edit.clone() else { return };
     app.canvas.text_style = TextSpec { text: String::new(), x: 0.0, y: 0.0, rotation: 0.0, box_width: None, runs: None, ..te.spec.clone() };
     match te.target {
         Some((id, i)) => {
-            let _ = app.session.execute(Command::UpdateText { id, index: i, spec: te.spec });
+            let _ = app.session.execute(Command::UpdateText { id: id.clone(), index: i, spec: te.spec });
+            // A text on a shape re-derives its path (font size, a moved
+            // shape): keep the editor's copy in step.
+            let synced = app.session.texts(&id).get(i).map(|t| t.on_path.clone());
+            if let (Some(on_path), Some(t)) = (synced, app.canvas.text_edit.as_mut()) {
+                t.spec.on_path = on_path;
+            }
         }
         None if !te.spec.text.is_empty() => {
             let _ = app.session.execute(Command::AddText { spec: te.spec });
@@ -113,7 +119,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             out = editor(app, ui, sel_id, &current);
         });
     });
-    settle(app, out);
+    settle(app, out, ctx.input(|i| i.time));
 }
 
 /// The Text panel (happypaint v0.210.0): the same editor, docked, grouped
@@ -134,13 +140,17 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     let sel_id = Id::new(("text-editor-selection", target));
     let current = app.session.color().to_hex();
     let out = editor(app, ui, sel_id, &current);
-    settle(app, out);
+    settle(app, out, ui.input(|i| i.time));
 }
 
 /// Act on what the editor did.
-fn settle(app: &mut App, (changed, done, action): Outcome) {
+fn settle(app: &mut App, (changed, done, action): Outcome, now: f64) {
     if let Some(cmd) = action {
-        let _ = app.session.execute(cmd);
+        if let Command::CreateOutlines { id, indices } = cmd {
+            crate::text_shapes::create_outlines(app, &id, indices, now);
+        } else {
+            let _ = app.session.execute(cmd);
+        }
         app.canvas.text_edit = None;
         return;
     }
@@ -313,6 +323,9 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sel_id: Id, current: &str) -> Outcom
             }
         });
     }
+    if crate::text_shapes::path_rows(ui, &mut ed.spec) {
+        changed = true;
+    }
     ui.label(RichText::new("Colour buttons take the current colour:").font(theme::medium(10.5)).color(t.fg_faint));
     ui.horizontal_wrapped(|ui| {
         if widgets::secondary_button(ui, "Text", 0.0).on_hover_text("Colour the selection, or all the text").clicked() {
@@ -356,6 +369,13 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sel_id: Id, current: &str) -> Outcom
             && widgets::secondary_button(ui, "Rasterise", 80.0).on_hover_text("Turn the text layer into pixels").clicked()
         {
             action = Some(Command::RasterizeText { id });
+        }
+        if let Some((id, i)) = ed.target.clone()
+            && widgets::secondary_button(ui, "Create outlines", 0.0)
+                .on_hover_text("Turn the text into vector shapes, one per letter. One undo brings the text back")
+                .clicked()
+        {
+            action = Some(Command::CreateOutlines { id, indices: Some(vec![i]) });
         }
     });
     (changed, done, action)
