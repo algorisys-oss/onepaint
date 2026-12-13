@@ -2977,7 +2977,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onepaint"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "directories",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-brush"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "onepaint-color",
  "onepaint-doc",
@@ -3033,7 +3033,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-color"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "moxcms",
  "serde",
@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-compose"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "half",
  "onepaint-brush",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-doc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "onepaint-color",
  "onepaint-filters",
@@ -3069,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
  "flate2",
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-filters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "onepaint-color",
  "onepaint-raster",
@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-formats"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
  "flate2",
@@ -3136,7 +3136,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-gpu"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -3158,11 +3158,11 @@ dependencies = [
 
 [[package]]
 name = "onepaint-history"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "onepaint-input"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "octotablet",
  "onepaint-stroke",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-licence"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3181,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-panel"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "onepaint-doc",
  "onepaint-raster",
@@ -3191,7 +3191,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-raster"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "half",
@@ -3200,7 +3200,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-selection"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rayon",
  "serde",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-stroke"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3216,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-text"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmic-text",
  "onepaint-color",
@@ -3231,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-ui-kit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "egui_extras",
@@ -3240,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "onepaint-vector"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "i_overlay",
  "onepaint-filters",
