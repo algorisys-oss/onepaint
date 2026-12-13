@@ -13,6 +13,8 @@ pub(crate) struct DocShape {
     /// Guide lines move with the artwork, in the same undo step (happypaint
     /// v0.228.2).
     pub guide_lines: Vec<guides::GuideLine>,
+    /// Artboards move and scale with the canvas too (`doc.artboards`).
+    pub artboards: Option<serde_json::Value>,
 }
 
 fn map_layers(nodes: &mut [Node], f: &mut impl FnMut(&mut Layer)) {
@@ -33,6 +35,7 @@ impl Session {
             active: self.active.clone(),
             saved: self.saved.clone(),
             guide_lines: self.guides.lines.clone(),
+            artboards: self.doc.extra.get("artboards").cloned(),
         }
     }
 
@@ -43,6 +46,10 @@ impl Session {
         self.active = s.active;
         self.saved = s.saved;
         self.guides.lines = s.guide_lines;
+        match s.artboards {
+            Some(v) => self.doc.extra.insert("artboards".into(), v),
+            None => self.doc.extra.remove("artboards"),
+        };
         self.set_selection_raw(None);
         self.events.push(Event::DocumentReplaced);
         self.events.push(Event::LayersChanged);
@@ -55,6 +62,14 @@ impl Session {
         self.apply_shape(after);
         self.doc.touch();
         self.history_changed();
+    }
+
+    /// Move or scale the artboards with the canvas.
+    fn reframe_artboards(&mut self, f: impl FnOnce(&[onepaint_doc::artboards::Artboard]) -> Vec<onepaint_doc::artboards::Artboard>) {
+        let boards = self.artboards();
+        if !boards.is_empty() {
+            self.doc.extra.insert("artboards".into(), serde_json::to_value(f(&boards)).unwrap_or_default());
+        }
     }
 
     /// Move the guide lines with the artwork. Guides that end up off the
@@ -92,6 +107,7 @@ impl Session {
         });
         self.shift_saved(width, height, dx, dy);
         self.reframe_guides(1.0, 1.0, dx as f64, dy as f64);
+        self.reframe_artboards(|b| onepaint_doc::artboards::shift_artboards(b, f64::from(dx), f64::from(dy)));
         self.doc.width = width;
         self.doc.height = height;
         self.record_shape(before);
@@ -121,6 +137,7 @@ impl Session {
         });
         self.resample_saved(width, height);
         self.reframe_guides(sx, sy, 0.0, 0.0);
+        self.reframe_artboards(|b| onepaint_doc::artboards::scale_artboards(b, sx, sy));
         self.doc.width = width;
         self.doc.height = height;
         self.record_shape(before);

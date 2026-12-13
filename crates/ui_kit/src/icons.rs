@@ -32,6 +32,7 @@ pub static ICONS: &[(&str, &[u8])] = icons![
     "folder-open",
     "folder",
     "crop",
+    "frame",
     "file-plus",
     "image",
     "chevron-down",

@@ -19,8 +19,8 @@ const ROT_SNAP_DEG: f64 = 2.0;
 
 /// What a drag snaps to, built on its first move: the other shapes' boxes
 /// and anchors (on the active layer, all but `skip`; every shape of the
-/// other visible vector layers), the document box, and straight edges for
-/// turns.
+/// other visible vector layers), the document box, the artboards, and
+/// straight edges for turns.
 pub struct Targets {
     pub snap: SnapTargets,
     pub edges: Vec<Edge>,
@@ -31,6 +31,7 @@ fn build(session: &Session, skip: &[usize]) -> Targets {
     let doc = session.doc();
     let (w, h) = (f64::from(doc.width), f64::from(doc.height));
     let mut boxes: Vec<Box4> = vec![[0.0, 0.0, w, h]];
+    boxes.extend(session.artboards().iter().map(onepaint_doc::artboards::Artboard::rect));
     let mut anchors: Vec<Pt> = Vec::new();
     let mut others: Vec<PathSpec> = Vec::new();
     for id in doc.layer_ids() {

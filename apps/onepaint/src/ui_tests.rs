@@ -1388,6 +1388,88 @@ fn symbols_make_copy_edit_place_and_break() {
 }
 
 #[test]
+fn artboards_draw_move_duplicate_resize_and_delete() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    h.state_mut().settings.smart_guides = false;
+    // A shape to carry: a square at 120–160.
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let vid = h.state().session.active().to_string();
+    let sq = PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[120.0, 120.0], [160.0, 120.0], [160.0, 160.0], [120.0, 160.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.4, 0.8], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::SetPathObjects { id: vid.clone(), specs: vec![sq], tree: None, live: false }).unwrap();
+    key(&mut h, egui::Key::C, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().session.tool(), Tool::Artboard);
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let boards = |h: &Harness<'_, App>| h.state().session.artboards();
+    let drag_doc = |h: &mut Harness<'_, App>, a: [f64; 2], b: [f64; 2], m: egui::Modifiers| {
+        let (pa, pb) = (at(h, a), at(h, b));
+        h.event(Event::PointerMoved(pa));
+        h.step();
+        press(h, pa, true, m);
+        for i in 1..=10 {
+            h.event_modifiers(Event::PointerMoved(pa + (pb - pa) * (i as f32 / 10.0)), m);
+            h.step();
+        }
+        press(h, pb, false, m);
+        h.run();
+    };
+
+    // Draw one: 100,100 → 300,250.
+    drag_doc(&mut h, [100.0, 100.0], [300.0, 250.0], egui::Modifiers::NONE);
+    let b = boards(&h);
+    assert_eq!(b.len(), 1);
+    assert_eq!((b[0].name.as_str(), b[0].rect()), ("Artboard 1", [100.0, 100.0, 200.0, 150.0]));
+    assert_eq!(h.state().canvas.boards.selected.as_deref(), Some(b[0].id.as_str()));
+
+    // Move it 50 right: the square on it comes along, in one undo step.
+    let n = h.state().session.history_len();
+    drag_doc(&mut h, [200.0, 200.0], [250.0, 200.0], egui::Modifiers::NONE);
+    assert_eq!(boards(&h)[0].rect(), [150.0, 100.0, 200.0, 150.0]);
+    assert_eq!(h.state().session.paths(&vid)[0].subpaths[0].anchors[0].x, 170.0);
+    assert_eq!(h.state().session.history_len(), n + 1);
+
+    // Alt+drag: a copy, picked.
+    drag_doc(&mut h, [200.0, 200.0], [200.0, 500.0], egui::Modifiers::ALT);
+    let b = boards(&h);
+    assert_eq!(b.len(), 2);
+    assert_eq!((b[1].name.as_str(), b[1].rect()), ("Artboard 1 copy", [150.0, 400.0, 200.0, 150.0]));
+    assert_eq!(h.state().canvas.boards.selected.as_deref(), Some(b[1].id.as_str()));
+
+    // Its south-east handle resizes it.
+    drag_doc(&mut h, [350.0, 550.0], [400.0, 600.0], egui::Modifiers::NONE);
+    assert_eq!(boards(&h)[1].rect(), [150.0, 400.0, 250.0, 200.0]);
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!(boards(&h)[1].rect(), [150.0, 400.0, 200.0, 150.0]);
+
+    // The bar's Delete removes the picked one.
+    h.run();
+    // (The options row's: other panels have a Delete too.)
+    let del = h.get_all_by_label("Delete").map(|n| n.rect()).find(|r| r.top() < 100.0).map(|r| r.center()).unwrap();
+    click_with(&mut h, del, egui::Modifiers::NONE);
+    assert_eq!(boards(&h).len(), 1);
+    // A click on the empty canvas picks nothing.
+    let empty = at(&h, [700.0, 50.0]);
+    click_with(&mut h, empty, egui::Modifiers::NONE);
+    assert!(h.state().canvas.boards.selected.is_none());
+    assert_eq!(boards(&h).len(), 1);
+}
+
+#[test]
 fn shape_operations_build_combine_aim_and_offset() {
     use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
     use onepaint_engine::vector::{gradient, pathfinder::PathfinderOp, select};

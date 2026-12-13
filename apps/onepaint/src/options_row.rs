@@ -240,6 +240,7 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
                 let _ = crate::vselect::style_bar(app, ui);
             }
         }
+        Tool::Artboard => crate::artboard_tool::bar(app, ui, now),
         Tool::Panel => {
             ui.label(egui::RichText::new("Grid").font(onepaint_ui_kit::theme::medium(12.0)));
             for l in onepaint_panel::geometry::LAYOUT_PRESETS {

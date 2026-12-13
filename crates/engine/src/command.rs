@@ -165,6 +165,10 @@ pub enum Command {
     SetSymbolLibrary {
         symbols: Vec<onepaint_vector::symbols::SymbolDef>,
     },
+    /// Replace the artboards (`setArtboards`); one undo step.
+    SetArtboards {
+        artboards: Vec<onepaint_doc::artboards::Artboard>,
+    },
     SelectFromPath {
         #[serde(default)]
         mode: onepaint_selection::Mode,

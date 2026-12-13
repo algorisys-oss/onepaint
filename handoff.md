@@ -39,7 +39,12 @@ typed (SymbolLink), engine doc_key_ops.rs (Change::DocKey,
 SetSymbolLibrary, symbol_library, vector_layers), app symbols_ui.rs
 (Path ▾ items, Symbols panel = PanelId::Symbols; a copy edited in
 isolation redefines on leave via VectorState.pending_redefine).
-Next: V5 artboards.
+Artboards done: crates/doc/artboards.rs (artboards.ts port), engine
+SetArtboards / artboards() / export_artboards (doc_key_ops.rs; DocShape
+carries them through canvas resize and image scale), Tool::Artboard,
+app artboard_tool.rs (tool, overlay, bar, export). ONEPAINT_VECTOR=artboards
+is the visual check. Next: V6 (SVG import/export, vector PDF, artboards
+as SVG/PDF).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

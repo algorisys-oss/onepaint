@@ -24,7 +24,7 @@ macro_rules! cmds {
 }
 
 cmds! {
-    Gallery, NewCanvas, Open, Save, SaveAs, SaveBook, Export, PlaceImage, PasteImage, Paper,
+    Gallery, NewCanvas, Open, Save, SaveAs, SaveBook, Export, ExportBoardsPng, ExportBoardsJpeg, PlaceImage, PasteImage, Paper,
     Undo, Redo, Cut, Copy, Paste, CopyToLayer, CutToLayer, FillForeground, FillBackground, Clear, Settings,
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
@@ -110,6 +110,8 @@ pub fn build(app: &App) -> Vec<Menu> {
         Item(item(Cmd::SaveAs, "Save as…").shortcut("Ctrl+Shift+S")),
         Item(item(Cmd::SaveBook, "Save drawings as book…").enabled(app.tabs.len() > 1)),
         Item(item(Cmd::Export, "Export… (PNG · JPEG · TIFF · PSD)").shortcut("Ctrl+Shift+E")),
+        Item(item(Cmd::ExportBoardsPng, "Export artboards as PNG…").enabled(!app.session.artboards().is_empty())),
+        Item(item(Cmd::ExportBoardsJpeg, "Export artboards as JPEG…").enabled(!app.session.artboards().is_empty())),
         Sep,
         row(Cmd::PlaceImage, "Insert image…"),
         row(Cmd::PasteImage, "Paste image from clipboard"),
@@ -478,6 +480,8 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::SaveAs => app.save(true, now),
         Cmd::SaveBook => app.save_book(now),
         Cmd::Export => app.popover = Some(Popover::Export),
+        Cmd::ExportBoardsPng => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Png, now),
+        Cmd::ExportBoardsJpeg => crate::artboard_tool::export(app, onepaint_formats::export::ExportFormat::Jpeg, now),
         Cmd::PlaceImage => app.place_dialog(ctx),
         Cmd::PasteImage | Cmd::Paste => crate::clip::paste(app),
         Cmd::Paper => app.popover = Some(Popover::Paper),

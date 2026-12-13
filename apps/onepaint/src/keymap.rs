@@ -75,6 +75,7 @@ actions! {
     ToolPen = "tool-pen", "Pen (vector path)", Tools, ["p"];
     ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon)", Tools, ["u"];
     ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
+    ToolArtboard = "tool-artboard", "Artboard", Tools, ["shift+c"];
     VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];
     VectorReleaseClip = "vector-release-clip", "Release clipping mask", Vectors, ["ctrl+alt+7"];
     VectorCompound = "vector-compound", "Make compound path", Vectors, ["ctrl+8"];

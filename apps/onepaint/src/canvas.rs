@@ -257,6 +257,8 @@ impl Default for ToolOptions {
 enum Drag {
     #[default]
     None,
+    /// The Artboard tool's drag.
+    Board(crate::artboard_tool::BDrag),
     Paint,
     Pan,
     Rotate {
@@ -506,6 +508,10 @@ pub struct Canvas {
     pub pen: crate::pen::PenState,
     /// Select Shape's selection, the shape clipboard and the vector style.
     pub vector: crate::vselect::VectorState,
+    /// The Artboard tool's picked board and drag preview.
+    pub boards: crate::artboard_tool::Boards,
+    /// The bar's artboard name while it is typed: board id and text.
+    pub boards_name: Option<(String, String)>,
     pub gestures: crate::gestures::Gestures,
     /// Recognised gestures for the app to act on (undo, redo, UI, clipboard).
     pub gesture_out: Vec<crate::gestures::Gesture>,
@@ -574,6 +580,8 @@ impl Canvas {
             measure: None,
             pen: Default::default(),
             vector: Default::default(),
+            boards: Default::default(),
+            boards_name: None,
             gestures: Default::default(),
             gesture_out: Vec::new(),
             gesture_queue: Vec::new(),
@@ -910,6 +918,10 @@ impl Canvas {
                 return Drag::None;
             }
         }
+        if tool == Tool::Artboard {
+            let d = self.doc_pt(p);
+            return Drag::Board(crate::artboard_tool::press(&mut self.boards, session, d, p, m, self.view.scale));
+        }
         if self.measuring {
             let d = self.doc_pt(p);
             self.measure = Some((d, d));
@@ -1046,6 +1058,8 @@ impl Canvas {
             }
             Tool::Pen => self.pen_press(session, p, d, m, time_ms),
             Tool::Hand => Drag::Pan,
+            // Handled ahead of the overlays and guides above.
+            Tool::Artboard => Drag::None,
             Tool::Panel => Drag::Panel(crate::panel_ui::press(session, d, self.view.scale)),
             Tool::Gradient => {
                 session.gradient_begin();
@@ -1495,6 +1509,7 @@ impl Canvas {
                             });
                         }
                         Drag::Panel(pd) => crate::panel_ui::drag(pd, session, d),
+                        Drag::Board(bd) => crate::artboard_tool::drag(bd, &mut self.boards, session, d, p, self.view.scale),
                         Drag::Vector(vd) => {
                             let m = ui.input(|i| i.modifiers);
                             let (o, maker) = (self.options, self.vector.maker.clone());
@@ -1617,6 +1632,7 @@ impl Canvas {
                             let _ = session.execute(Command::SealHistory);
                         }
                         Drag::Panel(pd) => crate::panel_ui::release(pd, session, &self.panel_options),
+                        Drag::Board(bd) => crate::artboard_tool::release(bd, &mut self.boards, session),
                         Drag::Vector(vd) => {
                             let time = ui.input(|i| i.time);
                             if let Some(n) = crate::vselect::release(vd, &mut self.vector, session, self.last_pos.unwrap_or_default(), time)
@@ -2281,6 +2297,11 @@ impl Canvas {
         r: bool,
         resp: &egui::Response,
     ) {
+        {
+            let t = onepaint_ui_kit::Tokens::get(ui.ctx());
+            let tool = session.tool() == Tool::Artboard;
+            crate::artboard_tool::overlay(ui.painter(), &t, &self.boards, session, tool, &|d| self.to_screen(rect, d));
+        }
         self.guide_overlays(ui, rect, session);
         self.symmetry_axes(ui, rect, session);
         self.pen_overlay(ui, rect, session, hover);

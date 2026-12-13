@@ -88,6 +88,9 @@ pub struct Settings {
     /// Smart guides: vector shapes snap to each other
     /// (`happypaint-smart-guides`).
     pub smart_guides: bool,
+    /// Moving an artboard carries the shapes on it
+    /// (`happypaint:artboard-move-art`).
+    pub artboard_move_art: bool,
     /// Brushes picked from the library, newest first, per tool (happypaint
     /// `happypaint-brush-recent`, v0.205.1).
     pub brush_recent: std::collections::BTreeMap<String, Vec<String>>,
@@ -139,6 +142,7 @@ impl Default for Settings {
             vector_style: Default::default(),
             offset_distance: 10.0,
             smart_guides: true,
+            artboard_move_art: true,
             brush_recent: Default::default(),
             brush_folded: Vec::new(),
             keybindings: Default::default(),

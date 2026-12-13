@@ -16,7 +16,8 @@
 //! - `ONEPAINT_VECTOR=1` adds a vector layer (gradient rectangle, ellipse, dashed line) with two shapes
 //!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points, `aim` aims the
 //!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder, `isolate` groups the
-//!   first two and works inside the group with the shape rows open in Layers.
+//!   first two and works inside the group with the shape rows open in Layers, `artboards` adds two
+//!   artboards under the Artboard tool.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -668,6 +669,23 @@ fn vector_scene(app: &mut App, mode: &str) {
             }
             app.canvas.vector.sel = vec![1];
             app.vector_rows.open.insert(id.clone());
+        }
+        // V5: two artboards, the second picked under the Artboard tool.
+        "artboards" => {
+            use onepaint_doc::artboards::Artboard;
+            let b = |id: &str, name: &str, r: [f64; 4]| Artboard {
+                id: id.into(),
+                name: name.into(),
+                x: r[0],
+                y: r[1],
+                width: r[2],
+                height: r[3],
+            };
+            let boards =
+                vec![b("a1", "Cover", [w * 0.08, h * 0.12, w * 0.4, h * 0.6]), b("a2", "Story", [w * 0.55, h * 0.2, w * 0.3, h * 0.65])];
+            let _ = app.session.execute(Command::SetArtboards { artboards: boards });
+            app.set_tool(onepaint_engine::Tool::Artboard);
+            app.canvas.boards.selected = Some("a2".into());
         }
         _ => {}
     }

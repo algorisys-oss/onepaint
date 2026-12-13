@@ -5,6 +5,7 @@
 
 mod adjust;
 mod align_ui;
+mod artboard_tool;
 mod diagnostics;
 mod history_ui;
 mod navigator_ui;
@@ -1623,6 +1624,9 @@ impl App {
             if on(Action::ToolSelectShape) {
                 self.set_tool(Tool::SelectShape);
             }
+            if on(Action::ToolArtboard) {
+                self.set_tool(Tool::Artboard);
+            }
             if self.session.anim_settings().enabled {
                 if on(Action::AnimPrevFrame) {
                     timeline::step(self, -1);
@@ -1768,6 +1772,8 @@ impl eframe::App for App {
         self.canvas.pen_curve = self.settings.pen_curve;
         self.canvas.vector.style = self.settings.vector_style.sane();
         self.canvas.vector.smart = self.settings.smart_guides;
+        self.canvas.boards.smart = self.settings.smart_guides;
+        self.canvas.boards.move_art = self.settings.artboard_move_art;
         self.canvas.vector.sync(&self.session);
         // A symbol copy was left after editing: every copy follows it.
         symbols_ui::finish_edit(self, ui.input(|i| i.time));

@@ -49,6 +49,11 @@ const ITEMS: &[Item] = &[
     Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
     Item::Tool(Tool::Shape, "square", "Shape (U)"),
     Item::Tool(Tool::Panel, "layout-panel-top", "Panel (manga)"),
+    Item::Tool(
+        Tool::Artboard,
+        "frame",
+        "Artboard (Shift+C) — drag on the canvas to draw an artboard, drag one to move it (with its shapes), drag a handle to resize; each exports as its own file",
+    ),
     Item::Tool(Tool::Hand, "hand", PAN_LABEL),
     Item::Sep,
     Item::Tool(Tool::SelectRect, "square-dashed", "Rectangle select (M)"),

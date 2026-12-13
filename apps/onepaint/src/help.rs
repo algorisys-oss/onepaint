@@ -150,6 +150,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Symbols",
                 "Path ▾ ▸ New Symbol saves the selection once; duplicate, copy or Place it; double-click a copy to edit it — every copy updates when you leave; Redefine Symbol updates them from a copy; Break Link makes plain shapes; View ▸ Symbols lists them",
             ),
+            (
+                "Artboard (Shift+C)",
+                "Drag to draw an artboard; drag one to move it (with the shapes on it), Alt+drag to duplicate, drag a handle to resize; File ▸ Export artboards saves one file each",
+            ),
             ("Ctrl+7 / Ctrl+Alt+7", "Make / release a clipping mask: the topmost selected shape clips the rest"),
             ("Ctrl+8 / Ctrl+Alt+Shift+8", "Make / release a compound path: one shape, overlaps cut out as holes"),
             (

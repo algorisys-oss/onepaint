@@ -92,12 +92,15 @@ pub enum Tool {
     /// Select Shape: pick, move, scale, rotate and point-edit the shapes of
     /// a vector layer (spec 66).
     SelectShape,
+    /// Artboards: draw, move, duplicate and resize export rectangles
+    /// (spec 66 V5).
+    Artboard,
 }
 
 impl Tool {
     /// Every tool, in declaration order. `index` is an exhaustive match, so
     /// adding a variant fails to compile until it is listed here too.
-    pub const ALL: [Tool; 20] = [
+    pub const ALL: [Tool; 21] = [
         Tool::Brush,
         Tool::Eraser,
         Tool::Fill,
@@ -118,6 +121,7 @@ impl Tool {
         Tool::Hand,
         Tool::Panel,
         Tool::SelectShape,
+        Tool::Artboard,
     ];
 
     /// The tool's position in [`Tool::ALL`].
@@ -143,6 +147,7 @@ impl Tool {
             Tool::Hand => 17,
             Tool::Panel => 18,
             Tool::SelectShape => 19,
+            Tool::Artboard => 20,
         }
     }
 }
@@ -1684,6 +1689,10 @@ impl Session {
             Command::RasterizePath { id } => self.rasterize_path(&id),
             Command::CreateVectorLayer { name } => self.create_vector_layer(name),
             Command::SetPathObjects { id, specs, tree, live } => self.set_path_objects(&id, specs, tree, live),
+            Command::SetArtboards { artboards } => {
+                self.set_artboards(artboards);
+                Ok(())
+            }
             Command::SetSymbolLibrary { symbols } => {
                 self.set_symbol_library(symbols);
                 Ok(())

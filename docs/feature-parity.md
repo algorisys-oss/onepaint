@@ -81,7 +81,8 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] Vector layers V4: groups and isolation (double-click a grouped shape; Esc leaves), clipping masks (Ctrl+7 / Ctrl+Alt+7), compound paths (Ctrl+8 / Ctrl+Alt+Shift+8), shape and group rows in Layers (select, eye, lock, rename, drag to restack)
 - [x] Vector smart guides (V5): moves, resizes, turns, point drags and new shapes snap to the other shapes on visible vector layers and the page, with equal spacing; View ▸ Smart guides (Ctrl+U); Ctrl/⌘ turns them off for a drag
 - [x] Vector symbols (V5): New Symbol, Redefine, Break Link, Place, edit a copy in place (every copy updates), Symbols panel (place, edit, rename, delete); the library saves as `doc.symbols`
-- [ ] Vector layers V5–V8: symbols, artboards, SVG/PDF, type on a path, sharp zoom
+- [x] Artboards (V5): the Artboard tool (Shift+C) draws, moves (carrying shapes), duplicates and resizes boards with snapping; the bar names, sizes (presets), orders, deletes and fits the canvas; File ▸ Export artboards as PNG / JPEG; saved as `doc.artboards`; boards follow canvas resizes
+- [ ] Vector layers V6–V8: symbols, artboards, SVG/PDF, type on a path, sharp zoom
 - [x] Adjustment layers and fill layers (colour, fill and spatial kinds all composite live)
 - [x] Per-layer smart-filter stacks (add from any filter, toggle, edit, remove, bake; cached; exported)
 - [x] Layer styles on layers and groups: all 10 effects, Fill opacity, Global Light, built-in and user presets, `.asl` import, Bake, on the GPU and in PSD `lfx2`/`lmfx` (happypaint v0.196; spec 56)

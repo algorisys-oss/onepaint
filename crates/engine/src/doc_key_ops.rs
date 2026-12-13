@@ -1,5 +1,6 @@
-//! Document-level keys with undo: the symbol library (spec 66 V5), kept
-//! in `doc.symbols` as happypaint writes it.
+//! Document-level keys with undo: the symbol library and the artboards
+//! (spec 66 V5), kept in `doc.symbols` and `doc.artboards` as happypaint
+//! writes them.
 
 use super::*;
 use onepaint_vector::symbols::{SymbolDef, sanitize_library};
@@ -48,5 +49,53 @@ impl Session {
                 (id, p)
             })
             .collect()
+    }
+
+    /// The artboards, in export order (junk dropped, ids repaired).
+    pub fn artboards(&self) -> Vec<onepaint_doc::artboards::Artboard> {
+        onepaint_doc::artboards::sanitize_artboards(self.doc.extra.get("artboards"), &mut || format!("ab-{}", onepaint_doc::new_id()))
+    }
+
+    pub(crate) fn set_artboards(&mut self, boards: Vec<onepaint_doc::artboards::Artboard>) {
+        let value = (!boards.is_empty()).then(|| serde_json::to_value(&boards).unwrap_or_default());
+        self.set_doc_key("artboards", value);
+    }
+
+    /// Every artboard cut from what you see and encoded: (board, bytes).
+    /// Parts of a board off the canvas are transparent (white in a JPEG).
+    pub fn export_artboards(
+        &self,
+        o: &onepaint_formats::export::ExportOptions,
+    ) -> Result<Vec<(onepaint_doc::artboards::Artboard, Vec<u8>)>, EngineError> {
+        let boards = self.artboards();
+        if boards.is_empty() {
+            return Ok(Vec::new());
+        }
+        let flat = self.flatten_linear();
+        let (cw, ch) = (self.doc.width as i64, self.doc.height as i64);
+        let o = onepaint_formats::export::ExportOptions { dpi: self.doc.dpi, display_p3: self.doc.color_space == "display-p3", ..*o };
+        let press = onepaint_color::cmyk::builtin_press();
+        let mut out = Vec::with_capacity(boards.len());
+        for b in boards {
+            let (bx, by, bw, bh) = (b.x as i64, b.y as i64, (b.width as i64).max(1), (b.height as i64).max(1));
+            let mut px = vec![0.0f32; (bw * bh * 4) as usize];
+            for y in 0..bh {
+                let sy = by + y;
+                if !(0..ch).contains(&sy) {
+                    continue;
+                }
+                let x0 = bx.max(0);
+                let x1 = (bx + bw).min(cw);
+                if x0 >= x1 {
+                    continue;
+                }
+                let src = ((sy * cw + x0) * 4) as usize..((sy * cw + x1) * 4) as usize;
+                let dst = ((y * bw + (x0 - bx)) * 4) as usize;
+                px[dst..dst + src.len()].copy_from_slice(&flat[src]);
+            }
+            let bytes = onepaint_formats::export::export_flat_with(&px, bw as u32, bh as u32, &o, press)?.0;
+            out.push((b, bytes));
+        }
+        Ok(out)
     }
 }

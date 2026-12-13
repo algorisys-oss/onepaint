@@ -7,6 +7,7 @@ use onepaint_color::Rgba;
 use onepaint_raster::{Rect, Surface};
 use serde::{Deserialize, Serialize};
 
+pub mod artboards;
 pub mod look;
 pub mod paper;
 pub mod styles;
