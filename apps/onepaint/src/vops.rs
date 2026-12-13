@@ -156,7 +156,7 @@ fn build(vs: &mut VectorState, session: &mut Session, picked: &[usize], remove: 
 // ── Commands ────────────────────────────────────────────────────────────
 
 /// The active vector layer, or a notice saying why there is none to edit.
-fn editable_or_say(app: &mut App, now: f64) -> Option<String> {
+pub(crate) fn editable_or_say(app: &mut App, now: f64) -> Option<String> {
     let id = active_editable(app);
     if id.is_none() && app.session.is_path_layer(app.session.active()) {
         app.notify("Layer is locked", now);
@@ -525,7 +525,7 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
             None => {}
         }
     }
-    let items = [
+    let mut items: Vec<String> = [
         "Group (Ctrl+G)",
         "Ungroup (Ctrl+Shift+G)",
         "Make Clipping Mask (Ctrl+7)",
@@ -534,8 +534,13 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         "Release Compound Path (Ctrl+Alt+Shift+8)",
         "Offset Path…",
         "Outline Stroke",
-    ];
-    match menu_dropdown(ui, "Path", &items, None) {
+    ]
+    .map(String::from)
+    .to_vec();
+    let symbol_items = crate::symbols_ui::menu_items(app);
+    items.extend(symbol_items.iter().map(|(l, _)| l.clone()));
+    let labels: Vec<&str> = items.iter().map(String::as_str).collect();
+    match menu_dropdown(ui, "Path", &labels, None) {
         Some(0) => group(app, false, now),
         Some(1) => group(app, true, now),
         Some(2) => make_clip(app, now),
@@ -544,6 +549,11 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(5) => release_compound_path(app, now),
         Some(6) => ask_offset(app),
         Some(7) => outline_stroke(app, now),
+        Some(k) if k >= 8 => {
+            if let Some((_, a)) = symbol_items.get(k - 8) {
+                crate::symbols_ui::run(app, a.clone(), now);
+            }
+        }
         _ => {}
     }
 }

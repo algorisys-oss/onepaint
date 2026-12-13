@@ -41,6 +41,8 @@ pub enum PanelId {
     Navigator,
     /// Undo History (happypaint v0.217.0).
     History,
+    /// The document's symbols (spec 66 V5).
+    Symbols,
 }
 
 /// Floating size limits: minimum, and whether height is the user's to set.
@@ -50,7 +52,7 @@ pub struct FloatResize {
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 12] = [
+    pub const ALL: [PanelId; 13] = [
         PanelId::Layers,
         PanelId::Properties,
         PanelId::Brush,
@@ -63,6 +65,7 @@ impl PanelId {
         PanelId::Text,
         PanelId::Navigator,
         PanelId::History,
+        PanelId::Symbols,
     ];
 
     pub fn label(self) -> &'static str {
@@ -79,6 +82,7 @@ impl PanelId {
             PanelId::Text => "Text",
             PanelId::Navigator => "Navigator",
             PanelId::History => "Undo History",
+            PanelId::Symbols => "Symbols",
         }
     }
 
@@ -97,6 +101,7 @@ impl PanelId {
             PanelId::Text => (300.0, 200.0, true),
             PanelId::Navigator => (200.0, 0.0, false),
             PanelId::History => (200.0, 180.0, true),
+            PanelId::Symbols => (220.0, 140.0, true),
         };
         FloatResize { min: vec2(w, h), height }
     }

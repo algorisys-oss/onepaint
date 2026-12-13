@@ -34,7 +34,12 @@ after earlier clicks (egui counts a triple click within 0.6 s).
 V5 smart guides done: crates/vector/snap.rs (smart-snap.ts port),
 app vsnap.rs (targets built on a drag's first move; Ctrl/⌘ off for a
 drag; settings.smart_guides, View ▸ Smart guides, Ctrl+U; Tokens
-smart_guide colour). Next: V5 symbols, then artboards.
+smart_guide colour). Symbols done: crates/vector/symbols.rs, PathSpec.symbol
+typed (SymbolLink), engine doc_key_ops.rs (Change::DocKey,
+SetSymbolLibrary, symbol_library, vector_layers), app symbols_ui.rs
+(Path ▾ items, Symbols panel = PanelId::Symbols; a copy edited in
+isolation redefines on leave via VectorState.pending_redefine).
+Next: V5 artboards.
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

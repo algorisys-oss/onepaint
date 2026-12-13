@@ -54,6 +54,7 @@ pub(crate) fn command_label(cmd: &Command) -> String {
         Command::RasterizePath { .. } => "Rasterize paths",
         Command::CreateVectorLayer { .. } => "New vector layer",
         Command::SetPathObjects { .. } => "Edit shapes",
+        Command::SetSymbolLibrary { .. } => "Symbols",
         Command::MaskFromPath => "Mask from paths",
         Command::AddPathObject { .. } | Command::UpdatePathObject { .. } | Command::CreatePathLayer { .. } => "Edit paths",
         Command::SetSmartFilters { .. } | Command::AddSmartFilter { .. } => "Smart filters",

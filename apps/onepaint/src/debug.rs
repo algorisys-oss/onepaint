@@ -663,7 +663,8 @@ fn vector_scene(app: &mut App, mode: &str) {
             crate::vops::group(app, false, 0.0);
             let g = onepaint_engine::vector::edit::list_groups(app.session.vector_tree(&id).as_deref());
             if let Some(g) = g.first() {
-                app.canvas.vector.isolation = Some(crate::vselect::Isolation { group: g.group.id.clone(), name: g.group.name.clone() });
+                app.canvas.vector.isolation =
+                    Some(crate::vselect::Isolation { group: g.group.id.clone(), name: g.group.name.clone(), symbol: None });
             }
             app.canvas.vector.sel = vec![1];
             app.vector_rows.open.insert(id.clone());

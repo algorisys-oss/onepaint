@@ -92,3 +92,5 @@ short by fixing entries, not by growing it.
 | 91 | Vector structure edits' undo label | "Edit shapes" for every shape and tree edit | "Edit paths" | onepaint already names SetPathObjects "Edit shapes" in History; one name for one command |
 | 92 | Group flags and rename in the shape rows | Eye, lock and rename go through SetPathObjects with the whole tree | Dedicated engine calls (setVectorGroupFlags, renameVectorGroup) | Same result and one undo step; no extra commands to replay |
 | 93 | What smart guides snap to | Other shapes on visible vector layers and the document box | Also text boxes, artboards, guide lines (when guide snapping is on) and the grid | onepaint's text and guide snapping run through their own paths; artboards join when they land (V5) |
+| 94 | Symbol copy ids | Random 8-character ids from a UUID | `Math.random().toString(36)` | Same shape of id; the domain crate takes ids from the caller to stay deterministic |
+| 95 | Symbols panel | A dock panel (View ▸ Symbols, or Path ▾ ▸ Symbols…) | A popover panel | Every onepaint panel docks and floats the same way |

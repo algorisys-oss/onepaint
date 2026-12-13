@@ -160,6 +160,11 @@ pub enum Command {
         #[serde(default)]
         live: bool,
     },
+    /// Replace the document's symbol library (`setSymbolLibrary`); one
+    /// undo step. Batch it with SetPathObjects for New / Redefine Symbol.
+    SetSymbolLibrary {
+        symbols: Vec<onepaint_vector::symbols::SymbolDef>,
+    },
     SelectFromPath {
         #[serde(default)]
         mode: onepaint_selection::Mode,

@@ -29,7 +29,7 @@ cmds! {
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
     ShowGuides, Rulers, SmartGuides, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
-    PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelHistory, WorkspacePaint, WorkspacePro, CopyReport,
+    PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelSymbols, PanelHistory, WorkspacePaint, WorkspacePro, CopyReport,
     Record, Replay, Timelapse, ExportMp4, ExportGif, ExportPngZip,
     Zen, SideSliders, SlidersLeft, SlidersRight, SlidersTop, SlidersBottom, SlidersFloat, SlidersTools,
     HorizontalToolbar, ResetLayout, Theme,
@@ -196,6 +196,7 @@ pub fn build(app: &App) -> Vec<Menu> {
         on(Cmd::PanelToolOptions, "Tool options", dock::panel_open(app, PanelId::ToolOptions)),
         on(Cmd::PanelText, "Text", dock::panel_open(app, PanelId::Text)),
         on(Cmd::PanelNavigator, "Navigator", dock::panel_open(app, PanelId::Navigator)),
+        on(Cmd::PanelSymbols, "Symbols", dock::panel_open(app, PanelId::Symbols)),
         on(Cmd::PanelHistory, "Undo History", dock::panel_open(app, PanelId::History)),
         Sep,
         Header("Capture".into()),
@@ -430,6 +431,11 @@ fn set_symmetry(app: &mut App, mode: onepaint_engine::SymmetryMode) {
     let _ = app.session.execute(Command::SetSymmetry { symmetry: sym });
 }
 
+/// Show a panel (open it when closed).
+pub fn open_panel(app: &mut App, id: PanelId) {
+    dock::set_panel_open(app, id, true);
+}
+
 fn toggle_panel(app: &mut App, id: PanelId) {
     let open = dock::panel_open(app, id);
     dock::set_panel_open(app, id, !open);
@@ -538,6 +544,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::PanelToolOptions => toggle_panel(app, PanelId::ToolOptions),
         Cmd::PanelText => toggle_panel(app, PanelId::Text),
         Cmd::PanelNavigator => toggle_panel(app, PanelId::Navigator),
+        Cmd::PanelSymbols => toggle_panel(app, PanelId::Symbols),
         Cmd::PanelHistory => toggle_panel(app, PanelId::History),
         Cmd::PanelGuides => dock::toggle(app, Popover::Guides, ctx.content_rect()),
         Cmd::Record => app.toggle_recording(now),

@@ -1296,6 +1296,98 @@ fn smart_guides_snap_a_moved_shape_to_its_neighbour() {
 }
 
 #[test]
+fn symbols_make_copy_edit_place_and_break() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 800.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(400)
+        .build_eframe(|cc| App::new(cc, None));
+    h.run();
+    h.state_mut().settings.smart_guides = false;
+    let sq = |x: f64, y: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[x, y], [x + 100.0, y], [x + 100.0, y + 100.0], [x, y + 100.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.4, 0.8], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq(100.0, 100.0), sq(250.0, 100.0)], tree: None, live: false })
+        .unwrap();
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let inst = |p: &PathSpec| p.symbol.as_ref().map(|l| l.instance.clone());
+
+    // New Symbol: both squares, one copy; the library keeps it.
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    crate::symbols_ui::new_symbol(h.state_mut(), 0.0);
+    h.run();
+    let p = paths(&h);
+    assert!(p[0].symbol.is_some() && inst(&p[0]) == inst(&p[1]), "one copy: {:?}", p[0].symbol);
+    assert_eq!(h.state().session.symbol_library().len(), 1);
+    let n = h.state().session.history_len();
+
+    // Duplicate: a second copy, a new instance; a click picks it whole.
+    key(&mut h, egui::Key::J, egui::Modifiers::COMMAND);
+    let p = paths(&h);
+    assert_eq!(p.len(), 4);
+    assert!(inst(&p[2]) == inst(&p[3]) && inst(&p[2]) != inst(&p[0]));
+    // Copy 2 sits 10 px along: click its first square.
+    h.state_mut().canvas.vector.sel.clear();
+    let first = at(&h, [130.0, 180.0]);
+    click_with(&mut h, first, egui::Modifiers::NONE);
+    assert_eq!(h.state().canvas.vector.sel.len(), 2, "a copy picks whole");
+
+    // Double-click copy 2's second square (on top, at 260–360): edit that
+    // copy; drag the square 40 px down; Esc: copy 1's square follows.
+    for _ in 0..45 {
+        h.step();
+    }
+    let target = at(&h, [340.0, 200.0]);
+    double_click(&mut h, target);
+    let iso = h.state().canvas.vector.isolation.clone();
+    assert!(iso.as_ref().is_some_and(|i| i.symbol.is_some()), "editing a copy: {iso:?}");
+    assert_eq!(h.state().canvas.vector.sel, [3], "one part inside the copy");
+    let to = at(&h, [340.0, 240.0]);
+    drag(&mut h, target, to);
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.run();
+    let y = |s: &PathSpec| s.subpaths[0].anchors[0].y;
+    let p = paths(&h);
+    assert_eq!((y(&p[3]), y(&p[0])), (150.0, 100.0), "the edit, and copy 1's other square stays");
+    assert!((y(&p[1]) - 140.0).abs() < 1e-6, "copy 1 followed: {}", y(&p[1]));
+
+    // Place from the Symbols panel: a third copy, selected.
+    crate::menus::open_panel(h.state_mut(), crate::layout::PanelId::Symbols);
+    h.run();
+    h.get_by_label("Place").click();
+    h.run();
+    let p = paths(&h);
+    assert_eq!(p.len(), 6);
+    assert_eq!(h.state().canvas.vector.sel, [4, 5]);
+    assert_eq!(onepaint_engine::vector::symbols::symbols_in(std::slice::from_ref(&p))[0].2, 3);
+
+    // Break Link: plain shapes again.
+    crate::symbols_ui::break_link(h.state_mut(), 0.0);
+    h.run();
+    assert!(paths(&h)[4].symbol.is_none());
+    assert!(h.state().session.history_len() > n);
+}
+
+#[test]
 fn shape_operations_build_combine_aim_and_offset() {
     use onepaint_engine::vector::style::{StrokeStyle, VectorStyle};
     use onepaint_engine::vector::{gradient, pathfinder::PathfinderOp, select};

@@ -146,6 +146,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Moved, resized and turned shapes, dragged points and new shapes line up with the other shapes and the page (pink lines, equal gaps); Ctrl/⌘ while dragging turns them off for that drag",
             ),
             ("Double-click a grouped shape", "Work inside its group (isolation): select and move its shapes one by one; Esc leaves"),
+            (
+                "Symbols",
+                "Path ▾ ▸ New Symbol saves the selection once; duplicate, copy or Place it; double-click a copy to edit it — every copy updates when you leave; Redefine Symbol updates them from a copy; Break Link makes plain shapes; View ▸ Symbols lists them",
+            ),
             ("Ctrl+7 / Ctrl+Alt+7", "Make / release a clipping mask: the topmost selected shape clips the rest"),
             ("Ctrl+8 / Ctrl+Alt+Shift+8", "Make / release a compound path: one shape, overlaps cut out as holes"),
             (

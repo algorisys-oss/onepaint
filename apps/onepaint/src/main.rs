@@ -56,6 +56,7 @@ mod settings;
 mod status_bar;
 mod style_presets;
 mod styles_ui;
+mod symbols_ui;
 mod tablet;
 mod text_ui;
 mod thumbs;
@@ -351,6 +352,8 @@ pub struct App {
     pub layer_drag: Option<String>,
     /// The Layers panel's shape rows under vector layers.
     pub vector_rows: vector_rows::Rows,
+    /// The Symbols panel's rename: symbol id and the text so far.
+    pub symbol_rename: Option<(String, String)>,
     /// A colour being dragged onto the canvas (ColorDrop).
     pub color_drop: Option<status_bar::ColorDropDrag>,
     /// Where the tool bar and the panels live (saved as `layout.json`).
@@ -496,6 +499,7 @@ impl App {
             clipboard: clip::Clipboard::default(),
             layer_drag: None,
             vector_rows: Default::default(),
+            symbol_rename: None,
             color_drop: None,
             layout: layout::Layout::load(if cfg!(test) || scripted { None } else { layout::default_path() }),
             dock: Default::default(),
@@ -1765,6 +1769,8 @@ impl eframe::App for App {
         self.canvas.vector.style = self.settings.vector_style.sane();
         self.canvas.vector.smart = self.settings.smart_guides;
         self.canvas.vector.sync(&self.session);
+        // A symbol copy was left after editing: every copy follows it.
+        symbols_ui::finish_edit(self, ui.input(|i| i.time));
         self.canvas.cursor = canvas::CursorPrefs {
             style: self.settings.brush_cursor,
             use_color: self.settings.cursor_use_color,

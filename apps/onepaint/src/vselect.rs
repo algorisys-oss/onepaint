@@ -40,8 +40,31 @@ pub struct ShapeClip {
 /// pick its own items one by one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Isolation {
+    /// The group worked in; empty when editing a symbol copy.
     pub group: String,
     pub name: String,
+    /// Editing one symbol copy: every copy updates when you leave.
+    pub symbol: Option<SymbolEdit>,
+}
+
+/// A symbol copy being edited, and its parts as they were when it began.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SymbolEdit {
+    pub layer: String,
+    pub id: String,
+    pub instance: String,
+    pub before: String,
+}
+
+impl Isolation {
+    /// Is shape `index` inside (the group, or the symbol copy)?
+    pub fn holds(&self, specs: &[PathSpec], tree: Option<&[tree::VectorNode]>, index: usize) -> bool {
+        let Some(s) = specs.get(index) else { return false };
+        match &self.symbol {
+            Some(e) => s.symbol.as_ref().is_some_and(|l| l.id == e.id && l.instance == e.instance),
+            None => s.id.as_deref().is_some_and(|sid| edit::in_scope(tree, sid, &self.group)),
+        }
+    }
 }
 
 /// The selection and the vector style.
@@ -63,8 +86,10 @@ pub struct VectorState {
     pub maker: Option<NewShapeStyle>,
     /// Aiming the one selected shape's gradient on the canvas.
     pub aiming: bool,
-    /// Inside a group (double-click one; Esc leaves).
+    /// Inside a group or a symbol copy (double-click one; Esc leaves).
     pub isolation: Option<Isolation>,
+    /// A symbol copy just left: the app redefines the symbol from it.
+    pub pending_redefine: Option<SymbolEdit>,
     /// Smart guides are on (View ▸ Smart guides).
     pub smart: bool,
     /// This drag snaps (smart guides on, Ctrl/⌘ not held).
@@ -113,6 +138,7 @@ impl VectorState {
         }
         // An undo can take the isolated group away.
         if let Some(iso) = &self.isolation
+            && iso.symbol.is_none()
             && edit::list_groups(session.vector_tree(session.active()).as_deref()).iter().all(|g| g.group.id != iso.group)
         {
             self.isolation = None;
@@ -131,7 +157,14 @@ impl VectorState {
         self.layer = None;
         self.aiming = false;
         self.building = false;
-        self.isolation = None;
+        self.leave_isolation();
+    }
+
+    /// Leave isolation; a symbol copy's edit goes to `pending_redefine`.
+    pub fn leave_isolation(&mut self) {
+        if let Some(e) = self.isolation.take().and_then(|i| i.symbol) {
+            self.pending_redefine = Some(e);
+        }
     }
 
     pub(crate) fn select(&mut self, layer: &str, mut sel: Vec<usize>) {
@@ -315,13 +348,15 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     if vs.nodes && hit != vs.sel.first().copied() {
         vs.nodes = false;
     }
-    // A click on a shape outside the isolated group leaves it.
+    // A click on a shape outside the isolated group (or symbol copy)
+    // leaves it.
     if let (Some(iso), Some(h)) = (&vs.isolation, hit)
-        && !specs.get(h).and_then(|s| s.id.as_deref()).is_some_and(|sid| edit::in_scope(t.as_deref(), sid, &iso.group))
+        && !iso.holds(&specs, t.as_deref(), h)
     {
-        vs.isolation = None;
+        vs.leave_isolation();
         vs.sel.clear();
     }
+    let in_copy = vs.isolation.as_ref().is_some_and(|i| i.symbol.is_some());
     let sc = crate::vops::scope(vs);
     let Some(hit) = hit else {
         if !m.shift {
@@ -329,7 +364,12 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
         }
         return VDrag::Marquee { start: d, end: d, before: vs.sel.clone(), shift: m.shift };
     };
-    let unit = edit::expand_to_units(t.as_deref(), &specs, &[hit], sc.as_deref());
+    // A symbol copy picks whole, except while editing it.
+    let unit = if in_copy {
+        vec![hit]
+    } else {
+        crate::symbols_ui::whole_copies(&specs, edit::expand_to_units(t.as_deref(), &specs, &[hit], sc.as_deref()))
+    };
     if m.shift {
         let next = if unit.iter().all(|i| vs.sel.contains(i)) {
             vs.sel.iter().copied().filter(|i| !unit.contains(i)).collect()
@@ -366,6 +406,11 @@ pub fn drag(
             let inside: Vec<usize> =
                 select::objects_in_rect(&pick, *start, *end).into_iter().filter(|&i| !pick[i].subpaths.is_empty()).collect();
             let inside = edit::expand_to_units(t.as_deref(), &specs, &inside, crate::vops::scope(vs).as_deref());
+            let inside = if vs.isolation.as_ref().is_some_and(|i| i.symbol.is_some()) {
+                inside
+            } else {
+                crate::symbols_ui::whole_copies(&specs, inside)
+            };
             let next = if *shift { [before.clone(), inside].concat() } else { inside };
             vs.select(&id, next);
         }
@@ -377,7 +422,9 @@ pub fn drag(
             let (dx, dy) = crate::vsnap::snap_move(vs, session, base, d[0] - grab[0], d[1] - grab[1]);
             let m = translate(dx, dy);
             let specs = if *copy {
-                let copies = vs.sel.iter().filter_map(|&i| base.get(i)).map(|s| PathSpec { id: None, ..affine(s, &m) });
+                let copies: Vec<PathSpec> = vs.sel.iter().filter_map(|&i| base.get(i)).map(|s| affine(s, &m)).collect();
+                // Each copied symbol copy becomes a new copy.
+                let copies = onepaint_engine::vector::symbols::reinstance(&copies, &mut crate::symbols_ui::fresh_id);
                 base.iter().cloned().chain(copies).collect()
             } else {
                 map_selected(base, &vs.sel, &m)
@@ -465,10 +512,24 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                     specs.get(hit).and_then(|s| s.id.as_deref()).and_then(|sid| edit::unit_group_of(t.as_deref(), sid, sc.as_deref()));
                 if let Some(g) = group {
                     let sel = edit::expand_to_units(t.as_deref(), &specs, &[hit], Some(&g.id));
-                    vs.isolation = Some(Isolation { group: g.id, name: g.name.clone() });
+                    vs.leave_isolation();
+                    vs.isolation = Some(Isolation { group: g.id, name: g.name.clone(), symbol: None });
                     vs.nodes = false;
                     vs.select(&id, sel);
                     return Some(format!("Inside {} — Esc to leave", g.name));
+                }
+                // A symbol copy's part: edit the copy (every copy updates
+                // when you leave).
+                let editing = vs.isolation.as_ref().is_some_and(|i| i.symbol.is_some());
+                if !editing && let Some(link) = specs.get(hit).and_then(|s| s.symbol.clone()) {
+                    let parts = onepaint_engine::vector::symbols::instance_parts(&specs, hit);
+                    let before = crate::symbols_ui::parts_json(&specs, &parts);
+                    vs.leave_isolation();
+                    let edit = SymbolEdit { layer: id.clone(), id: link.id.clone(), instance: link.instance.clone(), before };
+                    vs.isolation = Some(Isolation { group: String::new(), name: link.name.clone(), symbol: Some(edit) });
+                    vs.nodes = false;
+                    vs.select(&id, vec![hit]);
+                    return Some(format!("Editing {} — every copy updates when you leave (Esc)", link.name));
                 }
                 vs.select(&id, vec![hit]);
                 vs.nodes = true;
@@ -552,10 +613,12 @@ pub fn delete(app: &mut App) -> bool {
 }
 
 /// Add `added` on top of the layer and select them.
-fn add_and_select(app: &mut App, id: &str, added: Vec<PathSpec>) {
+pub(crate) fn add_and_select(app: &mut App, id: &str, added: Vec<PathSpec>) {
     let have = app.session.paths(id);
     let n = have.len();
-    let all = with_ids(have.into_iter().chain(added.into_iter().map(|s| PathSpec { id: None, ..s })).collect());
+    // Copies of symbol copies are new copies (`reinstance`, which drops ids).
+    let added = onepaint_engine::vector::symbols::reinstance(&added, &mut crate::symbols_ui::fresh_id);
+    let all = with_ids(have.into_iter().chain(added).collect());
     let ids: HashSet<String> = all[n..].iter().filter_map(|s| s.id.clone()).collect();
     commit(&mut app.session, id, all, false);
     let sel = indices_of(&app.session, id, &ids);
@@ -730,7 +793,7 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
         } else if app.canvas.vector.nodes {
             app.canvas.vector.nodes = false;
         } else if app.canvas.vector.isolation.is_some() {
-            app.canvas.vector.isolation = None;
+            app.canvas.vector.leave_isolation();
             app.canvas.vector.sel.clear();
         } else {
             app.canvas.vector.sel.clear();
@@ -767,15 +830,21 @@ fn isolation_frame(
     to: &impl Fn(Pt) -> Pos2,
 ) {
     let tr = session.vector_tree(session.active());
-    let Some(items) = tr.as_deref().and_then(|tr| edit::scope_items(tr, Some(&iso.group))) else { return };
-    let ids: HashSet<String> = tree::flatten_ids(items).into_iter().collect();
-    let Some(b) = select::geometry_box(specs.iter().filter(|s| s.id.as_ref().is_some_and(|i| ids.contains(i)))) else { return };
+    let inside: Vec<usize> = (0..specs.len()).filter(|&i| iso.holds(specs, tr.as_deref(), i)).collect();
+    let Some(b) = select::geometry_box(inside.iter().map(|&i| &specs[i])) else { return };
     let pad = 6.0 / scale.max(1e-6);
     let b = [b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad];
     painter.add(egui::Shape::dashed_line(&rect_pts(b, to), Stroke::new(1.5, t.warning), 6.0, 4.0));
     let corner = to([b[0], b[1]]);
-    let galley =
-        painter.layout_no_wrap(format!("{} — Esc to leave", iso.name), onepaint_ui_kit::theme::medium(12.0), Color32::from_gray(26));
+    let galley = painter.layout_no_wrap(
+        if iso.symbol.is_some() {
+            format!("Symbol: {} — Esc to leave, every copy updates", iso.name)
+        } else {
+            format!("{} — Esc to leave", iso.name)
+        },
+        onepaint_ui_kit::theme::medium(12.0),
+        Color32::from_gray(26),
+    );
     let tab = egui::Rect::from_min_size(corner - vec2(0.0, 18.0), vec2(galley.size().x + 10.0, 17.0));
     painter.rect_filled(tab, 0.0, t.warning);
     painter.galley(tab.min + vec2(5.0, (17.0 - galley.size().y) / 2.0), galley, Color32::from_gray(26));

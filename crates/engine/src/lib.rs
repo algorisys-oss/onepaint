@@ -29,6 +29,7 @@ pub mod path_brush;
 pub mod path_ops;
 /// Shape trees, hit tests and handles for vector layers (spec 66).
 pub use onepaint_vector as vector;
+mod doc_key_ops;
 pub mod recording;
 mod saved_selection_ops;
 mod selection_ops;
@@ -256,6 +257,8 @@ pub enum Event {
     DocumentReplaced,
     SelectionChanged,
     SavedSelectionsChanged,
+    /// A document-level key changed (`symbols`, `artboards`).
+    DocKeyChanged(String),
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -326,12 +329,40 @@ pub(crate) fn tile_diff(before: &Surface, after: &Surface, keys: impl IntoIterat
 }
 
 pub(crate) enum Change {
-    Tiles { layer: NodeId, plane: Plane, tiles: Vec<TileChange> },
-    Tree { before: Vec<Node>, after: Vec<Node>, active_before: NodeId, active_after: NodeId, key: Option<String> },
-    Selection { before: Option<Arc<onepaint_selection::Mask>>, after: Option<Arc<onepaint_selection::Mask>> },
-    Document { before: Box<canvas_ops::DocShape>, after: Box<canvas_ops::DocShape> },
-    GuideLines { before: Vec<guides::GuideLine>, after: Vec<guides::GuideLine> },
-    SavedSelections { before: Vec<SavedSelection>, after: Vec<SavedSelection> },
+    Tiles {
+        layer: NodeId,
+        plane: Plane,
+        tiles: Vec<TileChange>,
+    },
+    Tree {
+        before: Vec<Node>,
+        after: Vec<Node>,
+        active_before: NodeId,
+        active_after: NodeId,
+        key: Option<String>,
+    },
+    Selection {
+        before: Option<Arc<onepaint_selection::Mask>>,
+        after: Option<Arc<onepaint_selection::Mask>>,
+    },
+    Document {
+        before: Box<canvas_ops::DocShape>,
+        after: Box<canvas_ops::DocShape>,
+    },
+    GuideLines {
+        before: Vec<guides::GuideLine>,
+        after: Vec<guides::GuideLine>,
+    },
+    SavedSelections {
+        before: Vec<SavedSelection>,
+        after: Vec<SavedSelection>,
+    },
+    /// One `doc` key (the symbol library, the artboards); `None` = absent.
+    DocKey {
+        key: String,
+        before: Option<serde_json::Value>,
+        after: Option<serde_json::Value>,
+    },
 }
 
 struct ActiveStroke {
@@ -1653,6 +1684,10 @@ impl Session {
             Command::RasterizePath { id } => self.rasterize_path(&id),
             Command::CreateVectorLayer { name } => self.create_vector_layer(name),
             Command::SetPathObjects { id, specs, tree, live } => self.set_path_objects(&id, specs, tree, live),
+            Command::SetSymbolLibrary { symbols } => {
+                self.set_symbol_library(symbols);
+                Ok(())
+            }
             Command::SelectFromPath { mode } => self.select_from_path(mode),
             Command::FillPath => self.fill_path(),
             Command::SetSmartFilters { id, filters } => self.set_smart_filters(&id, filters),
@@ -2153,6 +2188,7 @@ impl Session {
                     self.saved = list;
                     self.events.push(Event::SavedSelectionsChanged);
                 }
+                ChangeRef::DocKey(key, value) => self.put_doc_key(&key, value),
             }
         }
         self.history_changed();
@@ -2169,6 +2205,7 @@ impl Session {
             Change::Document { before, after } => ChangeRef::Document(Box::new(if undo { (**before).clone() } else { (**after).clone() })),
             Change::GuideLines { before, after } => ChangeRef::GuideLines(if undo { before.clone() } else { after.clone() }),
             Change::SavedSelections { before, after } => ChangeRef::SavedSelections(if undo { before.clone() } else { after.clone() }),
+            Change::DocKey { key, before, after } => ChangeRef::DocKey(key.clone(), if undo { before.clone() } else { after.clone() }),
         }
     }
 
@@ -2231,6 +2268,7 @@ enum ChangeRef {
     Document(Box<canvas_ops::DocShape>),
     GuideLines(Vec<guides::GuideLine>),
     SavedSelections(Vec<SavedSelection>),
+    DocKey(String, Option<serde_json::Value>),
 }
 
 /// The paper tooth a stroke's dabs bite: bare paper only; paint and relief
