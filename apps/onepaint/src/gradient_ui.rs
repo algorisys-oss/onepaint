@@ -111,15 +111,17 @@ fn apply(stops: &mut Vec<ColorStop>, e: GradEdit, fg: [f64; 3], bg: [f64; 3], se
 
 /// The editor itself. Returns the edited target and whether the edit is
 /// finished (a release, a click), so a fill layer can seal its undo step.
-fn editor(app: &mut App, ui: &mut Ui, mut tg: Target, layer: bool) -> Option<(Target, bool)> {
+fn editor(app: &mut App, ui: &mut Ui, mut tg: Target, layer: bool, shapes: &[Shape]) -> Option<(Target, bool)> {
     let t = Tokens::get(ui.ctx());
     let (fg, bg) = (rgb(app.session.color()), rgb(app.canvas.options.background));
     let mut changed = false;
     let mut done = false;
-    let labels: Vec<&str> = Shape::ALL.iter().map(|s| s.label()).collect();
-    let cur = Shape::ALL.iter().position(|s| *s == tg.shape).unwrap_or(0);
-    if let Some(i) = crate::chrome::segmented(ui, &labels, cur) {
-        tg.shape = Shape::ALL[i];
+    let labels: Vec<&str> = shapes.iter().map(|s| s.label()).collect();
+    let cur = shapes.iter().position(|s| *s == tg.shape).unwrap_or(0);
+    if let Some(i) = crate::chrome::segmented(ui, &labels, cur)
+        && let Some(&shape) = shapes.get(i)
+    {
+        tg.shape = shape;
         (changed, done) = (true, true);
     }
     ui.add_space(6.0);
@@ -330,6 +332,12 @@ fn presets(app: &mut App, ui: &mut Ui, layer: Option<&mut Target>) -> Option<boo
 pub fn tool_panel(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     crate::dock::fit_width(ui, 330.0);
+    if let Some((id, index)) = shape_target(app) {
+        let name = app.session.doc().layer(&id).map(|l| l.name.clone()).unwrap_or_default();
+        widgets::section_label(ui, &format!("Shape gradient · {name}"));
+        shape_editor(app, ui, &id, index);
+        return;
+    }
     if let Some((id, params)) = fill_target(app) {
         let name = app.session.doc().layer(&id).map(|l| l.name.clone()).unwrap_or_default();
         widgets::section_label(ui, &format!("Gradient fill · {name}"));
@@ -339,7 +347,7 @@ pub fn tool_panel(app: &mut App, ui: &mut Ui) {
     widgets::section_label(ui, "Gradient");
     let g = &app.canvas.gradient;
     let tg = Target { shape: g.shape, stops: g.stops.clone(), reverse: app.canvas.options.gradient_reverse };
-    if let Some((tg, _)) = editor(app, ui, tg, false) {
+    if let Some((tg, _)) = editor(app, ui, tg, false, &Shape::ALL) {
         let g = &mut app.canvas.gradient;
         if g.stops != tg.stops {
             g.active_preset_id = None;
@@ -371,7 +379,7 @@ pub fn layer_editor(app: &mut App, ui: &mut Ui, id: &str, params: &onepaint_filt
         stops: fill_stops_to_editable(&stops),
         reverse: params.grad_reverse.unwrap_or(false),
     };
-    let mut result = editor(app, ui, tg, true);
+    let mut result = editor(app, ui, tg, true, &Shape::ALL);
     let mut tg_now = match &result {
         Some((t, _)) => Target { shape: t.shape, stops: t.stops.clone(), reverse: t.reverse },
         None => Target {
@@ -396,9 +404,105 @@ pub fn layer_editor(app: &mut App, ui: &mut Ui, id: &str, params: &onepaint_filt
     }
 }
 
+/// Stops end to end: positions mirrored, each midpoint moved to the stop
+/// now before it (`reverseStops`).
+pub fn reverse_stops(stops: &[ColorStop]) -> Vec<ColorStop> {
+    let mut sorted = stops.to_vec();
+    sorted.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+    (0..sorted.len())
+        .rev()
+        .map(|i| {
+            let prev_mid = i.checked_sub(1).and_then(|j| sorted[j].mid);
+            ColorStop { pos: 1.0 - sorted[i].pos, mid: prev_mid.map(|m| 1.0 - m), ..sorted[i] }
+        })
+        .collect()
+}
+
+/// Select Shape's one picked shape, when it has a gradient fill: the
+/// editor works on it first (happypaint `gradientTarget`).
+pub fn shape_target(app: &App) -> Option<(String, usize)> {
+    let id = app.session.active().to_string();
+    let vs = &app.canvas.vector;
+    if app.session.tool() != onepaint_engine::Tool::SelectShape || vs.sel.len() != 1 || !app.session.is_editable_vector_layer(&id) {
+        return None;
+    }
+    let index = vs.sel[0];
+    app.session.paths(&id).get(index)?.fill.as_ref()?.gradient.as_ref()?;
+    Some((id, index))
+}
+
+/// A shape's gradient, edited in place: Linear or Radial, its stops (fixed
+/// colours, as a fill layer's), Reverse rewrites them; one undo step per
+/// edit.
+fn shape_editor(app: &mut App, ui: &mut Ui, id: &str, index: usize) {
+    use onepaint_engine::vector::gradient::{FillKind, with_fill_kind};
+    use onepaint_stroke::bezier::{GradientKind, GradientStop};
+    let specs = app.session.paths(id);
+    let Some(spec) = specs.get(index) else { return };
+    let Some(g) = spec.fill.as_ref().and_then(|f| f.gradient.clone()) else { return };
+    let editable: Vec<ColorStop> = g
+        .stops
+        .iter()
+        .map(|s| ColorStop { mid: s.mid, ..ColorStop::new(s.offset, StopSource::Fixed, s.color.map(f64::from), f64::from(s.opacity)) })
+        .collect();
+    let shape = if g.kind == GradientKind::Radial { Shape::Radial } else { Shape::Linear };
+    let tg = Target { shape, stops: editable.clone(), reverse: false };
+    let mut result = editor(app, ui, tg, true, &[Shape::Linear, Shape::Radial]);
+    let mut now = result.as_ref().map_or(Target { shape, stops: editable, reverse: false }, |(t, _)| Target {
+        shape: t.shape,
+        stops: t.stops.clone(),
+        reverse: t.reverse,
+    });
+    if presets(app, ui, Some(&mut now)) == Some(true) {
+        result = Some((now, true));
+    }
+    let Some((tg, done)) = result else { return };
+    let (fg, bg) = (rgb(app.session.color()), rgb(app.canvas.options.background));
+    let stops = if tg.reverse { reverse_stops(&tg.stops) } else { tg.stops.clone() };
+    let mut resolved = resolve_stops(&stops, fg, bg);
+    resolved.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+    let next_stops: Vec<GradientStop> = resolved
+        .iter()
+        .map(|s| GradientStop {
+            offset: s.pos,
+            color: s.color.map(|c| c as f32),
+            opacity: s.opacity as f32,
+            mid: s.mid,
+            ..Default::default()
+        })
+        .collect();
+    let Some(first) = next_stops.first().map(|s| s.color) else { return };
+    let mut next = spec.clone();
+    if tg.shape != shape {
+        let kind = if tg.shape == Shape::Radial { FillKind::Radial } else { FillKind::Linear };
+        next = with_fill_kind(&next, kind, first, first);
+    }
+    if let Some(f) = next.fill.as_mut()
+        && let Some(ng) = f.gradient.as_mut()
+    {
+        f.color = first;
+        ng.stops = next_stops;
+    }
+    let mut all = specs.clone();
+    all[index] = next;
+    let _ = app.session.execute(Command::SetPathObjects { id: id.to_string(), specs: all, tree: None, live: !done });
+    if done {
+        let _ = app.session.execute(Command::SealHistory);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reversing_mirrors_positions_and_moves_midpoints() {
+        let a = ColorStop { mid: Some(0.25), ..ColorStop::new(0.0, StopSource::Fixed, [0.0; 3], 1.0) };
+        let b = ColorStop::new(0.6, StopSource::Fixed, [1.0; 3], 1.0);
+        let r = reverse_stops(&[b, a]);
+        assert_eq!((r[0].pos, r[0].mid, r[0].color), (0.4, Some(0.75), [1.0; 3]));
+        assert_eq!((r[1].pos, r[1].mid), (1.0, None));
+    }
 
     #[test]
     fn editor_actions_change_the_stops() {

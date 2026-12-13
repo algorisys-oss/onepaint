@@ -792,7 +792,7 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
 /// Shape's Fill, Recolour, Edit points, Arrange, Pathfinder and Path. With a selection the
 /// bar shows the first selected shape's style; an edit becomes the style
 /// for new shapes and restyles the selection (one undo step).
-pub fn style_bar(app: &mut App, ui: &mut Ui) {
+pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     use onepaint_stroke::bezier::{LineCap, LineJoin};
     use onepaint_ui_kit::inline::{chip, dropdown, inline_number};
     use style::{DashPreset, FillFrom, StrokeStyle};
@@ -847,13 +847,13 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) {
         }
     }
     if !selecting {
-        return;
+        return None;
     }
     let has = !app.canvas.vector.sel.is_empty();
     if !has {
-        return;
+        return None;
     }
-    crate::vops::fill_picker(app, ui);
+    let colours = crate::vops::fill_picker(app, ui);
     if onepaint_ui_kit::icons::button(
         ui,
         "palette",
@@ -876,4 +876,5 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) {
         arrange(app, dirs[i]);
     }
     crate::vops::shape_ops(app, ui);
+    colours
 }

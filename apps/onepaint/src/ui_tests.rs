@@ -1141,6 +1141,20 @@ fn shape_operations_build_combine_aim_and_offset() {
     key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
     assert!(!h.state().canvas.vector.aiming);
 
+    // Colours… opens the stop editor on the shape: a click on the bar adds
+    // a stop to the shape's gradient, one undo step.
+    h.get_by_label("Colours…").click();
+    h.run();
+    let n = steps(&h);
+    let bar = h.get_by_label("Gradient: 2 stops").rect();
+    click_with(&mut h, pos2(bar.left() + 7.0 + (bar.width() - 14.0) * 0.5, bar.top() + 20.0), egui::Modifiers::NONE);
+    h.run();
+    let g = paths(&h)[0].fill.as_ref().and_then(|f| f.gradient.clone()).unwrap();
+    assert_eq!(g.stops.len(), 3, "a stop added to the shape");
+    assert_eq!(steps(&h), n + 1);
+    h.state_mut().popover = None;
+    h.run();
+
     // Offset Path 10: a new shape behind, selected, the original kept.
     crate::vops::offset_path(h.state_mut(), 10.0, 0.0);
     h.run();

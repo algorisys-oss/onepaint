@@ -207,13 +207,17 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
             if chip(ui, "Fill", app.canvas.options.pen_fill).on_hover_text("Fill closed paths").clicked() {
                 app.canvas.options.pen_fill = !app.canvas.options.pen_fill;
             }
-            crate::vselect::style_bar(app, ui);
+            let _ = crate::vselect::style_bar(app, ui);
             let r = menu_chip(ui, "Path", dock::showing(app, Popover::PenOptions, view)).on_hover_text("Selection, fill, stroke, mask");
             if r.clicked() {
                 open_below(app, Popover::PenOptions, r.rect, view);
             }
         }
-        Tool::SelectShape => crate::vselect::style_bar(app, ui),
+        Tool::SelectShape => {
+            if let Some(at) = crate::vselect::style_bar(app, ui) {
+                open_below(app, Popover::GradientOptions, at, view);
+            }
+        }
         Tool::Shape => {
             use onepaint_stroke::shape::ShapeKind as K;
             let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon];
@@ -233,7 +237,7 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
             }
             // On a vector layer the shape stays editable, in the vector style.
             if app.session.is_editable_vector_layer(app.session.active()) {
-                crate::vselect::style_bar(app, ui);
+                let _ = crate::vselect::style_bar(app, ui);
             }
         }
         Tool::Panel => {

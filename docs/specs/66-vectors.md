@@ -1,7 +1,6 @@
 # Spec 66: the vector subsystem (happypaint v0.218.0–v0.241.17)
 
-Status: V1, V2 and V3 done (2026-12-13), but for V3's stop editor (the
-Colour panel's "Shape gradient" section). V4 (groups, isolation, clipping
+Status: V1, V2 and V3 done (2026-12-13). V4 (groups, isolation, clipping
 masks, compound paths, shape rows in Layers) is next.
 
 happypaint grew an Illustrator-style vector layer on top of the Pen tool's

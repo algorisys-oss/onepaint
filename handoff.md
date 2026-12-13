@@ -16,13 +16,14 @@ vector style (settings.vector_style), Shape tool on vector layers.
 ONEPAINT_VECTOR=1|nodes is the visual check (run with WAYLAND_DISPLAY= so
 it goes through XWayland; under Wayland the hidden window never paints).
 V2 done (paint tools refuse vector layers with a notice; drag labels).
-V3 done but for the gradient stop editor: crates/vector {pathfinder,
+V3 done: crates/vector {pathfinder,
 offset, refit}.rs (i_overlay booleans and stroker), gradient aim/fill-kind
 helpers; app vops.rs (Fill picker, Aim, Pathfinder and Path menus, Shape
 Builder with Shift+M taken before the keymap's Add Marker, Offset Path
 dialog via ask.rs, Outline Stroke); Align panel aligns picked shapes
 (engine align::*_boxes). ONEPAINT_VECTOR=aim|build are the visual checks.
-Next: the Colour panel "Shape gradient" stop editor, then V4 (groups,
+Shape gradient stops: Colours… opens the Gradient options popover, whose
+gradient_ui::tool_panel edits the picked shape first. Next: V4 (groups,
 isolation, clipping masks, compound paths, shape rows in Layers).
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see

@@ -358,8 +358,10 @@ pub fn ask_offset(app: &mut App) {
 
 // ── The bar ─────────────────────────────────────────────────────────────
 
-/// Fill on/off, the Fill kind, and Aim for one gradient-filled shape.
-pub fn fill_picker(app: &mut App, ui: &mut Ui) {
+/// Fill on/off, the Fill kind, and Aim and Colours… for one
+/// gradient-filled shape. Returns where Colours… was clicked, so the row
+/// can open the stop editor under it.
+pub fn fill_picker(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     use onepaint_ui_kit::inline::dropdown;
     let now = ui.input(|i| i.time);
     if icons::button(ui, "paint-bucket", 26.0, false, "Fill on / off for the selection (a new fill takes the Fill from swatch)").clicked() {
@@ -385,6 +387,11 @@ pub fn fill_picker(app: &mut App, ui: &mut Ui) {
     {
         toggle_aim(app, now);
     }
+    let gradient = app.canvas.vector.sel.len() == 1 && matches!(kind, FillKind::Linear | FillKind::Radial);
+    let r = gradient.then(|| {
+        onepaint_ui_kit::inline::chip(ui, "Colours…", false).on_hover_text("Gradient colours — edit the stops, midpoints and presets")
+    });
+    r.filter(|r| r.clicked()).map(|r| r.rect)
 }
 
 /// Pathfinder (two or more shapes) and Path ▾ (Offset Path…, Outline
