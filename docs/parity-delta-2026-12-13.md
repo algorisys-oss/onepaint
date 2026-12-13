@@ -1,4 +1,4 @@
-# Parity delta: happypaint v0.241.32 → v0.241.35
+# Parity delta: happypaint v0.241.32 → v0.241.36
 
 Checked against onepaint on 2026-12-13.
 
@@ -28,3 +28,6 @@ Checked against onepaint on 2026-12-13.
   platform that also emulates a mouse press) continues the stroke.
   `a_doubled_press_is_one_stroke_and_one_undo_step` checks Brush, Eraser
   and Gradient. No code change needed.
+- [x] **v0.241.36: a failed route load reloads at the destination.** Does
+  not apply: it is the web app's lazy-loaded route chunks; onepaint is one
+  native binary with no router.

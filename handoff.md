@@ -76,7 +76,7 @@ the `sharp` scene. Artboard export at 1×/2×/3×
 (Boards.export_scale, scale picker beside Export, @2x names, DPI × k).
 The three divergences from the 2026-12-13 plan are done. The gradient fix was
 happypaint v0.241.35 (pen undo, fee35de7): reviewed, not a problem in
-onepaint; regression test added. happypaint reviewed up to 13606688.
+onepaint; regression test added. happypaint reviewed up to 92055162 (v0.241.36: web-only).
 The user mentioned a happypaint gradient fix that wasn't pushed yet (as of
 2026-12-13): port it when it lands.
 
