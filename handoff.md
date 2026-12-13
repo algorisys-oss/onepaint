@@ -63,6 +63,15 @@ revision), gpu set_sharp + canvas.wgsl binding 5. Visual check:
 ONEPAINT_VECTOR=sharp ONEPAINT_SHOT_AT=4 (new: delayed screenshot).
 Item 29 done: spec 67 (licence features table, engine layer_limit.rs,
 app gating.rs). Parity delta 2026-12-12 is complete.
+Committed 23fe2b1. Then happypaint v0.241.33–34 (docs/parity-delta-2026-12-13.md):
+relief rounding, pre-0.47 files as 8-bit, v3 `text` lifted to `texts`, the
+R10 format corpus as an engine test. Path-text handles done
+(text outline.rs path_handles / drag_path_handle, canvas Drag::PathTextHandle);
+the Text editor popover now uses window coords and sits beside the text
+(text_ui::place_beside). Next: sharp zoom with styles and paper, artboard
+export at 2×/3×.
+The user mentioned a happypaint gradient fix that wasn't pushed yet (as of
+2026-12-13): port it when it lands.
 
 Latest (2026-11-30, happypaint v0.212.0 → v0.215.0, see
 `docs/parity-delta-2026-11-30.md`): licence activation (`crates/licence`,

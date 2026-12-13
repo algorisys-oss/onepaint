@@ -89,6 +89,31 @@ fn rich_job(spec: &TextSpec, text: &str, fg: Color32, wrap: f32) -> LayoutJob {
     job
 }
 
+/// The editor's size, roughly, for placing it.
+const EDITOR_SIZE: egui::Vec2 = egui::vec2(360.0, 470.0);
+/// Kept clear of the window's top and left edges (menus, tool bar).
+const EDGE: f32 = 70.0;
+
+/// Where the editor goes so it doesn't hide the text (`text`, window px):
+/// below it, else above, else to its right, else to its left, else as far
+/// down as fits.
+fn place_beside(text: egui::Rect, screen: egui::Rect) -> egui::Pos2 {
+    let gap = 14.0;
+    let x = text.left().clamp(EDGE, screen.right() - EDITOR_SIZE.x);
+    let y = text.top().clamp(EDGE, screen.bottom() - EDITOR_SIZE.y);
+    if text.bottom() + gap + EDITOR_SIZE.y <= screen.bottom() {
+        pos2(x, text.bottom() + gap)
+    } else if text.top() - gap - EDITOR_SIZE.y >= EDGE {
+        pos2(x, text.top() - gap - EDITOR_SIZE.y)
+    } else if text.right() + gap + EDITOR_SIZE.x <= screen.right() {
+        pos2(text.right() + gap, y)
+    } else if text.left() - gap - EDITOR_SIZE.x >= EDGE {
+        pos2(text.left() - gap - EDITOR_SIZE.x, y)
+    } else {
+        pos2(x, (text.bottom() + gap).clamp(EDGE, screen.bottom() - EDITOR_SIZE.y))
+    }
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.session.tool() != Tool::Text {
         if app.canvas.text_edit.is_some() {
@@ -104,12 +129,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // Anchor under the text block, clamped on screen.
     let spec = if te.spec.text.is_empty() { TextSpec { text: " ".into(), ..te.spec.clone() } } else { te.spec.clone() };
     let quad = Renderer::new().quad(&spec).unwrap_or([[te.spec.x, te.spec.y]; 4]);
-    let bottom = quad
-        .iter()
-        .map(|p| app.canvas.view.doc_to_screen(*p))
-        .fold([f64::INFINITY, f64::NEG_INFINITY], |a, p| [a[0].min(p[0]), a[1].max(p[1])]);
-    let screen = ctx.content_rect();
-    let pos = pos2((bottom[0] as f32).clamp(70.0, screen.right() - 360.0), (bottom[1] as f32 + 14.0).clamp(70.0, screen.bottom() - 470.0));
+    // Path text: keep its start and end handles clear too.
+    let handles = onepaint_text::outline::path_handles(&spec).map(|(a, b)| [a, b]).unwrap_or_default();
+    let pts: Vec<[f64; 2]> =
+        quad.iter().chain(handles.iter().filter(|_| spec.on_path.is_some())).map(|p| app.canvas.doc_to_win(*p)).collect();
+    let (lo, hi) = pts.iter().fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), p| {
+        ([lo[0].min(p[0] as f32), lo[1].min(p[1] as f32)], [hi[0].max(p[0] as f32), hi[1].max(p[1] as f32)])
+    });
+    let pos = place_beside(egui::Rect::from_min_max(lo.into(), hi.into()), ctx.content_rect());
     let sel_id = Id::new(("text-editor-selection", te.target.clone()));
     let current = app.session.color().to_hex();
     let mut out = (false, false, None);
@@ -379,4 +406,23 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sel_id: Id, current: &str) -> Outcom
         }
     });
     (changed, done, action)
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn the_editor_goes_where_it_hides_no_text() {
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1360.0, 768.0));
+        let r = |x0: f32, y0: f32, x1: f32, y1: f32| egui::Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        // Room below.
+        assert_eq!(place_beside(r(200.0, 100.0, 400.0, 150.0), screen), pos2(200.0, 164.0));
+        // Low on screen: above.
+        assert_eq!(place_beside(r(200.0, 600.0, 400.0, 650.0), screen), pos2(200.0, 116.0));
+        // Tall text in the middle: to its right.
+        let p = place_beside(r(300.0, 300.0, 600.0, 560.0), screen);
+        assert_eq!(p.x, 614.0);
+        assert!(!r(300.0, 300.0, 600.0, 560.0).intersects(egui::Rect::from_min_size(p, EDITOR_SIZE)));
+    }
 }

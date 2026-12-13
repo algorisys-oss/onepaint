@@ -406,6 +406,14 @@ pub(crate) fn read_node(
     l.inherit_alpha = b(o, "inheritAlpha", false);
     l.mask_enabled = b(o, "maskEnabled", true);
     l.extra = extras(o, LEAF_KNOWN);
+    // Format v3 (before happypaint 0.64) held one text object as `text`;
+    // v4 holds a list (`texts ?? (text ? [text] : undefined)`).
+    if !l.extra.contains_key("texts")
+        && l.extra.get("text").is_some_and(Value::is_object)
+        && let Some(t) = l.extra.remove("text")
+    {
+        l.extra.insert("texts".into(), Value::Array(vec![t]));
+    }
     keep_raw_blend(o, l.blend_mode, &mut l.extra);
     if let Some(kind) = l.extra.remove("adjustmentKind").and_then(|v| v.as_str().map(str::to_string)) {
         let params = l.extra.remove("adjustmentParams").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
@@ -505,7 +513,8 @@ pub fn read_happypaint_as(bytes: &[u8], progress: &Progress, running: Option<&st
     doc.depth = match d.get("depth").and_then(Value::as_str) {
         Some("8-bit") => Depth::Rgba8,
         Some("32-bit-float") => Depth::Rgba32F,
-        _ => Depth::Rgba16F,
+        Some(_) => Depth::Rgba16F,
+        None => depth_before_selector(src.written_by.as_deref()),
     };
     doc.updated_at = f(d, "updatedAt", 0.0);
     doc.created_at = f(d, "createdAt", doc.updated_at);
@@ -954,7 +963,7 @@ pub fn encode_height_png(field: &Surface, doc: Rect) -> Result<Option<Vec<u8>>, 
     for (i, px) in rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let v = data[i * 4];
         any |= v > 0.0;
-        let q = ((v / HEIGHT_STORE_MAX).clamp(0.0, 1.0) * 65535.0) as u32;
+        let q = pack_height(v);
         px[0] = (q >> 8) as u8;
         px[1] = (q & 0xff) as u8;
     }
@@ -982,6 +991,24 @@ fn decode_png_dims(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// The inverse of [`encode_height_png`]; pixels outside `doc` are dropped.
+/// The depth of a file that names none (happypaint v0.241.33
+/// `depthBeforeSelector`): versions before 0.47.0 painted in 8 bits only,
+/// so their files open as 8-bit; later ones (and `dev`) take the default.
+pub fn depth_before_selector(app: Option<&str>) -> Depth {
+    match app.and_then(container::parse_version) {
+        Some(v) if v < [0, 47, 0] => Depth::Rgba8,
+        _ => Depth::Rgba16F,
+    }
+}
+
+/// A height as its 16-bit store value, rounded to nearest (happypaint
+/// v0.241.34 `packHeight`): heights reopen as the nearest half-float, often
+/// a hair below the stored step, and truncating lost a step on every
+/// reopen-and-save.
+pub fn pack_height(v: f32) -> u32 {
+    ((v / HEIGHT_STORE_MAX).clamp(0.0, 1.0) * 65535.0).round() as u32
+}
+
 pub fn decode_height_png(bytes: &[u8], doc: Rect) -> Result<Surface, FormatError> {
     let (w, h, rgba) = decode_png_rgba8(bytes)?;
     let mut s = Surface::new();

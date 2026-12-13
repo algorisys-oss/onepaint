@@ -318,6 +318,10 @@ enum Drag {
         grab: Pt,
         start: Box<onepaint_text::TextSpec>,
     },
+    /// A path text's start marker (or, `end`, its end bracket).
+    PathTextHandle {
+        end: bool,
+    },
     /// Hard perspective: a straight line from `origin`, re-aimed every move.
     PerspLine {
         origin: Pt,
@@ -824,6 +828,22 @@ impl Canvas {
         self.view.offset = [-(at[0] - 0.5) * d[0] * scale, -(at[1] - 0.5) * d[1] * scale];
     }
 
+    /// The path-text handle under document point `d`: `Some(false)` the
+    /// start, `Some(true)` the end (the start wins where they meet).
+    fn path_text_handle(&self, d: Pt) -> Option<bool> {
+        let spec = &self.text_edit.as_ref().filter(|te| te.target.is_some())?.spec;
+        let (a, b) = onepaint_text::outline::path_handles(spec)?;
+        let reach = 10.0 / self.view.scale.max(1e-6);
+        let near = |p: Pt| (p[0] - d[0]).hypot(p[1] - d[1]) <= reach;
+        if near(a) {
+            Some(false)
+        } else if near(b) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     fn doc_pt(&self, p: Pos2) -> Pt {
         self.view.screen_to_doc([p.x as f64, p.y as f64])
     }
@@ -1116,6 +1136,8 @@ impl Canvas {
             }
             Tool::Shape => Drag::ShapeTool { start: d, shape: None },
             Tool::SelectShape => Drag::Vector(crate::vselect::press(&mut self.vector, session, d, p, m, self.view.scale)),
+            // A path text's handles come first; the start wins where they meet.
+            Tool::Text if self.path_text_handle(d).is_some() => Drag::PathTextHandle { end: self.path_text_handle(d) == Some(true) },
             Tool::Text => match session.text_at(d[0], d[1]) {
                 Some((id, i)) => {
                     let spec = session.texts(&id)[i].clone();
@@ -1570,6 +1592,15 @@ impl Canvas {
                             let start = *start;
                             let stops = self.gradient_stops(session);
                             session.gradient_update(start, d, self.gradient.shape, &stops);
+                        }
+                        Drag::PathTextHandle { end } => {
+                            let end = *end;
+                            if let Some(te) = self.text_edit.as_mut()
+                                && let Some((id, i)) = te.target.clone()
+                            {
+                                onepaint_text::outline::drag_path_handle(&mut te.spec, end, d);
+                                let _ = session.execute(Command::UpdateText { id, index: i, spec: te.spec.clone() });
+                            }
                         }
                         Drag::TextMove { grab, start } => {
                             let (grab, start) = (*grab, start.clone());
@@ -2376,6 +2407,17 @@ impl Canvas {
                 if te.spec.text.is_empty() { onepaint_text::TextSpec { text: " ".into(), ..te.spec.clone() } } else { te.spec.clone() };
             if let Some(q) = onepaint_text::Renderer::new().quad(&spec) {
                 self.outline(ui, rect, &q, true);
+            }
+            // Type on a path: the start marker (round) and end bracket (square).
+            if let Some((a, b)) = onepaint_text::outline::path_handles(&spec) {
+                let t = onepaint_ui_kit::Tokens::get(ui.ctx());
+                let (pa, pb) = (self.to_screen(rect, a), self.to_screen(rect, b));
+                let painter = ui.painter();
+                let r = egui::Rect::from_center_size(pb, egui::vec2(9.0, 9.0));
+                painter.rect_filled(r, 1.0, Color32::WHITE);
+                painter.rect_stroke(r, 1.0, Stroke::new(1.5, t.accent), egui::StrokeKind::Middle);
+                painter.circle_filled(pa, 5.0, Color32::WHITE);
+                painter.circle_stroke(pa, 5.0, Stroke::new(1.5, t.accent));
             }
         }
         if let Some(w) = session.transform_warp() {

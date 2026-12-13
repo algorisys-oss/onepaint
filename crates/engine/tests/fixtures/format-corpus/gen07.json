@@ -1,0 +1,65 @@
+{
+  "generation": 7,
+  "appVersion": "0.134.4",
+  "writtenOn": "2026-12-12",
+  "size": [
+    320,
+    240
+  ],
+  "features": [
+    "dpi",
+    "mask",
+    "text",
+    "path"
+  ],
+  "layers": [
+    {
+      "name": "Background",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "paint",
+      "mask": false
+    },
+    {
+      "name": "Layer 1",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "paint",
+      "mask": false
+    },
+    {
+      "name": "Multiply",
+      "visible": true,
+      "opacity": 0.8,
+      "blendMode": "multiply",
+      "kind": "paint",
+      "mask": true
+    },
+    {
+      "name": "Corpus gen07",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "text",
+      "mask": false
+    },
+    {
+      "name": "Path",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "path",
+      "mask": false
+    },
+    {
+      "name": "Hidden",
+      "visible": false,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "paint",
+      "mask": false
+    }
+  ]
+}

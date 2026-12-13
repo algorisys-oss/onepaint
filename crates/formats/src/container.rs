@@ -163,6 +163,11 @@ pub(crate) struct Parsed<'a> {
     pub chunks: &'a [u8],
 }
 
+/// A `.happypaint` file's manifest (tests and tools).
+pub fn manifest_of(bytes: &[u8]) -> Result<Value, FormatError> {
+    parse(bytes).map(|p| p.manifest)
+}
+
 pub(crate) fn parse(bytes: &[u8]) -> Result<Parsed<'_>, FormatError> {
     let l = layout(bytes)?;
     if l.flags & REQUIRED_FLAGS & !KNOWN_REQUIRED_FLAGS != 0 {

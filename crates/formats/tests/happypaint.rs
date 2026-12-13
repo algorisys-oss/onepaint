@@ -190,11 +190,12 @@ fn impasto_height_round_trips_as_a_16_bit_png() {
     for (x, y, v) in [(3, 4, 1.25), (39, 29, 15.5), (20, 10, 16.0), (0, 0, 0.0)] {
         assert!((back.get(x, y)[0] - v).abs() < 0.01, "({x},{y}): {:?}", back.get(x, y));
     }
-    // happypaint's bytes: q = h/16·65535, R = high, G = low (height-codec.ts).
+    // happypaint's bytes: q = round(h/16·65535), R = high, G = low
+    // (height-codec.ts; rounded since v0.241.34).
     let (_, _, rgba) = decode_png_rgba8(&png).unwrap();
     let i = (4 * 40 + 3) * 4;
     let q = ((rgba[i] as u32) << 8) | rgba[i + 1] as u32;
-    assert_eq!(q, (1.25 / 16.0 * 65535.0) as u32);
+    assert_eq!(q, (1.25f64 / 16.0 * 65535.0).round() as u32);
     assert!(encode_height_png(&Surface::new(), doc).unwrap().is_none(), "flat fields are omitted");
 
     // Through the file: the layer gets its field back.

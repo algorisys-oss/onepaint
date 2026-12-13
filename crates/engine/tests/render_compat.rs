@@ -132,3 +132,25 @@ fn vector_shapes_redraw_as_happypaint_drew_them() {
     eprintln!("vector redraw vs happypaint: mean {:.4}, share {:.5}, max {}", d.mean, d.share, d.max);
     assert!(d.mean < 0.25 && d.share < 0.002, "mean diff {:.3}, {:.3} % of values off by > 3, max {}", d.mean, d.share * 100.0, d.max);
 }
+
+/// happypaint v0.241.33: a one-page book's page renders as happypaint showed it.
+#[test]
+fn a_book_page_renders_as_happypaint_did() {
+    let book = std::fs::read(Path::new(DIR).join("book.happypaint-book")).unwrap();
+    let (_, pages) = onepaint_formats::book::decode_book(&book).unwrap();
+    assert_eq!(pages.len(), 1);
+    let mut s = Session::new(8, 8, None);
+    s.open_happypaint(&pages[0]).unwrap();
+    let png = s.export_png().unwrap();
+    let ours = image::load_from_memory(&png).unwrap().to_rgba8();
+    let want = image::open(Path::new(DIR).join("book.png")).unwrap().to_rgba8();
+    assert_eq!(ours.dimensions(), want.dimensions());
+    let d = compare(ours.as_raw(), want.as_raw());
+    assert!(
+        d.mean < 0.25 && d.share < 0.002,
+        "book: mean diff {:.3}, {:.3} % of values off by > 3, max {}",
+        d.mean,
+        d.share * 100.0,
+        d.max
+    );
+}

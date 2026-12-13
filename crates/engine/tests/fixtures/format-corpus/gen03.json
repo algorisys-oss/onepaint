@@ -1,0 +1,56 @@
+{
+  "generation": 3,
+  "appVersion": "0.10.3",
+  "writtenOn": "2026-12-12",
+  "size": [
+    320,
+    240
+  ],
+  "features": [
+    "dpi",
+    "text"
+  ],
+  "layers": [
+    {
+      "name": "Background",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "paint",
+      "mask": false
+    },
+    {
+      "name": "Layer 1",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "paint",
+      "mask": false
+    },
+    {
+      "name": "Multiply",
+      "visible": true,
+      "opacity": 0.8,
+      "blendMode": "multiply",
+      "kind": "paint",
+      "mask": false
+    },
+    {
+      "name": "Hidden",
+      "visible": false,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "paint",
+      "mask": false
+    },
+    {
+      "name": "Corpus gen03",
+      "visible": true,
+      "opacity": 1,
+      "blendMode": "normal",
+      "kind": "text",
+      "mask": false
+    }
+  ],
+  "note": "layers[4].kind corrected to 'text' by hand: the generator first missed v0.10.3's single `text` field; the file's manifest has it."
+}

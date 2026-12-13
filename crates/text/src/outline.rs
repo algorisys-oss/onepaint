@@ -4,7 +4,9 @@
 //! stroke, over them the underline and strikethrough bars. Type on a path
 //! is drawn from the same outlines, each glyph turned onto the path.
 
-use crate::on_path::{PathAlign, VAlign, align_to_path, path_polyline, place_glyphs, placed_bounds};
+use crate::on_path::{
+    PathAlign, VAlign, align_to_path, nearest_length, path_polyline, place_glyphs, placed_bounds, point_at_length, span_end,
+};
 use crate::{Align, Fonts, TextRun, TextSpec, balloon::spec_font_size, fonts, hex, make_buffer};
 use cosmic_text::Command;
 use onepaint_stroke::bezier::{AnchorKind, FillRule, LineCap, LineJoin, PathAnchor, PathFill, PathSpec, PathStroke, StrokeKind, Subpath};
@@ -378,6 +380,50 @@ pub fn path_quad(s: &TextSpec) -> Option<[Pt; 4]> {
     Some([doc(lo), doc([hi[0], lo[1]]), doc(hi), doc([lo[0], hi[1]])])
 }
 
+/// A path text's start marker and end bracket, in document px
+/// (happypaint `paint-canvas.tsx` path handles). On a closed path with no
+/// end they meet.
+pub fn path_handles(s: &TextSpec) -> Option<(Pt, Pt)> {
+    let tp = s.on_path.as_ref()?;
+    let pl = path_polyline(tp, s.font_size_px.max(1.0));
+    let total = pl.length();
+    if total <= 0.0 {
+        return None;
+    }
+    let s0 = tp.start.unwrap_or(0.0).clamp(0.0, 1.0) * total;
+    let end = span_end(tp, total, s0);
+    let doc = to_doc(s);
+    let e = if pl.closed { end.rem_euclid(total) } else { end };
+    Some((doc(point_at_length(&pl, s0)), doc(point_at_length(&pl, e))))
+}
+
+/// How far along the path (0..1) the point nearest document point `d` is.
+pub fn path_fraction_at(s: &TextSpec, d: Pt) -> Option<f64> {
+    let tp = s.on_path.as_ref()?;
+    let pl = path_polyline(tp, s.font_size_px.max(1.0));
+    let total = pl.length();
+    if total <= 0.0 {
+        return None;
+    }
+    let (c, sn) = (s.rotation.cos(), s.rotation.sin());
+    let (dx, dy) = (d[0] - s.x, d[1] - s.y);
+    let local = [dx * c + dy * sn, -dx * sn + dy * c];
+    Some((nearest_length(&pl, local) / total).clamp(0.0, 1.0))
+}
+
+/// A handle dragged to `d`: the start (clamped to 0..1), or the end (on an
+/// open path at least the start; at the very end, no end).
+pub fn drag_path_handle(s: &mut TextSpec, end: bool, d: Pt) {
+    let Some(f) = path_fraction_at(s, d) else { return };
+    let Some(tp) = s.on_path.as_mut() else { return };
+    if end {
+        let f = if tp.path.closed { f } else { f.max(tp.start.unwrap_or(0.0)) };
+        tp.end = (f < 0.999).then_some(f);
+    } else {
+        tp.start = Some(f);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,6 +485,34 @@ mod tests {
         let a = &s[0].anchors;
         assert_eq!(a.len(), 2);
         assert_eq!((a[0].in_x, a[0].in_y), (Some(5.0), Some(10.0)));
+    }
+
+    #[test]
+    fn path_handles_drag_along_the_path() {
+        use crate::on_path::TextPath;
+        // A 200 px line from (100, 50), in em at 40 px.
+        let mut s = spec("Hi");
+        s.on_path = Some(TextPath {
+            path: Subpath { anchors: vec![PathAnchor::corner(0.0, 0.0), PathAnchor::corner(5.0, 0.0)], closed: false },
+            start: Some(0.25),
+            end: None,
+            flip: false,
+            valign: None,
+            source: None,
+            extra: Default::default(),
+        });
+        let (a, b) = path_handles(&s).unwrap();
+        assert!((a[0] - 150.0).abs() < 1e-6 && (a[1] - 50.0).abs() < 1e-6, "{a:?}");
+        assert!((b[0] - 300.0).abs() < 1e-6, "{b:?}");
+        drag_path_handle(&mut s, true, [200.0, 60.0]);
+        assert!((s.on_path.as_ref().unwrap().end.unwrap() - 0.5).abs() < 1e-6);
+        // The end can't pass the start on an open path; at the end it is none.
+        drag_path_handle(&mut s, true, [110.0, 50.0]);
+        assert_eq!(s.on_path.as_ref().unwrap().end, Some(0.25));
+        drag_path_handle(&mut s, true, [400.0, 50.0]);
+        assert_eq!(s.on_path.as_ref().unwrap().end, None);
+        drag_path_handle(&mut s, false, [0.0, 0.0]);
+        assert_eq!(s.on_path.as_ref().unwrap().start, Some(0.0));
     }
 
     fn spec(text: &str) -> TextSpec {

@@ -1422,6 +1422,17 @@ fn type_on_path_follows_a_shape_and_outlines_make_shapes() {
     h.run();
     // The editor shows the path rows.
     assert!(h.query_by_label("Flip").is_some() && h.query_by_label("Release").is_some());
+    // Drag the end bracket to the middle of the line: the text ends there.
+    let spec = h.state().canvas.text_edit.as_ref().unwrap().spec.clone();
+    let (_, end) = onepaint_text::outline::path_handles(&spec).unwrap();
+    let at = |d: [f64; 2]| {
+        let w = h.state().canvas.doc_to_win(d);
+        pos2(w[0] as f32, w[1] as f32)
+    };
+    let (from, to) = (at(end), at([500.0, 300.0]));
+    drag(&mut h, from, to);
+    let tl_end = h.state().session.texts(&tl)[0].on_path.as_ref().unwrap().end;
+    assert!(tl_end.is_some_and(|e| (e - 0.5).abs() < 0.02), "{tl_end:?}");
     // Create Outlines on the edited object.
     crate::text_shapes::create_outlines_here(h.state_mut(), 0.0);
     assert!(toast(&h).starts_with("Created outlines: "), "{}", toast(&h));
