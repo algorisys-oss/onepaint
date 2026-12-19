@@ -145,7 +145,7 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
         brush.smoothing = 0.0;
         brush.stabilizer = None;
         let lin = space.pixel(Rgba::new(st.color[0], st.color[1], st.color[2], 1.0));
-        for sub in &spec.subpaths {
+        for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
             let poly = flatten_subpath(sub, 2.0);
             if poly.len() < 2 {
                 continue;
@@ -406,7 +406,7 @@ impl Session {
         };
         self.history.begin_transaction();
         for spec in &specs {
-            for sub in &spec.subpaths {
+            for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
                 let poly = densify(&flatten_subpath(sub, 2.0), 2.0);
                 if poly.len() < 2 {
                     continue;
@@ -508,7 +508,7 @@ pub fn vector_mask_from_paths(specs: &[PathSpec]) -> Option<onepaint_doc::Vector
     use onepaint_doc::{VectorMask, VectorPath};
     let paths: Vec<VectorPath> = specs
         .iter()
-        .flat_map(|p| &p.subpaths)
+        .flat_map(|p| onepaint_stroke::corners::geometry_of(p).into_owned())
         .filter(|sub| sub.anchors.len() >= 2)
         .map(|sub| VectorPath {
             knots: sub

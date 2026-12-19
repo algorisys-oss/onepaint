@@ -66,6 +66,10 @@ impl<E> History<E> {
         self.evict();
     }
 
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
     pub fn set_budget(&mut self, bytes: usize) {
         self.budget = bytes;
         self.evict();

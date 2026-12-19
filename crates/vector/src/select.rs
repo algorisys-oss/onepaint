@@ -41,14 +41,17 @@ fn inside(p: Pt, contours: &[Vec<Pt>], rule: FillRule) -> bool {
 /// Does `spec` cover `p`? Inside a visible fill (closed subpaths, by the
 /// rule), or within half the stroke width plus `slack` of any outline.
 pub fn spec_hit(spec: &PathSpec, p: Pt, slack: f64) -> bool {
-    let polys: Vec<(bool, Vec<Pt>)> = spec.subpaths.iter().map(|s| (s.closed, flatten_subpath(s, 2.0))).collect();
-    if spec.fill.as_ref().is_some_and(|f| f.opacity > 0.0) {
+    let polys: Vec<(bool, Vec<Pt>)> =
+        onepaint_stroke::corners::geometry_of(spec).iter().map(|s| (s.closed, flatten_subpath(s, 2.0))).collect();
+    let has_fill = onepaint_stroke::appearance::all_fills(spec).iter().any(|f| f.opacity > 0.0);
+    if has_fill {
         let contours: Vec<Vec<Pt>> = polys.iter().filter(|(c, q)| *c && q.len() >= 3).map(|(_, q)| q.clone()).collect();
         if !contours.is_empty() && inside(p, &contours, spec.fill_rule()) {
             return true;
         }
     }
-    let reach = spec.stroke.as_ref().map_or(0.0, |s| s.size / 2.0) + slack;
+    // The widest stroke the shape draws, its appearance stack's included.
+    let reach = onepaint_stroke::appearance::all_strokes(spec).iter().map(|s| s.size / 2.0).fold(0.0, f64::max) + slack;
     for (closed, q) in &polys {
         if q.len() == 1 && (p[0] - q[0][0]).hypot(p[1] - q[0][1]) <= reach {
             return true;
@@ -530,6 +533,7 @@ mod tests {
             in_y: Some(0.0),
             out_x: Some(20.0),
             out_y: Some(0.0),
+            radius: None,
         };
         PathSpec { subpaths: vec![s], stroke: stroke(2.0), ..Default::default() }
     }

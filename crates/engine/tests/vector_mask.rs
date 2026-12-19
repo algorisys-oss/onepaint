@@ -13,8 +13,16 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> VectorMask {
 
 #[test]
 fn pen_paths_convert_like_vector_mask_from_path_specs() {
-    let smooth =
-        PathAnchor { x: 30.0, y: 10.0, in_x: Some(-5.0), in_y: Some(-2.0), out_x: Some(5.0), out_y: Some(2.0), kind: AnchorKind::Smooth };
+    let smooth = PathAnchor {
+        x: 30.0,
+        y: 10.0,
+        in_x: Some(-5.0),
+        in_y: Some(-2.0),
+        out_x: Some(5.0),
+        out_y: Some(2.0),
+        kind: AnchorKind::Smooth,
+        radius: None,
+    };
     let a = Subpath { anchors: vec![PathAnchor::corner(10.0, 10.0), smooth, PathAnchor::corner(20.0, 30.0)], closed: true };
     let b = Subpath {
         anchors: vec![PathAnchor { in_x: Some(4.0), in_y: Some(-4.0), ..PathAnchor::corner(8.0, 8.0) }, PathAnchor::corner(1.0, 1.0)],

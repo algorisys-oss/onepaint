@@ -223,3 +223,25 @@ fn a_document_with_no_panels_writes_no_panel_key() {
     assert!(text.contains("\"nodes\""), "the scan is not vacuous");
     assert!(!text.contains("\"panel\""));
 }
+
+#[test]
+fn the_border_layer_is_locked() {
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 1, 2, 24.0, 4.0);
+    assert!(border_layer(&s).unwrap().locked);
+}
+
+#[test]
+fn deleting_a_panel_group_redraws_the_borders() {
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 1, 2, 24.0, 4.0);
+    let id = border_layer(&s).unwrap().id.clone();
+    assert_eq!(s.paths(&id)[0].subpaths.len(), 2);
+    let (panel, _) = s.panel_frames().remove(0);
+    s.execute(Command::DeleteLayer { id: panel.to_string() }).unwrap();
+    let id = border_layer(&s).unwrap().id.clone();
+    assert_eq!(s.paths(&id)[0].subpaths.len(), 1, "only the kept panel has a border");
+    s.execute(Command::Undo).unwrap();
+    let id = border_layer(&s).unwrap().id.clone();
+    assert_eq!(s.paths(&id)[0].subpaths.len(), 2);
+}

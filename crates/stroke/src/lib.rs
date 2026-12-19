@@ -4,7 +4,9 @@
 //! Ported from happypaint `engine/stroke/{smoothing,stabilizer}.ts`,
 //! `engine/brush/dynamics.ts` and `engine/util/rng.ts`; see `docs/specs/03-brush-stroke.md`.
 
+pub mod appearance;
 pub mod bezier;
+pub mod corners;
 pub mod fisheye;
 pub mod guide_lines;
 pub mod pressure_profile;
@@ -39,7 +41,11 @@ fn lerp_angle_deg(a: f64, b: f64, t: f64) -> f64 {
     ((a + d * t) % 360.0 + 360.0) % 360.0
 }
 
-const MAX_STAMPS_PER_SEGMENT: usize = 4096;
+/// Defensive cap: one input segment never emits more than this. Room for the
+/// longest line any canvas holds (a 16384² diagonal, 23170 px) at the 0.5 px
+/// spacing floor. It was 4096, which cut a straight path segment at 2048 px,
+/// so long panel border edges lost their far end (happypaint v0.252.6).
+const MAX_STAMPS_PER_SEGMENT: usize = 65536;
 
 /// Gap to the next stamp, given the stamp and the unit travel direction (absent for the first).
 pub type GapFn<'a> = dyn FnMut(&StrokePoint, Option<(f64, f64)>) -> f64 + 'a;

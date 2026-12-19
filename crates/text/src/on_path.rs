@@ -75,6 +75,7 @@ pub fn path_polyline(tp: &TextPath, size: f64) -> Polyline {
         out_x: a.out_x.map(|v| v * size),
         out_y: a.out_y.map(|v| v * size),
         kind: a.kind,
+        radius: a.radius.map(|r| r * size),
     };
     let an: Vec<PathAnchor> = sub.anchors.iter().map(scaled).collect();
     let mut pts: Vec<Pt> = Vec::new();

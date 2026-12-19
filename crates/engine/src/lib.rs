@@ -63,6 +63,7 @@ use onepaint_color::Rgba;
 use onepaint_compose::{StrokeMode, StrokeOverlay, apply_stroke_px_at, composite_tile};
 use onepaint_doc::{BlendIf, BlendMode, Document, Group, Knockout, Layer, Node, NodeId};
 pub use onepaint_formats::Progress;
+pub use onepaint_history::DEFAULT_BUDGET as DEFAULT_HISTORY_BUDGET;
 use onepaint_history::History;
 use onepaint_raster::{Rect, Surface, TILE, TILE_PX, Tile};
 use onepaint_stroke::StrokePoint;
@@ -775,6 +776,16 @@ impl Session {
             Tool::Eraser => &mut self.eraser,
             _ => &mut self.brush,
         }
+    }
+
+    /// The bytes undo and redo may keep (history's byte budget).
+    pub fn history_budget(&self) -> usize {
+        self.history.budget()
+    }
+
+    /// Change the undo byte budget; drops the oldest steps if over it.
+    pub fn set_history_budget(&mut self, bytes: usize) {
+        self.history.set_budget(bytes);
     }
 
     pub fn history_len(&self) -> usize {
@@ -1964,7 +1975,11 @@ impl Session {
             return Err(EngineError::LastLayer);
         }
         self.tree_edit(None, |s| {
-            let (_, parent, idx) = s.doc.remove(id).ok_or_else(|| EngineError::NoSuchLayer(id.into()))?;
+            let (node, parent, idx) = s.doc.remove(id).ok_or_else(|| EngineError::NoSuchLayer(id.into()))?;
+            // A deleted panel takes its border with it (happypaint v0.252.6).
+            if node.as_group().and_then(onepaint_panel::panel_of).is_some() {
+                s.rebuild_panel_borders();
+            }
             if s.doc.find(&s.active).is_none() {
                 let siblings = s.doc.children(parent.as_deref()).cloned().unwrap_or_default();
                 s.active = match siblings.get(idx.saturating_sub(1)).or_else(|| siblings.get(idx)) {

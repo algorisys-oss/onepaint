@@ -1,0 +1,136 @@
+//! Several fills and strokes on one shape (happypaint
+//! `engine/vector/appearance.ts`, v0.250.0; Illustrator's Appearance panel).
+//!
+//! `PathSpec::appearance` lists extra paints bottom → top: a fill, a plain
+//! stroke, or `Base`, which marks where the shape's own fill then stroke are
+//! drawn. Without a `Base` entry the shape's own paint goes on top. Absent
+//! (or empty) means the shape draws exactly as before.
+//!
+//! [`paints_of`] expands a shape into single-paint parts in drawing order.
+//! Every reader that draws, exports, measures or hit-tests a shape goes
+//! through it. A shape without a stack is borrowed as it is.
+
+use std::borrow::Cow;
+
+use crate::bezier::{AppearanceEntry, PathFill, PathSpec, PathStroke, StrokeKind};
+
+/// Does the shape carry an appearance stack?
+pub fn has_appearance(spec: &PathSpec) -> bool {
+    spec.appearance.as_ref().is_some_and(|l| !l.is_empty())
+}
+
+/// The shape as single-paint parts, bottom first. Hidden entries are left
+/// out. The parts share the shape's geometry, id and fill rule; a stroke part
+/// has no fill and a fill part no stroke.
+pub fn paints_of(spec: &PathSpec) -> Cow<'_, [PathSpec]> {
+    if !has_appearance(spec) {
+        return Cow::Borrowed(std::slice::from_ref(spec));
+    }
+    Cow::Owned(parts(spec).into_iter().map(|(p, _)| p).collect())
+}
+
+/// The parts, each marked when it is the shape's own paint.
+fn parts(spec: &PathSpec) -> Vec<(PathSpec, bool)> {
+    let list = spec.appearance.as_deref().unwrap_or_default();
+    let base = PathSpec { appearance: None, ..spec.clone() };
+    let bare = PathSpec { fill: None, stroke: None, ..base.clone() };
+    let mut out = Vec::with_capacity(list.len() + 1);
+    let mut placed = false;
+    for e in list {
+        match e {
+            AppearanceEntry::Base => {
+                if !placed {
+                    out.push((base.clone(), true));
+                }
+                placed = true;
+            }
+            AppearanceEntry::Fill { hidden: true, .. } | AppearanceEntry::Stroke { hidden: true, .. } => {}
+            AppearanceEntry::Fill { fill, .. } => out.push((PathSpec { fill: Some(fill.clone()), ..bare.clone() }, false)),
+            AppearanceEntry::Stroke { stroke, .. } => out.push((PathSpec { stroke: Some(stroke.clone()), ..bare.clone() }, false)),
+        }
+    }
+    if !placed {
+        out.push((base, true));
+    }
+    out
+}
+
+/// Every stroke style the shape draws (its own and the stack's, hidden too).
+pub fn all_strokes(spec: &PathSpec) -> Vec<&PathStroke> {
+    let stack = spec.appearance.iter().flatten().filter_map(|e| match e {
+        AppearanceEntry::Stroke { stroke, .. } => Some(stroke),
+        _ => None,
+    });
+    spec.stroke.iter().chain(stack).collect()
+}
+
+/// Every fill style the shape draws (its own and the stack's).
+pub fn all_fills(spec: &PathSpec) -> Vec<&PathFill> {
+    let stack = spec.appearance.iter().flatten().filter_map(|e| match e {
+        AppearanceEntry::Fill { fill, .. } => Some(fill),
+        _ => None,
+    });
+    spec.fill.iter().chain(stack).collect()
+}
+
+/// Rewrite every paint (own fill and stroke, and each stack entry).
+pub fn map_paints(spec: &PathSpec, fill: impl Fn(&PathFill) -> PathFill, stroke: impl Fn(&PathStroke) -> PathStroke) -> PathSpec {
+    let appearance = spec.appearance.as_ref().map(|l| {
+        l.iter()
+            .map(|e| match e {
+                AppearanceEntry::Fill { fill: f, hidden } => AppearanceEntry::Fill { fill: fill(f), hidden: *hidden },
+                AppearanceEntry::Stroke { stroke: s, hidden } => AppearanceEntry::Stroke { stroke: stroke(s), hidden: *hidden },
+                AppearanceEntry::Base => AppearanceEntry::Base,
+            })
+            .collect()
+    });
+    PathSpec { fill: spec.fill.as_ref().map(&fill), stroke: spec.stroke.as_ref().map(&stroke), appearance, ..spec.clone() }
+}
+
+/// A stack entry made plain and well-formed: strokes are plain, with no
+/// brush; global swatch links stay on the shape's own paint only.
+pub fn normalize_entry(e: &AppearanceEntry) -> AppearanceEntry {
+    match e {
+        AppearanceEntry::Stroke { stroke, hidden } => {
+            let mut s = PathStroke { kind: Some(StrokeKind::Plain), brush: None, ..stroke.clone() };
+            s.extra.remove("swatch");
+            AppearanceEntry::Stroke { stroke: s, hidden: *hidden }
+        }
+        AppearanceEntry::Fill { fill, hidden } => {
+            let mut f = fill.clone();
+            f.extra.remove("swatch");
+            AppearanceEntry::Fill { fill: f, hidden: *hidden }
+        }
+        AppearanceEntry::Base => AppearanceEntry::Base,
+    }
+}
+
+/// The shape with `list` as its stack; a list with nothing but `Base` removes
+/// the field, so the shape saves as before.
+pub fn with_appearance(spec: &PathSpec, list: &[AppearanceEntry]) -> PathSpec {
+    let extras = list.iter().any(|e| !matches!(e, AppearanceEntry::Base));
+    PathSpec { appearance: extras.then(|| list.iter().map(normalize_entry).collect()), ..spec.clone() }
+}
+
+/// The stack as the Appearance panel lists it: the stored list, with `Base`
+/// on top when it is not in it.
+pub fn stack_of(spec: &PathSpec) -> Vec<AppearanceEntry> {
+    let mut list = spec.appearance.clone().unwrap_or_default();
+    if !list.iter().any(|e| matches!(e, AppearanceEntry::Base)) {
+        list.push(AppearanceEntry::Base);
+    }
+    list
+}
+
+/// Expand Appearance: the parts as separate shapes, bottom first. The shape's
+/// own paint keeps its id (so links to it hold); the others get none.
+pub fn expand_appearance(spec: &PathSpec) -> Vec<PathSpec> {
+    if !has_appearance(spec) {
+        return vec![spec.clone()];
+    }
+    parts(spec)
+        .into_iter()
+        .filter(|(p, _)| p.fill.is_some() || p.stroke.is_some())
+        .map(|(p, own)| if own { p } else { PathSpec { id: None, symbol: None, ..p } })
+        .collect()
+}

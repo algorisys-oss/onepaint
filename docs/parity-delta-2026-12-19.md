@@ -1,0 +1,108 @@
+# Parity delta: happypaint v0.241.36 → v0.252.7
+
+Checked against onepaint on 2026-12-19 (43 happypaint commits, 92055162..bf919a94).
+The user asked for the relevant changes, with performance first.
+
+## A. Performance and memory
+
+- [x] **v0.252.4: an empty layer holds no texture until drawn on.** Already
+  true in onepaint. Layers are sparse CPU tiles, the GPU only holds the tiles
+  it composites, and `compose::program` emits no op for a layer with no
+  tile. A new empty layer costs nothing on the GPU or the CPU.
+- [x] **v0.252.5: smaller undo budget on small devices.** happypaint keeps
+  192 MB of undo, 96 MB under 4 GB of RAM, 64 MB at 1 GB or less (and 96 MB on
+  iPads, which report no memory). onepaint now does the same by total RAM
+  (`memory::history_budget_bytes`, `Session::set_history_budget`). An unknown
+  size keeps 192 MB, because the iPad rule does not apply on desktop.
+- [x] **v0.252.7: WebGL contexts counted and released.** Does not apply.
+  onepaint has one wgpu device. The brush preview and the try pad draw
+  through the same device, and they make no context per mount.
+- [x] **v0.252.2: browser suite load-gating.** Does not apply (test-runner
+  work for the web suite). The lesson still holds for our GPU tests: count
+  readbacks instead of timing them on a busy machine.
+- [ ] **v0.252.8 (in progress in happypaint, not committed): the layer
+  limit is enforced only on small devices.** Review this when it lands.
+
+## B. Bugs that also affect onepaint
+
+- [x] **v0.252.6: a long straight segment was cut at 4096 stamps.**
+  `stroke::Sampler` had the same cap. At the 0.5 px spacing floor it cut a
+  path segment (a manga panel edge) at 2048 px. The cap is now 65536, which
+  is room for a 16384² diagonal (`tests/segment_cap.rs`).
+- [x] **v0.252.6: panel borders drift from their panels.** onepaint already
+  rebuilds the border layer inside each panel edit's undo step. Two gaps
+  remained, and both are now fixed:
+  - The border layer is created locked, so Move can't shift it.
+  - Deleting a panel group with Delete Layer rebuilds the borders in the
+    same undo step.
+
+  Tests: `the_border_layer_is_locked` and
+  `deleting_a_panel_group_redraws_the_borders`.
+- [x] **v0.252.1: every export asks where to save.** Already true. onepaint's
+  exports go through `rfd` save dialogs, so it has no Downloads fallback.
+- [x] **v0.241.37 web fonts, v0.252.3 stuck-route reload.** Do not apply
+  (web only).
+
+## C. File format (vector, v0.245–v0.252)
+
+All the new fields are optional and additive, and happypaint did not bump
+the format version for them. Before this change, onepaint **lost one of
+them on re-save**: `PathAnchor` had no catch-all, so a live corner's
+`radius` was dropped. `PathAnchor.radius` is now a real field. The other
+fields already survived through the `extra` maps on `PathSpec`, `PathFill`
+and `PathStroke`, and in `doc.extra` for the document. The test
+`newer_path_fields_round_trip` covers all of them:
+
+| Key | Where | Drawn by onepaint? |
+|---|---|---|
+| `radius` | anchor | not yet (drawn sharp) |
+| `swatch` | fill and stroke | n/a (render reads `color`) |
+| `widths` | plain stroke | not yet (drawn even) |
+| `appearance` | PathSpec | not yet (only the own fill and stroke) |
+| `effects` | PathSpec | not yet (no roughen or shadow) |
+| `swatches` | doc | kept, no UI |
+| `guides.units` `pt` and `mm` | doc | kept; rulers show px |
+
+## D. Vector features (v0.242–v0.252.0), not ported yet
+
+In priority order. Rendering parity comes first, so that files from
+happypaint look the same in onepaint:
+
+1. [x] Live corners render. `crates/stroke/src/corners.rs` ports
+   `round-corners.ts` and `live-corners.ts`. `geometry_of` is read by the
+   renderer, bounds, hit-test, SVG, PDF, Pathfinder, Offset, Outline Stroke,
+   the vector mask and Stroke Path. `affine` scales the radius by √|det|.
+   happypaint caches the rounded outline in a WeakMap. Here a shape without
+   radii is borrowed after one scan, and others are rebuilt per call (O(anchors)).
+   Tests: `crates/stroke/tests/corners.rs` (17) and
+   `a_live_corner_draws_and_hits_rounded`.
+2. [x] Appearance stack render. `PathSpec.appearance` is typed
+   (`AppearanceEntry`; an entry that doesn't read is dropped).
+   `crates/stroke/src/appearance.rs` has `paints_of` and the helpers. It is
+   read by the renderer, bounds, hit-test, `affine`, SVG (`<g>`), PDF and
+   Outline Stroke. Tests: `crates/vector/tests/appearance.rs` (12).
+3. Width profiles render (`widthRings` filled nonzero, union for export).
+   `stroke-width.ts`, 559 lines, 14 tests.
+4. Live effects render: roughen (mulberry32, cached) and drop shadow.
+   `effects.ts`, 207 lines, 19 tests.
+
+Then the editing tools and UI:
+
+5. Star, Simplify, Round Corners and Join (v0.242.0).
+6. Cut mode (Scissors and Knife), point selection, Average, and Join on end
+   points (v0.243.0).
+7. Pencil (v0.244.0).
+8. Global swatches UI (v0.245.0).
+9. Recolour Artwork (v0.246.0).
+10. Width tool UI (v0.248.0).
+11. Image Trace (v0.249.0).
+12. Appearance and Effects panels (v0.250–v0.251).
+13. Units (mm, pt) and Transform Each (v0.252.0).
+
+happypaint's performance notes for these features:
+
+- Schneider fitting with a 4096 refine band.
+- Nonzero fill as a free union for width strokes.
+- Cache the roughen and corner geometry per outline.
+- Recolour previews are throttled to one per frame and flushed on OK.
+- Image Trace runs off the UI thread at 640² for the preview.

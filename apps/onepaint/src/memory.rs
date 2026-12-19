@@ -39,12 +39,31 @@ pub fn budget_bytes(total_ram: Option<u64>) -> u64 {
 /// This computer's budget, read once.
 pub fn budget() -> u64 {
     static BUDGET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *BUDGET.get_or_init(|| {
-        let ram = sysinfo::System::new().ok().map(|mut sys| {
-            sys.refresh_memory();
-            sys.total_memory()
-        });
-        budget_bytes(ram)
+    *BUDGET.get_or_init(|| budget_bytes(total_ram()))
+}
+
+/// The bytes undo may keep on a computer with `total_ram` (happypaint
+/// `historyBudgetBytes`, v0.252.5): 64 MB at 1 GB or less, 96 MB under 4 GB,
+/// else the full budget. An unknown size keeps the full budget (happypaint's
+/// small default is for iPads, which report none).
+pub fn history_budget_bytes(total_ram: Option<u64>) -> usize {
+    match total_ram.filter(|&r| r > 0) {
+        Some(r) if r <= GIB => 64 * MIB as usize,
+        Some(r) if r < 4 * GIB => 96 * MIB as usize,
+        _ => onepaint_engine::DEFAULT_HISTORY_BUDGET,
+    }
+}
+
+/// This computer's undo budget, read once.
+pub fn history_budget() -> usize {
+    static BUDGET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| history_budget_bytes(total_ram()))
+}
+
+fn total_ram() -> Option<u64> {
+    sysinfo::System::new().ok().map(|mut sys| {
+        sys.refresh_memory();
+        sys.total_memory()
     })
 }
 
@@ -145,6 +164,17 @@ mod tests {
         assert_eq!(budget_bytes(None), 2 * GIB);
         assert_eq!(budget_bytes(Some(0)), 2 * GIB);
         assert_eq!(layers_that_fit(4096, 4096, Depth::Rgba16F, 2 * GIB), 12);
+    }
+
+    // memory-budget.test.ts historyBudgetBytes, by total RAM.
+    #[test]
+    fn undo_budget_by_ram() {
+        let mb = |b: usize| b / MIB as usize;
+        assert_eq!(mb(history_budget_bytes(Some(GIB))), 64);
+        assert_eq!(mb(history_budget_bytes(Some(3 * GIB))), 96);
+        assert_eq!(mb(history_budget_bytes(Some(4 * GIB))), 192);
+        assert_eq!(mb(history_budget_bytes(Some(16 * GIB))), 192);
+        assert_eq!(mb(history_budget_bytes(None)), 192);
     }
 
     #[test]

@@ -1,6 +1,21 @@
 # Handoff
 
-Last updated 2026-12-13. Read this first when picking the work back up.
+Last updated 2026-12-19. Read this first when picking the work back up.
+
+Current run (2026-12-19, unattended, happypaint v0.241.36 → v0.252.7): the
+list is in `docs/parity-delta-2026-12-19.md`. Sections A–C were done in the
+working tree (stamp cap 65536, a locked border layer, borders rebuilt on
+panel delete, an undo budget by RAM, `PathAnchor.radius` kept). Next: run
+the gates per crate, commit (no push), then section D item 1 (live corners
+render).
+D1 live corners done in the tree: `crates/stroke/src/corners.rs` (Round
+Corners + live corners, `geometry_of`), read by render, hit-test, bounds,
+SVG/PDF, Pathfinder, Offset, Outline Stroke, the vector mask and stroke-path.
+D2 Appearance render done in the tree: `PathSpec.appearance` typed
+(`AppearanceEntry`), `crates/stroke/src/appearance.rs` (`paints_of` …), read by
+render draw/bounds, hit-test, affine, SVG `<g>`, PDF, Outline Stroke
+(`crates/vector/tests/appearance.rs`). Next: gates, commit, then D3 widths.
+
 
 Current run (2026-12-12, happypaint v0.215.0 → v0.241.32): the list is in
 `docs/parity-delta-2026-12-12.md`. The user asked for the file-format items

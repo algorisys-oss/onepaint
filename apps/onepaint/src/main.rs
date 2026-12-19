@@ -1850,6 +1850,11 @@ impl eframe::App for App {
         if was_stroking && !self.session.is_stroking() {
             self.push_recent();
         }
+        // A session opened or replaced anywhere starts at the default budget.
+        let undo_budget = memory::history_budget();
+        if self.session.history_budget() != undo_budget {
+            self.session.set_history_budget(undo_budget);
+        }
         let mut memory_check = false;
         let now = ctx.input(|i| i.time);
         for e in self.session.drain_events() {

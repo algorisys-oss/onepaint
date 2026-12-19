@@ -195,7 +195,7 @@ pub fn dash_lines(lines: &[Line], dash: &[f64]) -> Vec<Line> {
 }
 
 fn lines_of(spec: &PathSpec) -> Vec<Line> {
-    spec.subpaths.iter().map(|s| Line { pts: subpath_points(s), closed: s.closed }).collect()
+    onepaint_stroke::corners::geometry_of(spec).iter().map(|s| Line { pts: subpath_points(s), closed: s.closed }).collect()
 }
 
 fn solid(mp: MultiPoly) -> MultiPoly {
@@ -241,6 +241,21 @@ pub fn offset_spec(spec: &PathSpec, d: f64) -> Option<PathSpec> {
 /// with round ends and corners and no dashes. Empty when there is no
 /// stroke.
 pub fn outline_stroke_specs(spec: &PathSpec) -> Vec<PathSpec> {
+    // An appearance stack outlines every stroke in it, in order (v0.250.0).
+    if onepaint_stroke::appearance::has_appearance(spec) {
+        let parts = onepaint_stroke::appearance::paints_of(spec);
+        if !parts.iter().any(|p| p.stroke.as_ref().is_some_and(|s| s.size > 0.0)) {
+            return Vec::new();
+        }
+        return parts
+            .iter()
+            .flat_map(|p| match p.stroke {
+                Some(_) => outline_stroke_specs(p),
+                None if p.fill.is_some() => vec![PathSpec { symbol: None, ..p.clone() }],
+                None => Vec::new(),
+            })
+            .collect();
+    }
     let Some(s) = spec.stroke.as_ref().filter(|s| s.size > 0.0) else { return Vec::new() };
     let plain = s.is_plain();
     let solid_lines = lines_of(spec);
@@ -332,6 +347,7 @@ mod tests {
             out_x: Some(-ix),
             out_y: Some(-iy),
             kind: AnchorKind::Smooth,
+            radius: None,
         };
         PathSpec {
             subpaths: vec![Subpath {

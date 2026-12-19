@@ -297,3 +297,60 @@ fn vector_layers_take_whole_list_edits() {
     s.execute(Command::SetLayerProps { id: id.clone(), props: LayerProps { locked: Some(true), ..Default::default() } }).unwrap();
     assert!(s.execute(Command::SetPathObjects { id: id.clone(), specs: vec![], tree: None, live: false }).is_err());
 }
+
+/// happypaint v0.245–v0.251 path fields (global swatches, live corners,
+/// widths, Appearance, live effects) survive open and save, even where
+/// onepaint doesn't draw them yet.
+#[test]
+fn newer_path_fields_round_trip() {
+    let spec: PathSpec = serde_json::from_value(serde_json::json!({
+        "subpaths": [{ "anchors": [
+            { "x": 10.0, "y": 10.0, "kind": "corner", "radius": 6.0 },
+            { "x": 60.0, "y": 10.0, "kind": "corner" },
+            { "x": 60.0, "y": 50.0, "kind": "corner", "radius": 4.5 }
+        ], "closed": true }],
+        "fill": { "color": [0.0, 0.0, 1.0], "opacity": 1.0, "swatch": "sw1" },
+        "stroke": { "kind": "plain", "brushId": "", "size": 3.0, "color": [1.0, 0.0, 0.0], "opacity": 1.0,
+                    "swatch": "sw2", "widths": [{ "t": 0.0, "w": 1.0 }, { "t": 0.5, "w": 2.5 }] },
+        "appearance": [{ "kind": "base" }, { "kind": "stroke", "hidden": true,
+                        "stroke": { "kind": "plain", "brushId": "", "size": 9.0, "color": [0.0, 1.0, 0.0], "opacity": 0.5 } }],
+        "effects": [{ "kind": "roughen", "size": 5.0, "detail": 10.0, "seed": 42 },
+                    { "kind": "shadow", "dx": 7.0, "dy": 7.0, "blur": 5.0, "color": [0.0, 0.0, 0.0], "opacity": 0.75 }]
+    }))
+    .unwrap();
+    let mut s = Session::new(100, 80, None);
+    s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = s.active().to_string();
+    s.execute(Command::SetPathObjects { id: id.clone(), specs: vec![spec.clone()], tree: None, live: false }).unwrap();
+    let mut t = Session::new(8, 8, None);
+    t.open_happypaint(&s.save_happypaint().unwrap()).unwrap();
+    let back = serde_json::to_value(&t.paths(&id)[0]).unwrap();
+    let want = serde_json::to_value(&spec).unwrap();
+    for key in ["appearance", "effects"] {
+        assert_eq!(back[key], want[key], "{key}");
+    }
+    assert_eq!(back["subpaths"][0]["anchors"][0]["radius"], 6.0);
+    assert_eq!(back["subpaths"][0]["anchors"][2]["radius"], 4.5);
+    assert!(back["subpaths"][0]["anchors"][1].get("radius").is_none());
+    assert_eq!(back["fill"]["swatch"], "sw1");
+    assert_eq!(back["stroke"]["swatch"], "sw2");
+    assert_eq!(back["stroke"]["widths"], want["stroke"]["widths"]);
+}
+
+/// happypaint v0.247.0: a live corner draws rounded and hit-tests rounded;
+/// its stored point stays sharp.
+#[test]
+fn a_live_corner_draws_and_hits_rounded() {
+    let mut sq = square(20.0, 20.0, 80.0, 80.0, false, true);
+    sq.subpaths[0].anchors[0].radius = Some(30.0);
+    let mut s = Session::new(100, 100, None);
+    s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = s.active().to_string();
+    s.execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq.clone()], tree: None, live: false }).unwrap();
+    assert_eq!(px(&s, &id, 22, 22)[3], 0.0, "the rounded corner is cut away");
+    assert!(px(&s, &id, 77, 22)[3] > 0.99, "a sharp corner stays filled");
+    assert!(px(&s, &id, 50, 50)[3] > 0.99);
+    assert!(!onepaint_vector::select::spec_hit(&sq, [22.0, 22.0], 0.0));
+    assert!(onepaint_vector::select::spec_hit(&sq, [77.0, 22.0], 0.0));
+    assert_eq!(s.paths(&id)[0].subpaths[0].anchors.len(), 4);
+}

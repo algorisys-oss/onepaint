@@ -170,7 +170,7 @@ pub fn subtract(first: &MultiPoly, rest: &[&MultiPoly]) -> MultiPoly {
 
 /// A shape's area: its subpaths combined by its fill rule (`specArea`).
 pub fn spec_area(spec: &PathSpec) -> MultiPoly {
-    let rings: Vec<Ring> = spec.subpaths.iter().filter_map(subpath_ring).collect();
+    let rings: Vec<Ring> = onepaint_stroke::corners::geometry_of(spec).iter().filter_map(subpath_ring).collect();
     match rings.len() {
         0 => Vec::new(),
         1 => normalized(&vec![rings]),
@@ -388,6 +388,7 @@ mod tests {
             out_x: Some(-ix),
             out_y: Some(-iy),
             kind: AnchorKind::Smooth,
+            radius: None,
         };
         PathSpec {
             subpaths: vec![Subpath {

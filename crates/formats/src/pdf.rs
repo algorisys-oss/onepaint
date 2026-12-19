@@ -218,7 +218,7 @@ fn path_ops(spec: &PathSpec, m: &Affine, closed_only: bool) -> String {
         let r = m.apply(q);
         format!("{} {}", pdf_num(r[0]), pdf_num(r[1]))
     };
-    for sp in &spec.subpaths {
+    for sp in onepaint_stroke::corners::geometry_of(spec).iter() {
         if closed_only && !(sp.closed && sp.anchors.len() >= 3) {
             continue;
         }
@@ -365,6 +365,10 @@ impl Writer {
 
     /// One shape's fill and stroke ops.
     fn spec(&mut self, s: &PathSpec, m: &Affine, page: (f64, f64)) -> String {
+        // An appearance stack writes each paint in turn (v0.250.0).
+        if onepaint_stroke::appearance::has_appearance(s) {
+            return onepaint_stroke::appearance::paints_of(s).iter().map(|p| self.spec(p, m, page)).collect();
+        }
         let mut out = String::new();
         let scale = (m.a * m.d - m.b * m.c).abs().sqrt();
         if let Some(f) = s.fill.as_ref().filter(|f| f.opacity > 0.0) {

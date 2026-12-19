@@ -91,7 +91,7 @@ impl Session {
 
     /// Regenerate the "Panel borders" path layer from the panels that exist now.
     /// Called inside a tree edit, so it shares that undo step.
-    fn rebuild_panel_borders(&mut self) {
+    pub(crate) fn rebuild_panel_borders(&mut self) {
         let panels: Vec<PanelSpec> = self.doc.root.iter().filter_map(|n| n.as_group().and_then(panel_of)).collect();
         let specs = border_specs(&panels);
         let existing =
@@ -111,6 +111,9 @@ impl Session {
             }
             (None, false) => {
                 let mut l = Layer::new(BORDER_LAYER);
+                // Derived from the outlines: locked, so the Move tool can't
+                // shift it off its panels (happypaint v0.252.6).
+                l.locked = true;
                 path_ops::write_paths(&mut l, &specs, w, h, space);
                 self.doc.root.push(Node::Layer(l));
             }

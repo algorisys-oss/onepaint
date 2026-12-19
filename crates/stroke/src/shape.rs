@@ -364,6 +364,7 @@ pub fn shape_to_subpath(s: &Shape) -> crate::bezier::Subpath {
                         in_x: Some(-o[0]),
                         in_y: Some(-o[1]),
                         kind: AnchorKind::Smooth,
+                        radius: None,
                     }
                 })
                 .to_vec();

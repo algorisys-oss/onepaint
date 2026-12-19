@@ -28,6 +28,10 @@ pub struct PathAnchor {
     pub out_y: Option<f64>,
     #[serde(default)]
     pub kind: AnchorKind,
+    /// A live corner's radius in document px (happypaint v0.247.0): the
+    /// anchor stays sharp and the outline as drawn rounds it. Absent = sharp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
 }
 
 impl PathAnchor {
@@ -286,8 +290,37 @@ pub struct PathSpec {
     /// Unique within the drawing; `vectorTree` refers to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Extra fills and strokes, bottom first (happypaint v0.250.0); see
+    /// `crate::appearance`. Absent = the shape's own fill and stroke only.
+    /// Entries that don't read are dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_appearance")]
+    pub appearance: Option<Vec<AppearanceEntry>>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// One paint of an appearance stack (happypaint `AppearanceEntry`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum AppearanceEntry {
+    Fill {
+        fill: PathFill,
+        #[serde(default, skip_serializing_if = "is_false")]
+        hidden: bool,
+    },
+    /// Always a plain stroke.
+    Stroke {
+        stroke: PathStroke,
+        #[serde(default, skip_serializing_if = "is_false")]
+        hidden: bool,
+    },
+    /// Where the shape's own fill, then stroke, are drawn.
+    Base,
+}
+
+fn lenient_appearance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<AppearanceEntry>>, D::Error> {
+    let v = Option::<Vec<serde_json::Value>>::deserialize(d).unwrap_or_default();
+    Ok(v.map(|list| list.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect()))
 }
 
 impl PathSpec {
@@ -380,6 +413,7 @@ pub fn catmull_rom_anchors(points: &[Pt], closed: bool) -> Vec<PathAnchor> {
                 out_x: Some(tx),
                 out_y: Some(ty),
                 kind: if is_end && tx == 0.0 && ty == 0.0 { AnchorKind::Corner } else { AnchorKind::Smooth },
+                radius: None,
             }
         })
         .collect()
@@ -519,6 +553,7 @@ pub fn insert_anchor_at(sub: &mut Subpath, seg: usize, t: f64) {
             out_x: Some(e1[0] - f[0]),
             out_y: Some(e1[1] - f[1]),
             kind: AnchorKind::Smooth,
+            radius: None,
         }
     };
     sub.anchors.insert(seg + 1, na);
@@ -531,7 +566,7 @@ pub fn bounds(specs: &[PathSpec]) -> Option<[f64; 4]> {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for s in specs {
         let pad = s.stroke.as_ref().map_or(0.0, |st| st.size / 2.0);
-        for sub in &s.subpaths {
+        for sub in crate::corners::geometry_of(s).iter() {
             for p in flatten_subpath(sub, 4.0) {
                 (x0, y0, x1, y1) = (x0.min(p[0] - pad), y0.min(p[1] - pad), x1.max(p[0] + pad), y1.max(p[1] + pad));
             }
@@ -543,6 +578,7 @@ pub fn bounds(specs: &[PathSpec]) -> Option<[f64; 4]> {
 /// Map a path through an affine transform exactly; the stroke width scales by √|det|.
 pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
     let lin = |x: f64, y: f64| [m.a * x + m.c * y, m.b * x + m.d * y];
+    let k = (m.a * m.d - m.b * m.c).abs().sqrt();
     let subpaths = spec
         .subpaths
         .iter()
@@ -553,7 +589,9 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
                 .iter()
                 .map(|a| {
                     let p = lin(a.x, a.y);
-                    let mut o = PathAnchor { x: p[0] + m.e, y: p[1] + m.f, kind: a.kind, ..Default::default() };
+                    // A live corner's radius scales with the shape (happypaint v0.247.0).
+                    let radius = a.radius.map(|r| r * k);
+                    let mut o = PathAnchor { x: p[0] + m.e, y: p[1] + m.f, kind: a.kind, radius, ..Default::default() };
                     if a.has_in() {
                         let h = lin(a.in_handle()[0], a.in_handle()[1]);
                         (o.in_x, o.in_y) = (Some(h[0]), Some(h[1]));
@@ -567,7 +605,6 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
                 .collect(),
         })
         .collect();
-    let k = (m.a * m.d - m.b * m.c).abs().sqrt();
     // A gradient moves with its shape.
     let fill = spec.fill.clone().map(|mut f| {
         if let Some(g) = &mut f.gradient {
@@ -577,14 +614,39 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
     });
     // A symbol copy's placement moves with it.
     let symbol = spec.symbol.clone().map(|l| SymbolLink { transform: m.then_after(&l.transform), ..l });
-    PathSpec { subpaths, stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }), fill, symbol, ..spec.clone() }
+    // An appearance stack's strokes and gradients scale with it too.
+    let appearance = spec.appearance.as_ref().map(|l| {
+        l.iter()
+            .map(|e| match e {
+                AppearanceEntry::Stroke { stroke, hidden } => {
+                    AppearanceEntry::Stroke { stroke: PathStroke { size: stroke.size * k, ..stroke.clone() }, hidden: *hidden }
+                }
+                AppearanceEntry::Fill { fill, hidden } => {
+                    let mut f = fill.clone();
+                    if let Some(g) = &mut f.gradient {
+                        g.transform = m.then_after(&g.transform);
+                    }
+                    AppearanceEntry::Fill { fill: f, hidden: *hidden }
+                }
+                AppearanceEntry::Base => AppearanceEntry::Base,
+            })
+            .collect()
+    });
+    PathSpec {
+        subpaths,
+        stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }),
+        fill,
+        symbol,
+        appearance,
+        ..spec.clone()
+    }
 }
 
 /// Every subpath as a closed contour (for selection, fill and masks).
 pub fn area_contours(specs: &[PathSpec]) -> Vec<Vec<Pt>> {
     let mut out = Vec::new();
     for s in specs {
-        for sub in &s.subpaths {
+        for sub in crate::corners::geometry_of(s).iter() {
             if sub.anchors.len() < 2 {
                 continue;
             }

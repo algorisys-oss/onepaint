@@ -231,13 +231,19 @@ fn rule_name(s: &PathSpec) -> &'static str {
 
 /// One shape as a `<path/>` (empty when it has no geometry). Gradients go
 /// into `defs`; without one a gradient fill writes its solid colour.
-pub fn path_element(spec: &PathSpec, defs: Option<&mut Defs>) -> String {
-    let d = subpaths_to_svg_d(&spec.subpaths, 2);
+pub fn path_element(spec: &PathSpec, mut defs: Option<&mut Defs>) -> String {
+    // An appearance stack writes one element per paint in a group (v0.250.0).
+    if onepaint_stroke::appearance::has_appearance(spec) {
+        let parts: String = onepaint_stroke::appearance::paints_of(spec).iter().map(|p| path_element(p, defs.as_deref_mut())).collect();
+        return if parts.is_empty() { parts } else { format!("<g>{parts}</g>") };
+    }
+    let geometry = onepaint_stroke::corners::geometry_of(spec);
+    let d = subpaths_to_svg_d(&geometry, 2);
     if d.is_empty() {
         return String::new();
     }
     let mut s = format!(r#"<path d="{d}""#);
-    let closed = spec.subpaths.iter().any(|p| p.closed && p.anchors.len() >= 3);
+    let closed = geometry.iter().any(|p| p.closed && p.anchors.len() >= 3);
     match &spec.fill {
         Some(f) if f.opacity > 0.0 && closed => {
             let paint = match (&f.gradient, defs) {
@@ -397,7 +403,7 @@ fn tree_paths(specs: &[PathSpec], tree: &[VectorNode], defs: &mut Defs) -> Strin
                                 (None, Some(s)) => {
                                     defs.clips += 1;
                                     let c = format!("clip{}", defs.clips);
-                                    let d = subpaths_to_svg_d(&s.subpaths, 2);
+                                    let d = subpaths_to_svg_d(&onepaint_stroke::corners::geometry_of(s), 2);
                                     let _ = write!(
                                         defs.body,
                                         r#"<clipPath id="{c}" clipPathUnits="userSpaceOnUse"><path d="{d}" clip-rule="{}"/></clipPath>"#,

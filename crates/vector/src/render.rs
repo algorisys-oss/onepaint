@@ -12,6 +12,7 @@
 //! bit-identical to the same part of a full one.
 
 use crate::tree::{ClipLookup, VectorNode};
+use onepaint_stroke::appearance::{has_appearance, paints_of};
 use onepaint_stroke::bezier::{
     FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, Spread, Subpath, cubic_at, segment_controls,
 };
@@ -42,12 +43,24 @@ pub fn plain_stroke_pad(s: &PathStroke) -> f64 {
 /// A shape's paint bounds `[x, y, w, h]` in document px, or `None` with no
 /// anchors: the box of anchors and control points (it holds every cubic),
 /// padded by the stroke's reach and 1 px of anti-aliasing.
+/// With an appearance stack, the box of every part (the widest stroke).
 pub fn spec_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
+    if !has_appearance(spec) {
+        return part_bounds(spec);
+    }
+    paints_of(spec).iter().filter_map(part_bounds).reduce(|a, b| {
+        let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
+        let (x1, y1) = ((a[0] + a[2]).max(b[0] + b[2]), (a[1] + a[3]).max(b[1] + b[3]));
+        [x0, y0, x1 - x0, y1 - y0]
+    })
+}
+
+fn part_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut add = |x: f64, y: f64| {
         (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
     };
-    for sub in &spec.subpaths {
+    for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
         for a in &sub.anchors {
             add(a.x, a.y);
             if a.has_in() {
@@ -112,7 +125,7 @@ fn trace<'a>(subs: impl Iterator<Item = &'a Subpath>) -> Option<sk::Path> {
 
 /// The closed subpaths a fill (or a clip) uses.
 fn fill_path(spec: &PathSpec) -> Option<sk::Path> {
-    trace(spec.subpaths.iter().filter(|s| s.closed && s.anchors.len() >= 3))
+    trace(onepaint_stroke::corners::geometry_of(spec).iter().filter(|s| s.closed && s.anchors.len() >= 3))
 }
 
 fn rule(r: FillRule) -> sk::FillRule {
@@ -220,7 +233,7 @@ fn draw_spec(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, mask: O
         pm.fill_path(&path, &paint, rule(spec.fill_rule()), ts, mask);
     }
     if let Some(s) = spec.stroke.as_ref().filter(|s| s.is_plain() && s.size > 0.0 && s.opacity > 0.0)
-        && let Some(path) = trace(spec.subpaths.iter())
+        && let Some(path) = trace(onepaint_stroke::corners::geometry_of(spec).iter())
     {
         let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
         paint.set_color(colour(s.color, s.opacity));
@@ -238,7 +251,10 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
     let (w, h) = (pm.width(), pm.height());
     let view = [origin[0], origin[1], f64::from(w) / scale, f64::from(h) / scale];
     for (i, spec) in specs.iter().enumerate() {
-        if only.is_some_and(|o| !o.contains(&i)) || clips.skips(spec) || !is_vector_spec(spec) && spec.fill.is_none() {
+        if only.is_some_and(|o| !o.contains(&i))
+            || clips.skips(spec)
+            || !is_vector_spec(spec) && spec.fill.is_none() && !has_appearance(spec)
+        {
             continue;
         }
         let Some(b) = spec_bounds(spec) else { continue };
@@ -246,10 +262,15 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
             continue;
         }
         let chain = clips.clips_of(spec);
-        if chain.is_empty() {
-            draw_spec(pm, spec, ts, None);
-        } else if let Some(mask) = clip_mask(&chain, w, h, ts) {
-            draw_spec(pm, spec, ts, Some(&mask));
+        let mask = if chain.is_empty() {
+            None
+        } else {
+            let Some(m) = clip_mask(&chain, w, h, ts) else { continue };
+            Some(m)
+        };
+        // Each paint of an appearance stack, bottom first (happypaint v0.250.0).
+        for part in paints_of(spec).iter() {
+            draw_spec(pm, part, ts, mask.as_ref());
         }
     }
 }
