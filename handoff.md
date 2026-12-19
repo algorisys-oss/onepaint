@@ -3,26 +3,23 @@
 Last updated 2026-12-19. Read this first when picking the work back up.
 
 Current run (2026-12-19, unattended, happypaint v0.241.36 → v0.252.7): the
-list is in `docs/parity-delta-2026-12-19.md`. Sections A–C were done in the
-working tree (stamp cap 65536, a locked border layer, borders rebuilt on
-panel delete, an undo budget by RAM, `PathAnchor.radius` kept). Next: run
-the gates per crate, commit (no push), then section D item 1 (live corners
-render).
-D1 live corners done in the tree: `crates/stroke/src/corners.rs` (Round
-Corners + live corners, `geometry_of`), read by render, hit-test, bounds,
-SVG/PDF, Pathfinder, Offset, Outline Stroke, the vector mask and stroke-path.
-D2 Appearance render done in the tree: `PathSpec.appearance` typed
-(`AppearanceEntry`), `crates/stroke/src/appearance.rs` (`paints_of` …), read by
-render draw/bounds, hit-test, affine, SVG `<g>`, PDF, Outline Stroke
-(`crates/vector/tests/appearance.rs`). Committed 936c7a3 (A–C, D1, D2).
-D3 widths + D4 effects in the tree: `PathStroke.widths` / `PathSpec.effects`
-typed; stroke `width_profile.rs`, `effects.rs` (mulberry32 roughen, bit-exact
-with happypaint goldens), vector `widths.rs` (rings, outline, hit, edit
-helpers), `shadow.rs` (offscreen + 3-box blur). Wired into render, bounds,
-hit-test, SVG (feDropShadow), PDF (shadow copy, width fill), Outline Stroke,
-Pathfinder `styled` (drops roughen). Next: gates, commit; then section D
-items 5+ (editing tools/UI).
-
+list is in `docs/parity-delta-2026-12-19.md`. Done and committed (not
+pushed):
+- 936c7a3: sections A–C (stamp cap 65536, locked border layer, borders
+  rebuilt on panel delete, undo budget by RAM, `PathAnchor.radius` kept), D1
+  live corners (`stroke::corners`), D2 Appearance (`stroke::appearance`).
+- 4c466b0: D3 width profiles (`stroke::width_profile`, `vector::widths`), D4
+  live effects (`stroke::effects` roughen, `vector::shadow`), and
+  render_tiles baking the outline once per render.
+Files from happypaint v0.252 now open, render, export and re-save with every
+new vector field. Next: section D items 5–13 (the editing tools and their UI:
+Star/Simplify/Round Corners/Join, Cut mode, Pencil, swatches, Recolour, the
+Width tool, Image Trace, the Appearance/Effects panels, units and Transform
+Each). The engine helpers already exist for Round Corners
+(`corners::round_spec_corners`, `set_corner_radius`), widths
+(`widths::set_width_point` …) and Appearance (`with_appearance`,
+`expand_appearance`). happypaint v0.252.8 (layer limit only on small
+devices) was uncommitted there on 2026-12-19; review it when it lands.
 
 Current run (2026-12-12, happypaint v0.215.0 → v0.241.32): the list is in
 `docs/parity-delta-2026-12-12.md`. The user asked for the file-format items
