@@ -7,12 +7,14 @@
 pub mod appearance;
 pub mod bezier;
 pub mod corners;
+pub mod effects;
 pub mod fisheye;
 pub mod guide_lines;
 pub mod pressure_profile;
 pub mod shape;
 pub mod snap;
 pub mod speed_lines;
+pub mod width_profile;
 
 use serde::{Deserialize, Serialize};
 

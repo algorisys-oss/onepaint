@@ -16,6 +16,8 @@ use onepaint_stroke::appearance::{has_appearance, paints_of};
 use onepaint_stroke::bezier::{
     FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, Spread, Subpath, cubic_at, segment_controls,
 };
+use onepaint_stroke::corners::{bake_corners, has_live_corners};
+use onepaint_stroke::effects::{roughen_of, shadow_of};
 use rayon::prelude::*;
 use tiny_skia as sk;
 
@@ -43,16 +45,23 @@ pub fn plain_stroke_pad(s: &PathStroke) -> f64 {
 /// A shape's paint bounds `[x, y, w, h]` in document px, or `None` with no
 /// anchors: the box of anchors and control points (it holds every cubic),
 /// padded by the stroke's reach and 1 px of anti-aliasing.
-/// With an appearance stack, the box of every part (the widest stroke).
+/// With an appearance stack, the box of every part (the widest stroke); with
+/// a drop shadow, the shadow's box too (offset plus 1.5·blur + 1).
 pub fn spec_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
-    if !has_appearance(spec) {
-        return part_bounds(spec);
-    }
-    paints_of(spec).iter().filter_map(part_bounds).reduce(|a, b| {
-        let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
-        let (x1, y1) = ((a[0] + a[2]).max(b[0] + b[2]), (a[1] + a[3]).max(b[1] + b[3]));
-        [x0, y0, x1 - x0, y1 - y0]
+    let own = if has_appearance(spec) { paints_of(spec).iter().filter_map(part_bounds).reduce(union_box) } else { part_bounds(spec) }?;
+    Some(match shadow_of(spec) {
+        Some(sh) => {
+            let r = crate::shadow::shadow_reach(&sh);
+            union_box(own, [own[0] + sh.dx - r, own[1] + sh.dy - r, own[2] + 2.0 * r, own[3] + 2.0 * r])
+        }
+        None => own,
     })
+}
+
+fn union_box(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
+    let (x1, y1) = ((a[0] + a[2]).max(b[0] + b[2]), (a[1] + a[3]).max(b[1] + b[3]));
+    [x0, y0, x1 - x0, y1 - y0]
 }
 
 fn part_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
@@ -75,7 +84,11 @@ fn part_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
         return None;
     }
     // A brush stroke reaches half its size; a plain one maybe further.
-    let pad = spec.stroke.as_ref().map_or(0.0, |s| if s.is_plain() { plain_stroke_pad(s) } else { s.size.max(0.0) / 2.0 }) + 1.0;
+    // A width profile reaches its widest point (v0.248.0).
+    let pad =
+        spec.stroke.as_ref().map_or(0.0, |s| {
+            if s.is_plain() { plain_stroke_pad(s) * crate::widths::max_width_mul(Some(s)) } else { s.size.max(0.0) / 2.0 }
+        }) + 1.0;
     Some([x0 - pad, y0 - pad, x1 - x0 + 2.0 * pad, y1 - y0 + 2.0 * pad])
 }
 
@@ -233,6 +246,23 @@ fn draw_spec(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, mask: O
         pm.fill_path(&path, &paint, rule(spec.fill_rule()), ts, mask);
     }
     if let Some(s) = spec.stroke.as_ref().filter(|s| s.is_plain() && s.size > 0.0 && s.opacity > 0.0)
+        && crate::widths::has_widths(Some(s))
+    {
+        // A width profile: its same-wound pieces filled nonzero are their union.
+        let mut pb = sk::PathBuilder::new();
+        for ring in crate::widths::width_rings(spec) {
+            pb.move_to(ring[0][0] as f32, ring[0][1] as f32);
+            for p in &ring[1..] {
+                pb.line_to(p[0] as f32, p[1] as f32);
+            }
+            pb.close();
+        }
+        if let Some(path) = pb.finish() {
+            let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
+            paint.set_color(colour(s.color, s.opacity));
+            pm.fill_path(&path, &paint, sk::FillRule::Winding, ts, mask);
+        }
+    } else if let Some(s) = spec.stroke.as_ref().filter(|s| s.is_plain() && s.size > 0.0 && s.opacity > 0.0)
         && let Some(path) = trace(onepaint_stroke::corners::geometry_of(spec).iter())
     {
         let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
@@ -268,8 +298,17 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
             let Some(m) = clip_mask(&chain, w, h, ts) else { continue };
             Some(m)
         };
-        // Each paint of an appearance stack, bottom first (happypaint v0.250.0).
-        for part in paints_of(spec).iter() {
+        let parts = paints_of(spec);
+        // A drop shadow under every paint at once (v0.251.0).
+        if let Some(sh) = shadow_of(spec) {
+            crate::shadow::draw_shadow(pm, &sh, ts, scale, mask.as_ref(), &parts, |p, parts, t| {
+                for part in parts {
+                    draw_spec(p, part, t, None);
+                }
+            });
+        }
+        // Each paint of an appearance stack, bottom first (v0.250.0).
+        for part in parts.iter() {
             draw_spec(pm, part, ts, mask.as_ref());
         }
     }
@@ -285,6 +324,15 @@ pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32;
     if rect[2] <= 0 || rect[3] <= 0 || tile <= 0 {
         return Vec::new();
     }
+    // Live corners and Roughen made real once for the whole render, not once
+    // per tile and per reader (happypaint caches the outline per shape).
+    let baked: Vec<PathSpec>;
+    let specs: &[PathSpec] = if specs.iter().any(|s| has_live_corners(s) || roughen_of(s).is_some()) {
+        baked = specs.iter().map(|s| bake_corners(s).into_owned()).collect();
+        &baked
+    } else {
+        specs
+    };
     let (tx0, ty0) = (rect[0].div_euclid(tile), rect[1].div_euclid(tile));
     let (tx1, ty1) = ((rect[0] + rect[2] - 1).div_euclid(tile), (rect[1] + rect[3] - 1).div_euclid(tile));
     // Only tiles some shape's bounds reach.

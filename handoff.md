@@ -14,7 +14,14 @@ SVG/PDF, Pathfinder, Offset, Outline Stroke, the vector mask and stroke-path.
 D2 Appearance render done in the tree: `PathSpec.appearance` typed
 (`AppearanceEntry`), `crates/stroke/src/appearance.rs` (`paints_of` …), read by
 render draw/bounds, hit-test, affine, SVG `<g>`, PDF, Outline Stroke
-(`crates/vector/tests/appearance.rs`). Next: gates, commit, then D3 widths.
+(`crates/vector/tests/appearance.rs`). Committed 936c7a3 (A–C, D1, D2).
+D3 widths + D4 effects in the tree: `PathStroke.widths` / `PathSpec.effects`
+typed; stroke `width_profile.rs`, `effects.rs` (mulberry32 roughen, bit-exact
+with happypaint goldens), vector `widths.rs` (rings, outline, hit, edit
+helpers), `shadow.rs` (offscreen + 3-box blur). Wired into render, bounds,
+hit-test, SVG (feDropShadow), PDF (shadow copy, width fill), Outline Stroke,
+Pathfinder `styled` (drops roughen). Next: gates, commit; then section D
+items 5+ (editing tools/UI).
 
 
 Current run (2026-12-12, happypaint v0.215.0 → v0.241.32): the list is in

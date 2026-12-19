@@ -32,7 +32,8 @@ pub fn paints_of(spec: &PathSpec) -> Cow<'_, [PathSpec]> {
 /// The parts, each marked when it is the shape's own paint.
 fn parts(spec: &PathSpec) -> Vec<(PathSpec, bool)> {
     let list = spec.appearance.as_deref().unwrap_or_default();
-    let base = PathSpec { appearance: None, ..spec.clone() };
+    // The drop shadow belongs to the whole shape, not to each part (v0.251.0).
+    let base = PathSpec { appearance: None, ..crate::effects::without_shadow(spec) };
     let bare = PathSpec { fill: None, stroke: None, ..base.clone() };
     let mut out = Vec::with_capacity(list.len() + 1);
     let mut placed = false;
@@ -123,14 +124,27 @@ pub fn stack_of(spec: &PathSpec) -> Vec<AppearanceEntry> {
 }
 
 /// Expand Appearance: the parts as separate shapes, bottom first. The shape's
-/// own paint keeps its id (so links to it hold); the others get none.
+/// own paint keeps its id (so links to it hold); the others get none. A
+/// Roughen becomes real points (live corners stay live only without one); a
+/// drop shadow belongs to the whole stack, so the parts go out without it.
 pub fn expand_appearance(spec: &PathSpec) -> Vec<PathSpec> {
-    if !has_appearance(spec) {
-        return vec![spec.clone()];
+    let baked = if crate::effects::roughen_of(spec).is_some() { crate::corners::bake_corners(spec).into_owned() } else { spec.clone() };
+    if !has_appearance(&baked) {
+        return vec![baked];
     }
-    parts(spec)
+    parts(&crate::effects::without_shadow(&baked))
         .into_iter()
         .filter(|(p, _)| p.fill.is_some() || p.stroke.is_some())
         .map(|(p, own)| if own { p } else { PathSpec { id: None, symbol: None, ..p } })
         .collect()
+}
+
+/// Whether Expand Appearance changes the shape (a stack or a roughen).
+pub fn can_expand(spec: &PathSpec) -> bool {
+    has_appearance(spec) || crate::effects::roughen_of(spec).is_some()
+}
+
+/// Whether Expand Appearance drops the shape's drop shadow (it has a stack).
+pub fn expand_drops_shadow(spec: &PathSpec) -> bool {
+    has_appearance(spec) && crate::effects::shadow_of(spec).is_some()
 }

@@ -41,6 +41,14 @@ fn inside(p: Pt, contours: &[Vec<Pt>], rule: FillRule) -> bool {
 /// Does `spec` cover `p`? Inside a visible fill (closed subpaths, by the
 /// rule), or within half the stroke width plus `slack` of any outline.
 pub fn spec_hit(spec: &PathSpec, p: Pt, slack: f64) -> bool {
+    // A width-profile stroke hits by its width (v0.248.0); the drop shadow
+    // never hits.
+    if onepaint_stroke::appearance::paints_of(spec)
+        .iter()
+        .any(|part| crate::widths::has_widths(part.stroke.as_ref()) && crate::widths::width_stroke_hit(part, p, slack))
+    {
+        return true;
+    }
     let polys: Vec<(bool, Vec<Pt>)> =
         onepaint_stroke::corners::geometry_of(spec).iter().map(|s| (s.closed, flatten_subpath(s, 2.0))).collect();
     let has_fill = onepaint_stroke::appearance::all_fills(spec).iter().any(|f| f.opacity > 0.0);
@@ -51,7 +59,12 @@ pub fn spec_hit(spec: &PathSpec, p: Pt, slack: f64) -> bool {
         }
     }
     // The widest stroke the shape draws, its appearance stack's included.
-    let reach = onepaint_stroke::appearance::all_strokes(spec).iter().map(|s| s.size / 2.0).fold(0.0, f64::max) + slack;
+    let reach = onepaint_stroke::appearance::all_strokes(spec)
+        .iter()
+        .filter(|s| !crate::widths::has_widths(Some(s)))
+        .map(|s| s.size / 2.0)
+        .fold(0.0, f64::max)
+        + slack;
     for (closed, q) in &polys {
         if q.len() == 1 && (p[0] - q[0][0]).hypot(p[1] - q[0][1]) <= reach {
             return true;

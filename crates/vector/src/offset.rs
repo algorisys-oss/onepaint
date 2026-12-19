@@ -270,18 +270,24 @@ pub fn outline_stroke_specs(spec: &PathSpec) -> Vec<PathSpec> {
     } else {
         (LineCap::Round, LineJoin::Round, 4.0)
     };
-    let band = sweep(&lines, s.size / 2.0, cap, join, limit);
-    let subpaths = multi_poly_to_subpaths(&solid(band));
+    // A width profile outlines its real union (v0.248.0).
+    let subpaths = if crate::widths::has_widths(Some(s)) {
+        crate::widths::width_subpaths(&crate::widths::width_outline(spec))
+    } else {
+        multi_poly_to_subpaths(&solid(sweep(&lines, s.size / 2.0, cap, join, limit)))
+    };
     if subpaths.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     if spec.fill.is_some() {
-        out.push(PathSpec { stroke: None, symbol: None, ..spec.clone() });
+        // The kept fill is the outline as drawn (corners and roughen made real).
+        out.push(PathSpec { stroke: None, symbol: None, ..onepaint_stroke::corners::bake_corners(spec).into_owned() });
     }
     out.push(PathSpec {
         subpaths,
         fill: Some(PathFill { color: s.color, opacity: s.opacity, ..Default::default() }),
+        fill_rule: crate::widths::has_widths(Some(s)).then_some(onepaint_stroke::bezier::FillRule::Nonzero),
         ..Default::default()
     });
     out

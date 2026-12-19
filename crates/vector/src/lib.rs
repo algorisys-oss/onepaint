@@ -10,11 +10,13 @@ pub mod pathfinder;
 pub mod refit;
 pub mod render;
 pub mod select;
+pub mod shadow;
 pub mod snap;
 pub mod style;
 pub mod svg_export;
 pub mod svg_import;
 pub mod symbols;
 pub mod tree;
+pub mod widths;
 
 pub use onepaint_stroke::bezier::{PathSpec, Pt};

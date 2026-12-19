@@ -365,9 +365,20 @@ impl Writer {
 
     /// One shape's fill and stroke ops.
     fn spec(&mut self, s: &PathSpec, m: &Affine, page: (f64, f64)) -> String {
+        // A drop shadow goes first as a sharp offset copy: PDF has no blur
+        // (v0.251.0).
+        if onepaint_stroke::effects::has_shadow_entry(s) {
+            let under = onepaint_stroke::effects::shadow_copy(s).map(|c| self.spec(&c, m, page)).unwrap_or_default();
+            return under + &self.spec(&onepaint_stroke::effects::without_shadow(s), m, page);
+        }
         // An appearance stack writes each paint in turn (v0.250.0).
         if onepaint_stroke::appearance::has_appearance(s) {
             return onepaint_stroke::appearance::paints_of(s).iter().map(|p| self.spec(p, m, page)).collect();
+        }
+        // A width profile goes out as its filled outline (v0.248.0).
+        if let Some(band) = onepaint_vector::widths::width_stroke_as_fill(s) {
+            let under = if s.fill.is_some() { self.spec(&PathSpec { stroke: None, ..s.clone() }, m, page) } else { String::new() };
+            return under + &self.spec(&band, m, page);
         }
         let mut out = String::new();
         let scale = (m.a * m.d - m.b * m.c).abs().sqrt();

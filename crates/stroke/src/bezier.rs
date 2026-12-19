@@ -141,8 +141,24 @@ pub struct PathStroke {
     /// Plain strokes: dash and gap lengths in px.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dash: Option<Vec<f64>>,
+    /// Plain strokes: a width profile (happypaint v0.248.0); see
+    /// `crate::width_profile`. Points that don't read are dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_widths")]
+    pub widths: Option<Vec<WidthPoint>>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// A width point: `t` along the subpath (0..1 of its length), `w` × size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WidthPoint {
+    pub t: f64,
+    pub w: f64,
+}
+
+fn lenient_widths<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<WidthPoint>>, D::Error> {
+    let v = Option::<Vec<serde_json::Value>>::deserialize(d).unwrap_or_default();
+    Ok(v.map(|list| list.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect()))
 }
 
 impl PathStroke {
@@ -295,6 +311,10 @@ pub struct PathSpec {
     /// Entries that don't read are dropped.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_appearance")]
     pub appearance: Option<Vec<AppearanceEntry>>,
+    /// Live effects (happypaint v0.251.0); see `crate::effects`. Effects
+    /// that don't read are dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_effects")]
+    pub effects: Option<Vec<crate::effects::ShapeEffect>>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -316,6 +336,11 @@ pub enum AppearanceEntry {
     },
     /// Where the shape's own fill, then stroke, are drawn.
     Base,
+}
+
+fn lenient_effects<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<crate::effects::ShapeEffect>>, D::Error> {
+    let v = Option::<Vec<serde_json::Value>>::deserialize(d).unwrap_or_default();
+    Ok(v.map(|list| list.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect()))
 }
 
 fn lenient_appearance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<AppearanceEntry>>, D::Error> {
@@ -565,7 +590,7 @@ pub fn insert_anchor_at(sub: &mut Subpath, seg: usize, t: f64) {
 pub fn bounds(specs: &[PathSpec]) -> Option<[f64; 4]> {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for s in specs {
-        let pad = s.stroke.as_ref().map_or(0.0, |st| st.size / 2.0);
+        let pad = s.stroke.as_ref().map_or(0.0, |st| st.size / 2.0 * crate::width_profile::max_width_mul(Some(st)));
         for sub in crate::corners::geometry_of(s).iter() {
             for p in flatten_subpath(sub, 4.0) {
                 (x0, y0, x1, y1) = (x0.min(p[0] - pad), y0.min(p[1] - pad), x1.max(p[0] + pad), y1.max(p[1] + pad));
@@ -638,6 +663,7 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
         fill,
         symbol,
         appearance,
+        effects: spec.effects.as_ref().map(|l| crate::effects::affine_effects(l, m)),
         ..spec.clone()
     }
 }

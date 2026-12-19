@@ -219,7 +219,9 @@ pub fn multi_poly_to_subpaths(mp: &MultiPoly) -> Vec<Subpath> {
 
 /// A donor's style on new geometry: no id, no symbol link, even-odd.
 pub fn styled(donor: &PathSpec, subpaths: Vec<Subpath>) -> PathSpec {
-    PathSpec { subpaths, symbol: None, id: None, fill_rule: None, ..donor.clone() }
+    // The result is a real outline: the donor's roughen is not applied again
+    // (its drop shadow stays).
+    PathSpec { subpaths, symbol: None, id: None, fill_rule: None, ..onepaint_stroke::effects::without_roughen(donor) }
 }
 
 fn solid(mp: MultiPoly) -> MultiPoly {

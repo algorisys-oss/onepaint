@@ -350,22 +350,34 @@ pub fn live_subpath(sp: &Subpath) -> Cow<'_, Subpath> {
     }
 }
 
-/// The outline as drawn: the subpaths with every live corner rounded.
-/// Borrowed when there are none (most shapes), so this costs one scan.
+/// The outline as drawn: the subpaths with every live corner rounded, then
+/// any Roughen (v0.251.0) applied. Borrowed when there is neither (most
+/// shapes), so this costs one scan.
 pub fn geometry_of(spec: &PathSpec) -> Cow<'_, [Subpath]> {
+    let rough = crate::effects::roughen_of(spec);
     if !has_live_corners(spec) {
-        return Cow::Borrowed(&spec.subpaths);
+        return match rough {
+            None => Cow::Borrowed(&spec.subpaths),
+            Some(r) => Cow::Owned(crate::effects::roughen_subpaths(&spec.subpaths, &r)),
+        };
     }
-    Cow::Owned(spec.subpaths.iter().map(|s| live_subpath(s).into_owned()).collect())
+    let rounded: Vec<Subpath> = spec.subpaths.iter().map(|s| live_subpath(s).into_owned()).collect();
+    Cow::Owned(match rough {
+        None => rounded,
+        Some(r) => crate::effects::roughen_subpaths(&rounded, &r),
+    })
 }
 
-/// The shape with its live corners made real points (no radii left), for
-/// operations that rebuild the outline. Borrowed when it has none.
+/// The shape with its live corners and any Roughen made real points (no
+/// radii and no roughen left, so nothing is applied twice), for operations
+/// that rebuild the outline. Borrowed when it has neither.
 pub fn bake_corners(spec: &PathSpec) -> Cow<'_, PathSpec> {
-    if !has_live_corners(spec) {
+    let rough = crate::effects::roughen_of(spec).is_some();
+    if !has_live_corners(spec) && !rough {
         return Cow::Borrowed(spec);
     }
-    Cow::Owned(PathSpec { subpaths: geometry_of(spec).into_owned(), ..spec.clone() })
+    let base = if rough { crate::effects::without_roughen(spec) } else { spec.clone() };
+    Cow::Owned(PathSpec { subpaths: geometry_of(spec).into_owned(), ..base })
 }
 
 /// A copy of an anchor without its radius.

@@ -171,6 +171,7 @@ pub struct Defs {
     clips: usize,
     symbols: usize,
     masks: usize,
+    shadows: usize,
 }
 
 fn gradient_element(g: &Gradient, id: &str) -> String {
@@ -232,10 +233,45 @@ fn rule_name(s: &PathSpec) -> &'static str {
 /// One shape as a `<path/>` (empty when it has no geometry). Gradients go
 /// into `defs`; without one a gradient fill writes its solid colour.
 pub fn path_element(spec: &PathSpec, mut defs: Option<&mut Defs>) -> String {
+    use onepaint_stroke::effects::{has_shadow_entry, shadow_of, without_shadow};
+    // A drop shadow (v0.251.0): the shape in a group with an feDropShadow
+    // filter. Without `defs` to put the filter in, it is left out.
+    if has_shadow_entry(spec) {
+        let inner = path_element(&without_shadow(spec), defs.as_deref_mut());
+        let (Some(sh), Some(defs)) = (shadow_of(spec), defs) else { return inner };
+        let Some(b) = crate::render::spec_bounds(spec) else { return inner };
+        if inner.is_empty() {
+            return inner;
+        }
+        defs.shadows += 1;
+        let id = format!("shadow{}", defs.shadows);
+        let _ = write!(
+            defs.body,
+            r#"<filter id="{id}" filterUnits="userSpaceOnUse" x="{}" y="{}" width="{}" height="{}" color-interpolation-filters="sRGB"><feDropShadow dx="{}" dy="{}" stdDeviation="{}" flood-color="{}" flood-opacity="{}"/></filter>"#,
+            num(b[0]),
+            num(b[1]),
+            num(b[2]),
+            num(b[3]),
+            num(sh.dx),
+            num(sh.dy),
+            num(sh.blur.max(0.0) / 2.0),
+            hex_color(sh.color),
+            num(f64::from(sh.opacity)),
+        );
+        return format!(r#"<g filter="url(#{id})">{inner}</g>"#);
+    }
     // An appearance stack writes one element per paint in a group (v0.250.0).
     if onepaint_stroke::appearance::has_appearance(spec) {
         let parts: String = onepaint_stroke::appearance::paints_of(spec).iter().map(|p| path_element(p, defs.as_deref_mut())).collect();
         return if parts.is_empty() { parts } else { format!("<g>{parts}</g>") };
+    }
+    // A width profile (v0.248.0) goes out as its outline, filled: SVG strokes
+    // are one width.
+    if crate::widths::has_widths(spec.stroke.as_ref()) {
+        let under =
+            if spec.fill.is_some() { path_element(&PathSpec { stroke: None, ..spec.clone() }, defs.as_deref_mut()) } else { String::new() };
+        let band = crate::widths::width_stroke_as_fill(spec).map(|b| path_element(&b, None)).unwrap_or_default();
+        return under + &band;
     }
     let geometry = onepaint_stroke::corners::geometry_of(spec);
     let d = subpaths_to_svg_d(&geometry, 2);

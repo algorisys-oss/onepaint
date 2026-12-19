@@ -81,10 +81,25 @@ happypaint look the same in onepaint:
    `crates/stroke/src/appearance.rs` has `paints_of` and the helpers. It is
    read by the renderer, bounds, hit-test, `affine`, SVG (`<g>`), PDF and
    Outline Stroke. Tests: `crates/vector/tests/appearance.rs` (12).
-3. Width profiles render (`widthRings` filled nonzero, union for export).
-   `stroke-width.ts`, 559 lines, 14 tests.
-4. Live effects render: roughen (mulberry32, cached) and drop shadow.
-   `effects.ts`, 207 lines, 19 tests.
+3. [x] Width profiles render. `PathStroke.widths` is typed (`WidthPoint`).
+   `stroke::width_profile` holds the maths and `vector::widths` the
+   geometry: rings filled nonzero on the canvas, a real union for Outline
+   Stroke, SVG and PDF, hit-testing, and the edit helpers for the Width tool.
+   A golden from happypaint's `widthRings` matches vertex for vertex.
+   Tests: `crates/vector/tests/widths.rs` (14) and `effects_render.rs`.
+4. [x] Live effects render. `PathSpec.effects` is typed (`ShapeEffect`).
+   `stroke::effects` handles Roughen: mulberry32, applied in
+   `geometry_of` after live corners, and baked by `bake_corners`. The edge
+   matches happypaint's goldens bit for bit. `vector::shadow` draws the drop
+   shadow: every paint offscreen, coverage blurred with three box passes
+   (≈ Gaussian σ = blur/2), tinted, and composited under the shape inside
+   its clip. Bounds cover the shadow (offset + 1.5·blur + 1). SVG writes
+   `feDropShadow`; PDF writes a sharp offset copy, as happypaint does.
+   Pathfinder results drop the donor's roughen. Tests:
+   `crates/stroke/tests/effects.rs` (11) and
+   `crates/vector/tests/effects_render.rs` (5).
+   Divergence: the blur is three box passes, not canvas's exact Gaussian
+   (within a few % of it).
 
 Then the editing tools and UI:
 
