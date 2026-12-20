@@ -56,6 +56,7 @@ pub(crate) fn command_label(cmd: &Command) -> String {
         Command::SetPathObjects { .. } => "Edit shapes",
         Command::SetSymbolLibrary { .. } => "Symbols",
         Command::SetGlobalSwatches { .. } => "Swatches",
+        Command::TraceToLayer { .. } => "Image Trace",
         Command::ImportVectorLayer { .. } => "Import SVG",
         Command::CreateOutlines { .. } => "Create outlines",
         Command::SetArtboards { .. } => "Artboards",

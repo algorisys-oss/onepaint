@@ -154,7 +154,20 @@ Then the editing tools and UI:
    (Alt+drag duplicate, Alt on handles, point editing, Cut, Width, Shape
    Builder), as happypaint's Alt-pick test leaves them alone. Tests: two UI
    tests (each fails without the Alt fix).
-11. Image Trace (v0.249.0).
+11. [x] Image Trace (v0.249.0). `crates/vector/src/image_trace.rs` ports
+   `image-trace.ts` with glyph-trace's `fitLoop` and `tracedToSubpaths`
+   (downsample, median-cut palette and 15-bit lookup, stacked masks,
+   marching squares, [1 2 1] smoothing, cubic fit); the colour layers trace
+   in parallel (2048² six colours: about 0.2 s on two threads, happypaint
+   measured 1.8 s). `Session::layer_straight_srgb8` and
+   `Command::TraceToLayer` (a new vector layer "… (traced)" above the
+   source, one undo step). Layer ▸ Image Trace… opens a dialog with a
+   preview traced on a background thread (640² working size), Show
+   original, Colour / Black and white, Colours, Threshold, Ignore white,
+   Fit, Corners, Noise; the options are remembered in settings. Also: the
+   toast no longer takes clicks (happypaint's `.notice` has
+   `pointer-events: none`). Tests: `crates/vector/tests/image_trace.rs`
+   (14), `crates/engine/tests/image_trace.rs` (2), one UI test.
 12. Appearance and Effects panels (v0.250–v0.251).
 13. Units (mm, pt) and Transform Each (v0.252.0).
 

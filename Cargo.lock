@@ -3243,6 +3243,7 @@ name = "onepaint-vector"
 version = "0.1.2"
 dependencies = [
  "i_overlay",
+ "onepaint-color",
  "onepaint-filters",
  "onepaint-stroke",
  "rayon",

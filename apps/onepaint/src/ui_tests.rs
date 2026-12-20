@@ -2363,3 +2363,66 @@ fn alt_drag_on_a_shape_duplicates_it_rather_than_picking_a_colour() {
     assert_eq!(h.state().session.paths(&id).len(), 2, "Alt+drag copies the shape");
     assert_eq!(h.state().session.color(), colour, "the eyedropper left it alone");
 }
+
+#[test]
+fn image_trace_previews_and_places_shapes_on_a_new_layer() {
+    use onepaint_engine::vector::image_trace::TraceMode;
+    let mut h = harness();
+    h.run();
+    let toast = |h: &Harness<'_, App>| h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    // An empty paint layer: nothing to trace.
+    crate::trace_ui::open(h.state_mut(), 0.0);
+    assert!(h.state().trace.is_none());
+    assert!(toast(&h).contains("empty"), "{}", toast(&h));
+    // A black square on it.
+    {
+        let s = &mut h.state_mut().session;
+        s.execute(Command::SetColor { rgba: onepaint_color::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } }).unwrap();
+        let c = vec![[200.0, 150.0], [400.0, 150.0], [400.0, 350.0], [200.0, 350.0]];
+        s.execute(Command::SelectShape { contours: vec![c], mode: onepaint_selection::Mode::Replace, antialias: false }).unwrap();
+        s.execute(Command::FillSelection).unwrap();
+        s.execute(Command::Deselect).unwrap();
+    }
+    let source = h.state().session.active().to_string();
+    let n = h.state().session.history_len();
+    let layers = h.state().session.doc().layer_ids().len();
+    crate::trace_ui::open(h.state_mut(), 0.0);
+    assert!(h.state().trace.is_some());
+    if let Some(d) = h.state_mut().trace.as_mut() {
+        d.opts.mode = TraceMode::Bw;
+    }
+    // Wait for the preview (a background thread).
+    let wait = |h: &mut Harness<'_, App>, done: &dyn Fn(&App) -> bool| {
+        for _ in 0..500 {
+            h.step();
+            if done(h.state()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let st = h.state().trace.as_ref().map(|d| (d.stats, d.busy(), d.tracing, d.opts));
+        panic!("timed out: {st:?} toast {:?}", h.state().toast);
+    };
+    wait(&mut h, &|a| a.trace.as_ref().is_some_and(|d| d.stats.is_some() && !d.busy()));
+    let (shapes, _) = h.state().trace.as_ref().and_then(|d| d.stats).unwrap_or_default();
+    assert_eq!(shapes, 1, "one black shape in the preview");
+    assert_eq!(h.state().session.history_len(), n, "a preview changes nothing");
+
+    // The preview's frame settles the dialog's layout.
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Trace").click();
+    wait(&mut h, &|a| a.trace.is_none());
+    let s = &h.state().session;
+    let t = s.active().to_string();
+    assert_ne!(t, source);
+    assert!(s.doc().layer(&t).is_some_and(|l| l.name.ends_with("(traced)")));
+    assert_eq!(s.paths(&t).len(), 1);
+    assert_eq!(s.doc().layer_ids().len(), layers + 1);
+    assert_eq!(s.history_len(), n + 1, "one step");
+    assert_eq!(h.state().settings.image_trace.mode, TraceMode::Bw, "the options are remembered");
+    // A vector layer can't be traced.
+    crate::trace_ui::open(h.state_mut(), 0.0);
+    assert!(h.state().trace.is_none());
+}

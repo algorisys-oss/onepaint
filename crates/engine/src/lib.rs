@@ -43,6 +43,7 @@ mod styles_ops;
 mod svg_ops;
 mod text_ops;
 pub mod text_path_ops;
+mod trace_ops;
 mod track_ops;
 pub mod transform;
 pub mod transform_numeric;
@@ -1723,6 +1724,7 @@ impl Session {
                 self.set_symbol_library(symbols);
                 Ok(())
             }
+            Command::TraceToLayer { source, specs } => self.trace_to_layer(&source, specs),
             Command::SetGlobalSwatches { swatches } => {
                 self.set_global_swatches(swatches);
                 Ok(())

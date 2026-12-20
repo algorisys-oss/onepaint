@@ -6,6 +6,7 @@ pub mod compound;
 pub mod cut;
 pub mod edit;
 pub mod gradient;
+pub mod image_trace;
 pub mod join;
 pub mod offset;
 pub mod pathfinder;

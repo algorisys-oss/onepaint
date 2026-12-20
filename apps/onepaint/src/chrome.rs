@@ -335,8 +335,10 @@ fn toast(app: &mut App, ctx: &egui::Context, screen: egui::Rect) {
         return;
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    // A notice: it never takes the clicks meant for what is under it.
     Area::new(Id::new("toast"))
         .order(Order::Tooltip)
+        .interactable(false)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(pos2(screen.center().x, screen.bottom() - crate::status_bar::HEIGHT - 16.0))
         .show(ctx, |ui| {

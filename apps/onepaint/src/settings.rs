@@ -89,6 +89,8 @@ pub struct Settings {
     pub simplify_precision: f64,
     /// Round Corners' radius, px (`happypaint:round-radius`).
     pub round_radius: f64,
+    /// Image Trace's last options (`happypaint:image-trace`).
+    pub image_trace: onepaint_engine::vector::image_trace::TraceOptions,
     /// Smart guides: vector shapes snap to each other
     /// (`happypaint-smart-guides`).
     pub smart_guides: bool,
@@ -147,6 +149,7 @@ impl Default for Settings {
             offset_distance: 10.0,
             simplify_precision: crate::vops::Amount::Simplify.default_value(),
             round_radius: crate::vops::Amount::Round.default_value(),
+            image_trace: Default::default(),
             smart_guides: true,
             artboard_move_art: true,
             brush_recent: Default::default(),

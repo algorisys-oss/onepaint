@@ -181,6 +181,12 @@ pub enum Command {
     SetSymbolLibrary {
         symbols: Vec<onepaint_vector::symbols::SymbolDef>,
     },
+    /// Image Trace (happypaint v0.249.0 `placeTrace`): traced shapes on a new
+    /// vector layer "<name> (traced)" just above `source`; one undo step.
+    TraceToLayer {
+        source: NodeId,
+        specs: Vec<onepaint_stroke::bezier::PathSpec>,
+    },
     /// Replace the drawing's global swatches (`setGlobalSwatches`, happypaint
     /// v0.245.0); one undo step. Batch it with SetPathObjects to recolour
     /// the linked shapes.

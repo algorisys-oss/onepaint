@@ -37,7 +37,7 @@ cmds! {
     CanvasSize, ImageSize, MergeVisible, Flatten,
     NewLayer, NewVectorLayer, NewGroup, Duplicate, Delete, Group, Ungroup, MergeDown, Clip, AlphaLock, Lock, LayerStyle,
     AddMask, MaskFromSelection, InvertMask, DeleteMask, ApplyMask,
-    FillSolid, FillGradient, FillPattern, ConvertToPaint, CreateOutlines,
+    FillSolid, FillGradient, FillPattern, ConvertToPaint, CreateOutlines, ImageTrace,
     SelectAll, Deselect, InvertSelection, Expand, Contract, Smooth,
     SmartFilters, FocusLines, SpeedLines,
     Shortcuts, Guide, Manual, About, CommandPalette, Licence, CheckUpdates,
@@ -295,6 +295,9 @@ pub fn build(app: &App) -> Vec<Menu> {
     }
     if layer.is_some_and(|l| l.extra.contains_key("texts")) {
         layer_menu.push(Item(item(Cmd::CreateOutlines, "Create outlines").shortcut("Ctrl+Shift+O")));
+    }
+    if app.session.is_traceable_layer(app.session.active()) {
+        layer_menu.extend([Sep, row(Cmd::ImageTrace, &crate::gating::label(app, Feature::VectorLayers, "Image Trace…"))]);
     }
     let select = vec![
         Item(item(Cmd::SelectAll, "All").shortcut("Ctrl+A")),
@@ -641,6 +644,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
             exec(app, if text { Command::RasterizeText { id: active } } else { Command::RasterizePath { id: active } });
         }
         Cmd::CreateOutlines => crate::text_shapes::create_outlines(app, &active, None, now),
+        Cmd::ImageTrace => crate::trace_ui::open(app, now),
         Cmd::SelectAll => exec(app, Command::SelectAll),
         Cmd::Deselect => {
             app.canvas.cancel_poly();
