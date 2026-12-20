@@ -3,11 +3,13 @@
 //! renderer, Pathfinder, offsets and the curve refit. No egui, no wgpu.
 
 pub mod compound;
+pub mod cut;
 pub mod edit;
 pub mod gradient;
 pub mod join;
 pub mod offset;
 pub mod pathfinder;
+pub mod points;
 pub mod refit;
 pub mod render;
 pub mod select;

@@ -72,6 +72,7 @@ mod track_grid;
 mod ui_tests;
 mod update;
 mod update_ui;
+mod vcut;
 mod vector_io;
 mod vector_rows;
 mod vops;
@@ -1651,6 +1652,9 @@ impl App {
                 }
             } else if on(Action::VectorJoin) {
                 self.notify("Select open paths with Select Shape (A) to join them", now);
+            }
+            if on(Action::VectorCut) {
+                vcut::toggle(self, now);
             }
             if on(Action::CreateOutlines) {
                 text_shapes::create_outlines_here(self, now);

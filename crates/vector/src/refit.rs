@@ -179,7 +179,11 @@ pub fn refit_closed_ring(points: &[Pt]) -> Vec<PathAnchor> {
     if corners.is_empty() {
         return smooth_anchors(&thin_closed(points), true);
     }
-    let mut anchors = Vec::new();
+    // Walk corner to corner. A run with no turn is a straight edge (two
+    // corners, no handles); a curved run is fitted by least squares
+    // (`fit_cubics`, happypaint v0.243.0) from tangents matching the arc at
+    // both ends. The old chord-handle fit sagged a knifed circle 2.7 px.
+    let mut runs: Vec<(Vec<PathAnchor>, Option<Pt>)> = Vec::new();
     for (c, &start) in corners.iter().enumerate() {
         let end = corners[(c + 1) % corners.len()];
         let mut run = Vec::new();
@@ -191,20 +195,65 @@ pub fn refit_closed_ring(points: &[Pt]) -> Vec<PathAnchor> {
             }
             i += 1;
         }
-        let mut ra = smooth_anchors(&thin_run(&run), false);
-        let k = ra.len() - 1;
-        ra[0].kind = AnchorKind::Corner;
-        (ra[0].in_x, ra[0].in_y) = (None, None);
-        ra[k].kind = AnchorKind::Corner;
-        (ra[k].out_x, ra[k].out_y) = (None, None);
-        if ra.len() == 2 {
-            (ra[0].out_x, ra[0].out_y) = (None, None);
-            (ra[1].in_x, ra[1].in_y) = (None, None);
+        runs.push(fit_run(&run));
+    }
+    let mut anchors = Vec::new();
+    for c in 0..runs.len() {
+        let prev_in = runs[(c + runs.len() - 1) % runs.len()].1;
+        let (run, _) = &mut runs[c];
+        if let Some(h) = prev_in {
+            (run[0].in_x, run[0].in_y) = (Some(h[0]), Some(h[1]));
         }
-        ra.pop();
-        anchors.extend(ra);
+        anchors.extend_from_slice(run);
     }
     anchors
+}
+
+/// How far a refitted curve may stray from the flattened ring, px.
+const REFIT_TOL: f64 = 0.2;
+
+/// The unit tangent at `p0` of the smooth curve that p0 → p1 → p2 samples:
+/// the first chord turned back by half the turn at p1.
+fn end_tangent(p0: Pt, p1: Pt, p2: Pt) -> Pt {
+    let (a, b) = (sub(p1, p0), sub(p2, p1));
+    let la = len(a);
+    if la < 1e-12 {
+        return [0.0, 0.0];
+    }
+    let phi = if len(b) < 1e-12 { 0.0 } else { (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]) };
+    let (s, c) = (-phi / 2.0).sin_cos();
+    [(a[0] * c - a[1] * s) / la, (a[0] * s + a[1] * c) / la]
+}
+
+/// One corner-to-corner run as anchors: the first (a corner, out-handle
+/// only) and the interior ones, without the closing corner; plus the
+/// in-handle the closing corner takes (`None` for a straight edge).
+fn fit_run(run: &[Pt]) -> (Vec<PathAnchor>, Option<Pt>) {
+    let m = run.len();
+    if m < 3 || thin_run(run).len() == 2 {
+        return (vec![PathAnchor::corner(run[0][0], run[0][1])], None);
+    }
+    let t1 = end_tangent(run[0], run[1], run[2]);
+    let t2 = end_tangent(run[m - 1], run[m - 2], run[m - 3]);
+    let cubics = crate::simplify::fit_cubics(run, REFIT_TOL, Some(t1), Some(t2), None);
+    let mut anchors = Vec::with_capacity(cubics.len());
+    for (k, c) in cubics.iter().enumerate() {
+        let mut a = PathAnchor {
+            x: c[0][0],
+            y: c[0][1],
+            kind: if k == 0 { AnchorKind::Corner } else { AnchorKind::Smooth },
+            out_x: Some(c[1][0] - c[0][0]),
+            out_y: Some(c[1][1] - c[0][1]),
+            ..Default::default()
+        };
+        if k > 0 {
+            let q2 = cubics[k - 1][2];
+            (a.in_x, a.in_y) = (Some(q2[0] - c[0][0]), Some(q2[1] - c[0][1]));
+        }
+        anchors.push(a);
+    }
+    let end_in = cubics.last().map(|l| [l[2][0] - l[3][0], l[2][1] - l[3][1]]);
+    (anchors, end_in)
 }
 
 #[cfg(test)]

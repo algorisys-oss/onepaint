@@ -546,7 +546,27 @@ pub fn closest_segment(sub: &Subpath, p: Pt, tol: f64) -> Option<(usize, f64, f6
             }
         }
     }
-    best.filter(|b| b.2 <= tol)
+    let (seg, bt, bd) = best.filter(|b| b.2 <= tol)?;
+    // Refine inside the best sample's cell (golden section): the samples
+    // alone put an inserted point up to 1/48 of a segment off (v0.243.0).
+    let c = segment_controls(&a[seg], &a[(seg + 1) % n]);
+    let dist_at = |t: f64| dist(cubic_at(&c, t), p);
+    let g = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut lo, mut hi) = ((bt - 1.0 / 24.0).max(0.0), (bt + 1.0 / 24.0).min(1.0));
+    for _ in 0..30 {
+        if hi - lo <= 1e-9 {
+            break;
+        }
+        let (x, y) = (hi - g * (hi - lo), lo + g * (hi - lo));
+        if dist_at(x) < dist_at(y) {
+            hi = y;
+        } else {
+            lo = x;
+        }
+    }
+    let t = (lo + hi) / 2.0;
+    let d = dist_at(t);
+    Some(if d < bd { (seg, t, d) } else { (seg, bt, bd) })
 }
 
 /// Insert an anchor on segment `seg` at `t`, keeping the curve (de Casteljau).
@@ -559,8 +579,10 @@ pub fn insert_anchor_at(sub: &mut Subpath, seg: usize, t: f64) {
     let (a, b) = (sub.anchors[ia], sub.anchors[ib]);
     let lerp = |p: Pt, q: Pt| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
     let na = if !segment_is_curved(&a, &b) {
-        let m = lerp([a.x, a.y], [b.x, b.y]);
-        PathAnchor::corner(m[0], m[1])
+        // `t` is a parameter of the segment's cubic, whose handles sit on
+        // the ends, so it lies 3t² − 2t³ of the way along (v0.243.0).
+        let u = t * t * (3.0 - 2.0 * t);
+        PathAnchor::corner(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u)
     } else {
         let c = segment_controls(&a, &b);
         let (a1, b1, c1) = (lerp(c[0], c[1]), lerp(c[1], c[2]), lerp(c[2], c[3]));

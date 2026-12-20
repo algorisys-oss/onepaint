@@ -111,8 +111,16 @@ Then the editing tools and UI:
    Round Corners… (amounts remembered in settings) and Join, Ctrl+Alt+J.
    Tests: `crates/vector/tests/{simplify,join}.rs` (13 + 9), star in
    `crates/stroke/tests/shape.rs` (4), two app UI tests.
-6. Cut mode (Scissors and Knife), point selection, Average, and Join on end
-   points (v0.243.0).
+6. [x] Cut mode (Scissors and Knife), point selection, Average, and Join on
+   end points (v0.243.0). `crates/vector/src/cut.rs` (locate, Scissors,
+   Knife band subtract, RDP thin) and `points.rs` (box, toggle, move,
+   delete, average, join ends); app `vcut.rs` (C toggles, Cut chip, one undo
+   step per cut, Average… menu, Delete and Ctrl+Alt+J on picked points),
+   `vselect.rs` (AnchorBox, several points move together). The three fixes
+   came too: `closest_segment` golden-section refine, Alt+click on a
+   straight side lands under the pointer (3t² − 2t³), and the refit fits
+   corner-to-corner runs with `fit_cubics` (a knifed circle no longer sags).
+   Tests: `crates/vector/tests/{cut,points}.rs` (18 + 9), two UI tests.
 7. Pencil (v0.244.0).
 8. Global swatches UI (v0.245.0).
 9. Recolour Artwork (v0.246.0).

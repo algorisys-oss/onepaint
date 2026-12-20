@@ -14,8 +14,9 @@ pushed):
 Files from happypaint v0.252 now open, render, export and re-save with every
 new vector field. Released as v0.1.2 on 2026-12-20.
 2026-12-20 (user: "continue"): D5 done (Star, Simplify, Round Corners,
-Join; see the delta file). Next: D6 Cut mode (happypaint d6b76676), then
-D7 Pencil (17214f9d, reuses `simplify::fit_cubics`). Remaining: section D items 6–13 (the editing tools and their UI:
+Join; see the delta file; 45f7f85) and D6 (Cut mode, points; see the
+delta file). Next: D7 Pencil (happypaint 17214f9d, reuses
+`simplify::fit_cubics`). Remaining: section D items 7–13 (the editing tools and their UI:
 Star/Simplify/Round Corners/Join, Cut mode, Pencil, swatches, Recolour, the
 Width tool, Image Trace, the Appearance/Effects panels, units and Transform
 Each). The engine helpers already exist for Round Corners

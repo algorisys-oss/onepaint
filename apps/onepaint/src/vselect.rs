@@ -9,6 +9,7 @@
 
 use crate::App;
 use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
+use onepaint_engine::vector::points::{self, AnchorRef};
 use onepaint_engine::vector::{edit, select, style, tree};
 use onepaint_engine::{Command, Session, Tool};
 use onepaint_stroke::bezier::{Affine, PathSpec, affine, flatten_subpath};
@@ -77,6 +78,11 @@ pub struct VectorState {
     pub sel: Vec<usize>,
     /// Editing the one selected shape's points.
     pub nodes: bool,
+    /// The points picked while editing points (happypaint v0.243.0):
+    /// click, Shift+click or a box. Cleared when point editing ends.
+    pub anchors: Vec<AnchorRef>,
+    /// Cut mode (C): a click cuts an outline, a drag cuts shapes apart.
+    pub cutting: bool,
     last_click: Option<(f64, Pos2, usize)>,
     pub clip: Option<ShapeClip>,
     /// The shape clipboard was written after the pixel one.
@@ -130,6 +136,12 @@ impl VectorState {
         if self.sel.len() != 1 {
             self.nodes = false;
         }
+        if !self.nodes {
+            self.anchors.clear();
+        } else if let Some(spec) = self.sel.first().and_then(|&i| session.paths(session.active()).get(i).cloned()) {
+            // An undo can take picked points away.
+            self.anchors.retain(|r| spec.subpaths.get(r.sub).is_some_and(|s| r.anchor < s.anchors.len()));
+        }
         if self.aiming && !crate::vops::can_aim(self, session) {
             self.aiming = false;
         }
@@ -154,6 +166,8 @@ impl VectorState {
     pub fn clear(&mut self) {
         self.sel.clear();
         self.nodes = false;
+        self.anchors.clear();
+        self.cutting = false;
         self.layer = None;
         self.aiming = false;
         self.building = false;
@@ -210,6 +224,25 @@ pub enum VDrag {
         hit: select::NodeHit,
         index: usize,
         base: Vec<PathSpec>,
+        /// Several picked points moving together.
+        refs: Option<Vec<AnchorRef>>,
+        moved: bool,
+    },
+    /// A box dragged round points while editing them.
+    AnchorBox {
+        index: usize,
+        from: Pt,
+        to: Pt,
+        base: Vec<AnchorRef>,
+        shift: bool,
+        moved: bool,
+    },
+    /// Cut mode: a click is Scissors, a drag the Knife (Alt: straight).
+    Cut {
+        pts: Vec<Pt>,
+        down: Pos2,
+        far: bool,
+        straight: bool,
     },
     /// Aiming a gradient: one end follows the pointer, `fixed` stays.
     Aim {
@@ -299,6 +332,9 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     if editable && let Some(vd) = crate::vops::press(vs, session, &specs, d, p, m, r) {
         return vd;
     }
+    if vs.cutting {
+        return if editable { VDrag::Cut { pts: vec![d], down: p, far: false, straight: m.alt } } else { VDrag::Idle };
+    }
     // Point editing: the one selected shape's points and outline.
     if vs.nodes
         && editable
@@ -307,12 +343,19 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     {
         if let Some(hit) = select::node_at(spec, d, r) {
             let anchor = hit.target == select::NodeTarget::Anchor;
+            let me = AnchorRef { sub: hit.sub, anchor: hit.anchor };
             if m.command && anchor {
                 if let Some(next) = select::delete_node(spec, hit.sub, hit.anchor) {
                     let mut all = specs.clone();
                     all[index] = next;
                     commit(session, &id, all, false);
+                    vs.anchors.clear(); // the indexes moved
                 }
+                return VDrag::Idle;
+            }
+            // Shift+click adds or drops a point.
+            if anchor && m.shift {
+                vs.anchors = points::next_anchor_selection(&vs.anchors, &[me], true);
                 return VDrag::Idle;
             }
             if m.alt && anchor {
@@ -321,7 +364,17 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
                 commit(session, &id, all, false);
                 return VDrag::Idle;
             }
-            return VDrag::Node { hit, index, base: specs };
+            // A press on an unpicked point picks just it; dragging a
+            // picked one moves every picked point.
+            let mut refs = None;
+            if anchor {
+                if !vs.anchors.contains(&me) {
+                    vs.anchors = vec![me];
+                } else if vs.anchors.len() > 1 {
+                    refs = Some(vs.anchors.clone());
+                }
+            }
+            return VDrag::Node { hit, index, base: specs, refs, moved: false };
         }
         if m.alt
             && let Some(next) = select::insert_node(spec, d, r)
@@ -329,7 +382,13 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
             let mut all = specs.clone();
             all[index] = next;
             commit(session, &id, all, false);
+            vs.anchors.clear();
             return VDrag::Idle;
+        }
+        // Off every shape: a drag boxes points; a click ends point editing.
+        let pick = pickable(&specs, t.as_deref());
+        if select::hit_test(&pick, d, SLACK / scale).is_none() {
+            return VDrag::AnchorBox { index, from: d, to: d, base: vs.anchors.clone(), shift: m.shift, moved: false };
         }
     }
     // The selection's handles.
@@ -451,12 +510,51 @@ pub fn drag(
             *angle = a;
             commit(session, &id, map_selected(base, &vs.sel, &map), true);
         }
-        VDrag::Node { hit, index, base } => {
+        VDrag::Node { hit, index, base, refs, moved } => {
             let Some(spec) = base.get(*index) else { return };
+            *moved = true;
             let d = if m.shift { d } else { crate::vsnap::snap_point(vs, session, d, (true, true), &[*index]) };
             let mut all = base.clone();
-            all[*index] = select::drag_node(spec, *hit, d, m.shift, m.alt);
+            all[*index] = match refs {
+                // The grabbed point's move, applied to every picked one.
+                Some(refs) => {
+                    let Some(a0) = spec.subpaths.get(hit.sub).and_then(|s| s.anchors.get(hit.anchor)) else { return };
+                    let (mut dx, mut dy) = (d[0] - a0.x, d[1] - a0.y);
+                    if m.shift {
+                        [dx, dy] = onepaint_stroke::bezier::constrain_handle(dx, dy);
+                    }
+                    points::move_anchors(spec, refs, dx, dy)
+                }
+                None => select::drag_node(spec, *hit, d, m.shift, m.alt),
+            };
             commit(session, &id, all, true);
+        }
+        VDrag::AnchorBox { index, from, to, base, shift, moved } => {
+            *to = d;
+            if !*moved && (to[0] - from[0]).hypot(to[1] - from[1]) * vs.snap_scale > f64::from(DRAG_SLOP) {
+                *moved = true;
+            }
+            if *moved && let Some(spec) = session.paths(&id).get(*index) {
+                let inside = points::anchors_in_rect(spec, *from, *to);
+                vs.anchors = if *shift {
+                    let fresh: Vec<AnchorRef> = inside.into_iter().filter(|r| !base.contains(r)).collect();
+                    points::next_anchor_selection(base, &fresh, true)
+                } else {
+                    inside
+                };
+            }
+        }
+        VDrag::Cut { pts, down, far, straight } => {
+            if !*far && p.distance(*down) > 4.0 {
+                *far = true;
+            }
+            *straight |= m.alt;
+            // Half a screen pixel between kept points keeps the drag light.
+            if let Some(last) = pts.last()
+                && (d[0] - last[0]).hypot(d[1] - last[1]) * vs.snap_scale >= 0.5
+            {
+                pts.push(d);
+            }
         }
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
         VDrag::NewShape { start, base, live, has } => {
@@ -547,6 +645,22 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                 }
             }
         }
+        VDrag::Node { moved: false, refs: Some(_), hit, .. } => {
+            // A click on one of several picked points picks just it.
+            vs.anchors = vec![AnchorRef { sub: hit.sub, anchor: hit.anchor }];
+        }
+        VDrag::Node { moved: false, .. } => {}
+        VDrag::AnchorBox { moved: false, shift, .. } => {
+            // A click on nothing ends point editing, and drops the
+            // selection unless Shift is held.
+            vs.nodes = false;
+            vs.anchors.clear();
+            if !shift {
+                vs.sel.clear();
+            }
+        }
+        VDrag::AnchorBox { .. } => {}
+        VDrag::Cut { pts, far, straight, .. } => return crate::vcut::end_cut(vs, session, &pts, far, straight),
         VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
             let _ = session.execute(Command::SealHistory);
         }
@@ -782,8 +896,16 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
     }
     let sc = |m: Modifiers, k: egui::Key| ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(m, k)));
     let has = !app.canvas.vector.sel.is_empty();
-    if has && (sc(Modifiers::NONE, egui::Key::Delete) || sc(Modifiers::NONE, egui::Key::Backspace)) {
-        delete(app);
+    if app.canvas.vector.cutting && sc(Modifiers::NONE, egui::Key::Escape) {
+        app.canvas.vector.cutting = false;
+    }
+    let picked_points = app.canvas.vector.nodes && !app.canvas.vector.anchors.is_empty();
+    if (sc(Modifiers::NONE, egui::Key::Delete) || sc(Modifiers::NONE, egui::Key::Backspace)) && (has || picked_points) {
+        if picked_points {
+            crate::vcut::delete_points(app);
+        } else {
+            delete(app);
+        }
     }
     if app.canvas.vector.sel.len() == 1 && !app.canvas.vector.nodes && sc(Modifiers::NONE, egui::Key::Enter) {
         app.canvas.vector.nodes = true;
@@ -870,6 +992,27 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
             4.0,
         ));
     }
+    match vd {
+        VDrag::Cut { pts, far: true, straight, .. } => {
+            // The cut so far, in red (straight with Alt).
+            let line: Vec<Pos2> = match (straight, pts.first(), pts.last()) {
+                (true, Some(a), Some(b)) => vec![to(*a), to(*b)],
+                _ => pts.iter().map(|q| to(*q)).collect(),
+            };
+            painter.add(egui::Shape::line(line, Stroke::new(1.5, t.danger)));
+        }
+        VDrag::AnchorBox { from, to: end, moved: true, .. } => {
+            let r = egui::Rect::from_two_pos(to(*from), to(*end));
+            painter.rect_filled(r, 0.0, t.accent.gamma_multiply(0.08));
+            painter.add(egui::Shape::dashed_line(
+                &[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()],
+                line,
+                5.0,
+                4.0,
+            ));
+        }
+        _ => {}
+    }
     if let Some(iso) = vs.isolation.as_ref().filter(|_| vs.layer.as_deref() == Some(id.as_str())) {
         isolation_frame(painter, &t, iso, session, &specs, scale, &to);
     }
@@ -895,8 +1038,10 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
                 pts.push(f);
             }
             painter.add(egui::Shape::line(pts, line));
-            for a in &sub.anchors {
+            let si = spec.subpaths.iter().position(|s| std::ptr::eq(s, sub)).unwrap_or(0);
+            for (ai, a) in sub.anchors.iter().enumerate() {
                 let at = to([a.x, a.y]);
+                let on = vs.anchors.contains(&AnchorRef { sub: si, anchor: ai });
                 for (has, h) in [(a.has_in(), a.in_handle()), (a.has_out(), a.out_handle())] {
                     if has {
                         let tip = to([a.x + h[0], a.y + h[1]]);
@@ -905,13 +1050,10 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
                     }
                 }
                 let fill = if a.kind == onepaint_stroke::bezier::AnchorKind::Smooth { t.accent } else { Color32::WHITE };
-                painter.rect(
-                    egui::Rect::from_center_size(at, vec2(7.0, 7.0)),
-                    0.0,
-                    fill,
-                    Stroke::new(1.0, Color32::from_black_alpha(140)),
-                    egui::StrokeKind::Middle,
-                );
+                // Picked points are larger, ringed in the warning colour.
+                let (size, ring) =
+                    if on { (9.0, Stroke::new(2.0, t.warning)) } else { (7.0, Stroke::new(1.0, Color32::from_black_alpha(140))) };
+                painter.rect(egui::Rect::from_center_size(at, vec2(size, size)), 0.0, fill, ring, egui::StrokeKind::Middle);
             }
         }
         return;
@@ -941,7 +1083,8 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
     }
     let editable = session.is_editable_vector_layer(&id);
     painter.add(egui::Shape::line(rect_pts(b, &to).to_vec(), line));
-    if !editable {
+    // In Cut mode a press cuts rather than scales: no handles.
+    if !editable || vs.cutting {
         return;
     }
     let top = to(select::handle_point(b, select::Handle::N, 0.0));
@@ -1017,6 +1160,7 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     if !selecting {
         return None;
     }
+    crate::vcut::bar(app, ui);
     let has = !app.canvas.vector.sel.is_empty();
     if !has {
         return None;
@@ -1038,6 +1182,7 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     {
         app.canvas.vector.nodes = !app.canvas.vector.nodes;
     }
+    crate::vcut::average_menu(app, ui);
     let dirs = [edit::Arrange::Front, edit::Arrange::Forward, edit::Arrange::Backward, edit::Arrange::Back];
     let names = ["Bring to front", "Bring forward", "Send backward", "Send to back"];
     if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, "Arrange", &names, None) {

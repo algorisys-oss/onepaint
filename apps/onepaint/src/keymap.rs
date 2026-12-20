@@ -79,6 +79,7 @@ actions! {
     VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];
     VectorReleaseClip = "vector-release-clip", "Release clipping mask", Vectors, ["ctrl+alt+7"];
     VectorCompound = "vector-compound", "Make compound path", Vectors, ["ctrl+8"];
+    VectorCut = "vector-cut", "Cut paths (Scissors: click an outline · Knife: drag across shapes)", Vectors, ["c"];
     VectorJoin = "vector-join", "Join paths (close one, or join two)", Vectors, ["ctrl+alt+j"];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];

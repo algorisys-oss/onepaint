@@ -1930,3 +1930,125 @@ fn the_shape_tool_draws_a_star() {
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].subpaths[0].anchors.len(), 10);
 }
+
+/// happypaint v0.243.0: Cut mode. C turns it on; a click on an outline
+/// opens the path there, a drag across a closed shape cuts it in two.
+#[test]
+fn cut_mode_scissors_and_knife() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    h.state_mut().settings.smart_guides = false;
+    let sq = |x: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[x, 100.0], [x + 100.0, 100.0], [x + 100.0, 200.0], [x, 200.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.4, 0.8], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq(100.0), sq(300.0)], tree: None, live: false })
+        .unwrap();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+
+    // C from the brush: Select Shape, Cut mode on.
+    key(&mut h, egui::Key::C, egui::Modifiers::NONE);
+    assert_eq!(h.state().session.tool(), Tool::SelectShape);
+    assert!(h.state().canvas.vector.cutting);
+
+    // Scissors: a click on the first square's top edge opens it.
+    let n = h.state().session.history_len();
+    let p = at(&h, [150.0, 100.0]);
+    click_with(&mut h, p, egui::Modifiers::NONE);
+    let ps = paths(&h);
+    assert_eq!(ps.len(), 2);
+    assert!(!ps[0].subpaths[0].closed, "opened");
+    assert_eq!(h.state().session.history_len(), n + 1);
+
+    // Knife: a drag down across the second square cuts it in two.
+    let (a, b) = (at(&h, [350.0, 60.0]), at(&h, [350.0, 240.0]));
+    drag(&mut h, a, b);
+    assert_eq!(paths(&h).len(), 3, "the square is two pieces");
+    assert!(h.state().canvas.vector.cutting, "Cut mode stays on");
+
+    // Esc ends Cut mode.
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!h.state().canvas.vector.cutting);
+}
+
+/// happypaint v0.243.0: point selection while editing points: Shift+click
+/// picks several, they move together, Average lines them up, Delete
+/// removes them.
+#[test]
+fn picked_points_move_average_and_delete() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    h.state_mut().settings.smart_guides = false;
+    let spec = PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[100.0, 100.0], [200.0, 100.0], [200.0, 200.0], [100.0, 200.0], [60.0, 150.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.4, 0.8], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: vec![spec], tree: None, live: false }).unwrap();
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.state_mut().canvas.vector.nodes = true;
+    h.run();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let pts = |h: &Harness<'_, App>| h.state().session.paths(&id)[0].subpaths[0].anchors.iter().map(|a| [a.x, a.y]).collect::<Vec<_>>();
+    use onepaint_engine::vector::points::AnchorRef;
+    let r = |anchor| AnchorRef { sub: 0, anchor };
+
+    // A click picks one point; Shift+click adds another.
+    let p = at(&h, [200.0, 100.0]);
+    click_with(&mut h, p, egui::Modifiers::NONE);
+    let p = at(&h, [200.0, 200.0]);
+    click_with(&mut h, p, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().canvas.vector.anchors, vec![r(1), r(2)]);
+
+    // Dragging one picked point moves both.
+    let (a, b) = (at(&h, [200.0, 100.0]), at(&h, [220.0, 100.0]));
+    drag(&mut h, a, b);
+    let p = pts(&h);
+    assert!((p[1][0] - 220.0).abs() < 0.5 && (p[2][0] - 220.0).abs() < 0.5, "{p:?}");
+
+    // Average (vertical) on a box of the left two points lines up their x.
+    let (a, b) = (at(&h, [40.0, 130.0]), at(&h, [110.0, 210.0]));
+    drag(&mut h, a, b);
+    assert_eq!(h.state().canvas.vector.anchors, vec![r(3), r(4)]);
+    crate::vcut::average(h.state_mut(), onepaint_engine::vector::points::AverageAxis::Vertical, 0.0);
+    h.run();
+    let p = pts(&h);
+    assert_eq!(p[3][0], 80.0);
+    assert_eq!(p[4][0], 80.0);
+
+    // Delete removes the picked points, the shape stays.
+    key(&mut h, egui::Key::Delete, egui::Modifiers::NONE);
+    assert_eq!(pts(&h).len(), 3);
+    assert_eq!(h.state().session.paths(&id).len(), 1);
+}

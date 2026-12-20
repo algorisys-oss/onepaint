@@ -515,6 +515,10 @@ pub fn round_corners(app: &mut App, radius: f64, now: f64) {
 
 /// Join: close one open path, or join two at their nearest ends.
 pub fn join(app: &mut App, now: f64) {
+    // Editing points with points picked: join those two ends (v0.243.0).
+    if crate::vcut::join_points(app, now) {
+        return;
+    }
     let mut sel = app.canvas.vector.sel.clone();
     sel.sort_unstable();
     if sel.is_empty() || sel.len() > 2 {
