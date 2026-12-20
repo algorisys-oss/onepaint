@@ -83,6 +83,8 @@ pub struct VectorState {
     pub anchors: Vec<AnchorRef>,
     /// Cut mode (C): a click cuts an outline, a drag cuts shapes apart.
     pub cutting: bool,
+    /// Width mode (Shift+W): a drag on a plain stroke shapes its width.
+    pub widthing: bool,
     last_click: Option<(f64, Pos2, usize)>,
     pub clip: Option<ShapeClip>,
     /// The shape clipboard was written after the pixel one.
@@ -168,6 +170,7 @@ impl VectorState {
         self.nodes = false;
         self.anchors.clear();
         self.cutting = false;
+        self.widthing = false;
         self.layer = None;
         self.aiming = false;
         self.building = false;
@@ -259,6 +262,17 @@ pub enum VDrag {
         picked: Vec<usize>,
         remove: bool,
     },
+    /// Width mode: one width point of shape `index`, at `t` along it;
+    /// `on` is where it sits on the path.
+    Width {
+        index: usize,
+        base: Box<PathSpec>,
+        t: f64,
+        on: Pt,
+        live: bool,
+    },
+    /// Nothing to drag: release shows this notice.
+    Say(String),
     /// The Shape tool's Pencil on a vector layer: the raw stroke shows while
     /// drawing; release fits it (`smooth` screen px at `scale`).
     Pencil {
@@ -320,6 +334,32 @@ fn translate(dx: f64, dy: f64) -> Affine {
     Affine { e: dx, f: dy, ..Default::default() }
 }
 
+/// Does Alt at `d` mean something to Select Shape (so the Alt eyedropper
+/// must leave it alone)? On a handle it scales from the centre, on a shape
+/// it duplicates; while editing points it converts and adds them; in Cut
+/// mode it cuts straight, in Width mode it removes a point, in Shape
+/// Builder it removes a piece (happypaint paint-canvas.tsx's Alt-pick test).
+pub fn alt_is_ours(vs: &VectorState, session: &Session, d: Pt, scale: f64) -> bool {
+    let id = session.active();
+    if !session.is_path_layer(id) {
+        return false;
+    }
+    let on_layer = vs.layer.as_deref() == Some(id);
+    if on_layer && (vs.widthing || vs.cutting || vs.nodes || vs.aiming || vs.building) {
+        return true;
+    }
+    let specs = session.paths(id);
+    let scale = scale.max(1e-6);
+    if on_layer
+        && let Some(bx) = select::geometry_box(vs.sel.iter().filter_map(|&i| specs.get(i)))
+        && select::handle_at(bx, d, GRAB / scale, KNOB / scale).is_some()
+    {
+        return true;
+    }
+    let t = session.vector_tree(id);
+    select::hit_test(&pickable(&specs, t.as_deref()), d, SLACK / scale).is_some()
+}
+
 pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Modifiers, scale: f64) -> VDrag {
     let id = session.active().to_string();
     if !session.is_path_layer(&id) {
@@ -340,6 +380,9 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     let r = GRAB / scale;
     if editable && let Some(vd) = crate::vops::press(vs, session, &specs, d, p, m, r) {
         return vd;
+    }
+    if vs.widthing {
+        return crate::vwidth::press(vs, session, &specs, d, m.alt, r);
     }
     if vs.cutting {
         return if editable { VDrag::Cut { pts: vec![d], down: p, far: false, straight: m.alt } } else { VDrag::Idle };
@@ -566,6 +609,8 @@ pub fn drag(
             }
         }
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
+        VDrag::Width { index, base, t, on, live } => crate::vwidth::drag(session, *index, base, *t, *on, d, live),
+        VDrag::Say(_) => {}
         VDrag::Pencil { pts, base, scale, live, .. } => {
             // Half a screen pixel between kept points.
             if pts.last().is_some_and(|q| (d[0] - q[0]).hypot(d[1] - q[1]) * *scale < 0.5) {
@@ -705,6 +750,12 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
         }
         VDrag::AnchorBox { .. } => {}
         VDrag::Cut { pts, far, straight, .. } => return crate::vcut::end_cut(vs, session, &pts, far, straight),
+        VDrag::Width { live, .. } => {
+            if live {
+                let _ = session.execute(Command::SealHistory);
+            }
+        }
+        VDrag::Say(msg) => return Some(msg),
         VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
             let _ = session.execute(Command::SealHistory);
         }
@@ -949,6 +1000,9 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
     if app.canvas.vector.cutting && sc(Modifiers::NONE, egui::Key::Escape) {
         app.canvas.vector.cutting = false;
     }
+    if app.canvas.vector.widthing && sc(Modifiers::NONE, egui::Key::Escape) {
+        app.canvas.vector.widthing = false;
+    }
     let picked_points = app.canvas.vector.nodes && !app.canvas.vector.anchors.is_empty();
     if (sc(Modifiers::NONE, egui::Key::Delete) || sc(Modifiers::NONE, egui::Key::Backspace)) && (has || picked_points) {
         if picked_points {
@@ -1027,6 +1081,10 @@ fn isolation_frame(
 
 /// The selection's boxes and handles, the marquee, or one shape's points.
 pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: f64, to: impl Fn(Pt) -> Pos2) {
+    if vs.widthing {
+        crate::vwidth::overlay(ui, vs, vd, session, scale, &to);
+        return;
+    }
     let painter = ui.painter();
     let t = Tokens::get(ui.ctx());
     let line = Stroke::new(1.0, t.accent);
@@ -1211,6 +1269,7 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
         return None;
     }
     crate::vcut::bar(app, ui);
+    crate::vwidth::bar(app, ui);
     let has = !app.canvas.vector.sel.is_empty();
     if !has {
         return None;

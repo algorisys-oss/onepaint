@@ -2264,3 +2264,102 @@ fn recolour_artwork_previews_and_ok_is_one_step() {
     h.state_mut().session.execute(Command::Undo).unwrap();
     assert_eq!(h.state().session.paths(&id), before);
 }
+
+#[test]
+fn the_width_tool_shapes_a_plain_stroke() {
+    use onepaint_engine::vector::widths::WidthProfile;
+    use onepaint_stroke::bezier::{PathAnchor, PathSpec, PathStroke, StrokeKind, Subpath};
+    let mut h = harness();
+    h.run();
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    let line = PathSpec {
+        subpaths: vec![Subpath { anchors: vec![PathAnchor::corner(100.0, 300.0), PathAnchor::corner(500.0, 300.0)], closed: false }],
+        stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 10.0, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: vec![line], tree: None, live: false }).unwrap();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let widths = |h: &Harness<'_, App>| h.state().session.paths(&id)[0].stroke.as_ref().and_then(|s| s.widths.clone());
+
+    key(&mut h, egui::Key::W, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().session.tool(), Tool::SelectShape);
+    assert!(h.state().canvas.vector.widthing, "Shift+W turns Width on");
+    let n = h.state().session.history_len();
+
+    // Drag from the middle of the stroke 30 px out: width ×6 there, one step.
+    let (from, to) = (at(&h, [300.0, 300.0]), at(&h, [300.0, 330.0]));
+    drag(&mut h, from, to);
+    let ws = widths(&h).expect("a width point");
+    let mid = ws.iter().find(|p| (p.t - 0.5).abs() < 0.01).expect("at the middle");
+    assert!((mid.w - 6.0).abs() < 0.05, "{ws:?}");
+    assert_eq!(h.state().session.history_len(), n + 1, "one step");
+
+    // Alt+click the point's dot: gone, an even stroke again.
+    click_with(&mut h, from, egui::Modifiers::ALT);
+    assert_eq!(widths(&h), None);
+
+    // A press off every stroke says how it works (single steps: a run would
+    // wait the toast out).
+    let off = at(&h, [300.0, 600.0]);
+    h.event(Event::PointerMoved(off));
+    h.step();
+    press(&mut h, off, true, Default::default());
+    press(&mut h, off, false, Default::default());
+    h.step();
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Width:")), "{:?}", h.state().toast);
+
+    // Esc ends Width; Profile… tapers the selected stroke.
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!h.state().canvas.vector.widthing);
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    crate::vwidth::apply_profile(h.state_mut(), WidthProfile::TaperBoth, 0.0);
+    assert_eq!(widths(&h), WidthProfile::TaperBoth.widths());
+    crate::vwidth::apply_profile(h.state_mut(), WidthProfile::Uniform, 0.0);
+    assert_eq!(widths(&h), None);
+}
+
+#[test]
+fn alt_drag_on_a_shape_duplicates_it_rather_than_picking_a_colour() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    let sq = PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[100.0, 100.0], [200.0, 100.0], [200.0, 200.0], [100.0, 200.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.6, 0.3], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq], tree: None, live: false }).unwrap();
+    h.state_mut().set_tool(Tool::SelectShape);
+    let colour = h.state().session.color();
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let (pa, pb) = (at(&h, [150.0, 150.0]), at(&h, [150.0, 400.0]));
+    let m = egui::Modifiers::ALT;
+    h.event(Event::PointerMoved(pa));
+    h.step();
+    press(&mut h, pa, true, m);
+    for i in 1..=10 {
+        h.event_modifiers(Event::PointerMoved(pa + (pb - pa) * (i as f32 / 10.0)), m);
+        h.step();
+    }
+    press(&mut h, pb, false, m);
+    h.run();
+    assert_eq!(h.state().session.paths(&id).len(), 2, "Alt+drag copies the shape");
+    assert_eq!(h.state().session.color(), colour, "the eyedropper left it alone");
+}

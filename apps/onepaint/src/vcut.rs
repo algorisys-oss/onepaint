@@ -42,7 +42,7 @@ pub fn toggle(app: &mut App, now: f64) {
         app.canvas.vector.sync(&app.session);
     }
     let vs = &mut app.canvas.vector;
-    (vs.nodes, vs.aiming, vs.building) = (false, false, false);
+    (vs.nodes, vs.aiming, vs.building, vs.widthing) = (false, false, false, false);
     vs.anchors.clear();
     // Cut mode belongs to this layer: a press elsewhere would clear it.
     vs.set_layer(&id);

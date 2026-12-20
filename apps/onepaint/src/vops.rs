@@ -725,6 +725,7 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
     .to_vec();
     items.push(format!("Global Swatches… ({})", app.session.global_swatches().len()));
     items.push("Recolour Artwork…".into());
+    items.push("Width (Shift+W)".into());
     let symbol_items = crate::symbols_ui::menu_items(app);
     items.extend(symbol_items.iter().map(|(l, _)| l.clone()));
     let labels: Vec<&str> = items.iter().map(String::as_str).collect();
@@ -743,8 +744,9 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(11) => crate::text_shapes::type_on_path(app, now),
         Some(12) => crate::swatches_ui::open(app),
         Some(13) => crate::recolor_ui::begin(app, now),
-        Some(k) if k >= 14 => {
-            if let Some((_, a)) = symbol_items.get(k - 14) {
+        Some(14) => crate::vwidth::toggle(app, now),
+        Some(k) if k >= 15 => {
+            if let Some((_, a)) = symbol_items.get(k - 15) {
                 crate::symbols_ui::run(app, a.clone(), now);
             }
         }

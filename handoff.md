@@ -16,8 +16,9 @@ new vector field. Released as v0.1.2 on 2026-12-20.
 2026-12-20 (user: "continue"): D5 done (Star, Simplify, Round Corners,
 Join; see the delta file; 45f7f85) and D6 (Cut mode, points; see the
 delta file; aefd00e), D7 (Pencil; d945889), D8 (global swatches; c3db45a)
-and D9 (Recolour Artwork). Next: D10 Width tool UI (happypaint v0.248.0).
-Remaining: section D items 10–13 (the editing tools and their UI:
+D9 (Recolour Artwork; 638a87f) and D10 (Width tool, plus the Alt
+eyedropper no longer eats Select Shape's Alt presses). Next: D11 Image
+Trace (happypaint v0.249.0). Remaining: section D items 11–13 (the editing tools and their UI:
 Star/Simplify/Round Corners/Join, Cut mode, Pencil, swatches, Recolour, the
 Width tool, Image Trace, the Appearance/Effects panels, units and Transform
 Each). The engine helpers already exist for Round Corners

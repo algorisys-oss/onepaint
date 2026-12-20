@@ -143,7 +143,17 @@ Then the editing tools and UI:
    Recolour Artwork… opens a modal: a new colour per row, Hue / Saturation /
    Lightness for all, a live preview on the canvas, OK one undo step, Cancel
    or Esc restores. Tests: `crates/vector/tests/recolor.rs` (11), one UI test.
-10. Width tool UI (v0.248.0).
+10. [x] Width tool UI (v0.248.0). `apps/onepaint/src/vwidth.rs`: Width
+   mode (Shift+W, Path ▾ ▸ Width, or the Width chip in Select Shape's bar;
+   divergence 115) over the selection
+   or every plain stroke: drag on a stroke to set a width point there (2 ×
+   the distance from the path ÷ the size, up to ×20, one undo step), drag a
+   point's dot or ends to change it, Alt+click to remove it, Esc to finish;
+   Profile… gives the selected strokes Taper / Bulge / Pinch, or Uniform.
+   Also fixed: the Alt eyedropper took Alt presses that Select Shape owns
+   (Alt+drag duplicate, Alt on handles, point editing, Cut, Width, Shape
+   Builder), as happypaint's Alt-pick test leaves them alone. Tests: two UI
+   tests (each fails without the Alt fix).
 11. Image Trace (v0.249.0).
 12. Appearance and Effects panels (v0.250–v0.251).
 13. Units (mm, pt) and Transform Each (v0.252.0).

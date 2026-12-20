@@ -1023,7 +1023,9 @@ impl Canvas {
             }
             return Drag::None;
         }
-        if (m.alt && !selecting) || tool == Tool::Eyedropper {
+        // Alt means something to Select Shape on its shapes and modes.
+        let vector_alt = tool == Tool::SelectShape && crate::vselect::alt_is_ours(&self.vector, session, self.doc_pt(p), self.view.scale);
+        if (m.alt && !selecting && !vector_alt) || tool == Tool::Eyedropper {
             self.pick(session, p);
             return Drag::Pick;
         }

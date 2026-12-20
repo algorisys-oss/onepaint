@@ -80,6 +80,7 @@ mod vector_rows;
 mod vops;
 mod vselect;
 mod vsnap;
+mod vwidth;
 
 use canvas::Canvas;
 use egui::{Key, KeyboardShortcut, Modifiers};
@@ -1668,6 +1669,9 @@ impl App {
             }
             if on(Action::VectorCut) {
                 vcut::toggle(self, now);
+            }
+            if on(Action::VectorWidth) {
+                vwidth::toggle(self, now);
             }
             if on(Action::CreateOutlines) {
                 text_shapes::create_outlines_here(self, now);
