@@ -2426,3 +2426,84 @@ fn image_trace_previews_and_places_shapes_on_a_new_layer() {
     crate::trace_ui::open(h.state_mut(), 0.0);
     assert!(h.state().trace.is_none());
 }
+
+#[test]
+fn the_appearance_panel_stacks_paints_and_effects() {
+    use onepaint_stroke::bezier::{AppearanceEntry, PathAnchor, PathFill, PathSpec, PathStroke, StrokeKind, Subpath};
+    use onepaint_stroke::effects::ShapeEffect;
+    let mut h = harness();
+    h.run();
+    let sq = |x: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: vec![PathAnchor::corner(x, 100.0), PathAnchor::corner(x + 80.0, 100.0), PathAnchor::corner(x, 180.0)],
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.5, 0.5, 0.5], opacity: 1.0, ..Default::default() }),
+        stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 2.0, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq(100.0), sq(250.0)], tree: None, live: false })
+        .unwrap();
+    h.state_mut().session.execute(Command::SetColor { rgba: onepaint_color::Rgba { r: 0.0, g: 0.0, b: 1.0, a: 1.0 } }).unwrap();
+    h.state_mut().set_tool(Tool::SelectShape);
+    {
+        let app = h.state_mut();
+        app.canvas.vector.sync(&app.session);
+        app.canvas.vector.select(&id, vec![0]);
+    }
+    let spec = |h: &Harness<'_, App>, i: usize| h.state().session.paths(&id)[i].clone();
+    let n = h.state().session.history_len();
+
+    crate::appearance_ui::open(h.state_mut());
+    h.run();
+    h.get_by_label("Shape’s fill & stroke");
+    // + Stroke: a 4 px blue stroke on top, one step, only on the selection.
+    h.get_by_label("+ Stroke").click();
+    h.run();
+    let st = spec(&h, 0).appearance.unwrap_or_default();
+    assert_eq!(st.len(), 2, "{st:?}");
+    assert!(matches!(&st[0], AppearanceEntry::Base));
+    assert!(matches!(&st[1], AppearanceEntry::Stroke { stroke, hidden: false } if stroke.size == 4.0 && stroke.color == [0.0, 0.0, 1.0]));
+    assert!(spec(&h, 1).appearance.is_none());
+    assert_eq!(h.state().session.history_len(), n + 1);
+    // Down: the new stroke goes under the shape's own paint.
+    h.get_all_by_label("Down").next().unwrap().click();
+    h.run();
+    let st = spec(&h, 0).appearance.unwrap_or_default();
+    assert!(matches!((&st[0], &st[1]), (AppearanceEntry::Stroke { .. }, AppearanceEntry::Base)), "{st:?}");
+    // Hide it.
+    h.get_by_label("Hide").click();
+    h.run();
+    assert!(matches!(&spec(&h, 0).appearance.unwrap_or_default()[0], AppearanceEntry::Stroke { hidden: true, .. }));
+    // Effects: + Shadow and + Roughen, one each.
+    // (The window scrolls: Effects sit below the stack.)
+    let click = |h: &mut Harness<'_, App>, label: &str| {
+        h.get_by_label(label).scroll_to_me();
+        h.run();
+        h.get_by_label(label).click();
+        h.run();
+    };
+    click(&mut h, "+ Shadow");
+    click(&mut h, "+ Roughen");
+    let fx = spec(&h, 0).effects.unwrap_or_default();
+    assert!(matches!(&fx[..], [ShapeEffect::Shadow { dx: 7.0, dy: 7.0, .. }, ShapeEffect::Roughen { size: 5.0, .. }]), "{fx:?}");
+    assert_eq!(h.state().session.history_len(), n + 5, "one step each");
+    // Show the stroke again, then Expand: one shape per paint (a hidden
+    // one would be left out), the roughen made real, the shadow dropped.
+    click(&mut h, "Show");
+    click(&mut h, "Expand");
+    let specs = h.state().session.paths(&id);
+    assert_eq!(specs.len(), 3, "the stroke, the own paint, the other shape");
+    assert!(specs.iter().all(|s| s.appearance.is_none() && s.effects.is_none()), "{specs:?}");
+    assert_eq!(specs[0].fill, None);
+    assert_eq!(specs[0].stroke.as_ref().map(|s| s.size), Some(4.0));
+    assert_eq!(h.state().canvas.vector.sel, vec![0, 1]);
+    // Undo walks back one step at a time.
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!(h.state().session.paths(&id).len(), 2);
+    assert_eq!(spec(&h, 0).effects.map(|e| e.len()), Some(2));
+}

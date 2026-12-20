@@ -19,6 +19,7 @@ pub enum AnimFormat {
     Mp4,
     PngZip,
 }
+mod appearance_ui;
 mod ask;
 mod autosave;
 mod brush_library;
@@ -375,6 +376,8 @@ pub struct App {
     /// The Global Swatches panel: what a click paints, the swatch being
     /// renamed, and the swatch whose colour is being edited.
     pub swatches: crate::swatches_ui::PanelState,
+    /// The Appearance panel's colour picker.
+    pub appearance: crate::appearance_ui::PanelState,
     /// An open Recolour Artwork dialog.
     pub recolor: Option<crate::recolor_ui::Recolor>,
     /// An open Image Trace dialog.
@@ -530,6 +533,7 @@ impl App {
             vector_rows: Default::default(),
             symbol_rename: None,
             swatches: Default::default(),
+            appearance: Default::default(),
             recolor: None,
             trace: None,
             color_drop: None,

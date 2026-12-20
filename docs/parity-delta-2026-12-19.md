@@ -168,7 +168,15 @@ Then the editing tools and UI:
    toast no longer takes clicks (happypaint's `.notice` has
    `pointer-events: none`). Tests: `crates/vector/tests/image_trace.rs`
    (14), `crates/engine/tests/image_trace.rs` (2), one UI test.
-12. Appearance and Effects panels (v0.250–v0.251).
+12. [x] Appearance and Effects panels (v0.250–v0.251).
+   `apps/onepaint/src/appearance_ui.rs`: the stack front first (+ Fill,
+   + Stroke, Expand; per row Hide/Show, colour, width, opacity, Up, Down,
+   Delete; the shape's own paint is one row), with several shapes selected
+   each change goes to every shape that has that row; Effects (+ Shadow
+   with X, Y, Blur, Opacity and colour; + Roughen with Size, Detail,
+   Smooth and New edge). Each change is one undo step; Expand selects the
+   parts and says when it drops a shadow. Licence feature
+   `vector-appearance`. Divergence 116. Test: one UI test.
 13. Units (mm, pt) and Transform Each (v0.252.0).
 
 happypaint's performance notes for these features:

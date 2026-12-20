@@ -44,6 +44,7 @@ pub enum PanelId {
     /// The document's symbols (spec 66 V5).
     Symbols,
     Swatches,
+    Appearance,
 }
 
 /// Floating size limits: minimum, and whether height is the user's to set.
@@ -53,7 +54,7 @@ pub struct FloatResize {
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 14] = [
+    pub const ALL: [PanelId; 15] = [
         PanelId::Layers,
         PanelId::Properties,
         PanelId::Brush,
@@ -68,6 +69,7 @@ impl PanelId {
         PanelId::History,
         PanelId::Symbols,
         PanelId::Swatches,
+        PanelId::Appearance,
     ];
 
     pub fn label(self) -> &'static str {
@@ -86,6 +88,7 @@ impl PanelId {
             PanelId::History => "Undo History",
             PanelId::Symbols => "Symbols",
             PanelId::Swatches => "Global Swatches",
+            PanelId::Appearance => "Appearance",
         }
     }
 
@@ -106,6 +109,7 @@ impl PanelId {
             PanelId::History => (200.0, 180.0, true),
             PanelId::Symbols => (220.0, 140.0, true),
             PanelId::Swatches => (220.0, 140.0, true),
+            PanelId::Appearance => (260.0, 160.0, true),
         };
         FloatResize { min: vec2(w, h), height }
     }

@@ -52,6 +52,7 @@ features! {
     VectorPathOps = "vector-path-ops", "Offset Path and Outline Stroke", Licence;
     VectorSymbols = "vector-symbols", "Symbols", Licence;
     VectorSwatches = "vector-swatches", "Global swatches", Licence;
+    VectorAppearance = "vector-appearance", "Appearance (several fills and strokes per shape, live effects)", Licence;
     TextOutlines = "text-outlines", "Create outlines", Licence;
     TypeOnPath = "type-on-path", "Type on a path", Licence;
     Artboards = "artboards", "Artboards", Licence;
