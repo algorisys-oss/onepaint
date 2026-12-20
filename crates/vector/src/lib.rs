@@ -20,6 +20,7 @@ pub mod snap;
 pub mod style;
 pub mod svg_export;
 pub mod svg_import;
+pub mod swatches;
 pub mod symbols;
 pub mod tree;
 pub mod widths;

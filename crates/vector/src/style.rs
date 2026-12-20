@@ -180,8 +180,10 @@ pub enum FillChange {
 /// one); a new fill keeps the fill's opacity, else the stroke's, else 1.
 pub fn recolor_spec(spec: &PathSpec, stroke: Option<[f32; 3]>, fill: FillChange) -> PathSpec {
     let mut out = spec.clone();
+    // A new colour ends a global-swatch link (the fill is rebuilt without one).
     if let (Some(c), Some(s)) = (stroke, out.stroke.as_mut()) {
         s.color = c;
+        s.swatch = None;
     }
     match fill {
         FillChange::Keep => {}

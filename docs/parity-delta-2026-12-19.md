@@ -128,7 +128,15 @@ Then the editing tools and UI:
    10 screen px close it), one undo step; on a paint layer it says why.
    Tests: `crates/vector/tests/pencil.rs` (8, the jitter in JS doubles),
    one UI test.
-8. Global swatches UI (v0.245.0).
+8. [x] Global swatches UI (v0.245.0). `crates/vector/src/swatches.rs` ports
+   `global-swatches.ts` (sanitize, apply, unlink, recolour linked, usage);
+   `swatch` links on fill and stroke; `Command::SetGlobalSwatches` keeps the
+   list in `doc.swatches` (one undo step). Path ▾ ▸ Global Swatches… opens a
+   dock panel: Fill/Stroke target, New (foreground colour, links the
+   selection), click to paint, Colour (recolours every linked shape and
+   symbol master, one step; locked layers keep theirs and say so), Select,
+   Rename, Delete (colours stay, unlinked). A new stroke colour unlinks.
+   Tests: `crates/vector/tests/swatches.rs` (13), one UI test.
 9. Recolour Artwork (v0.246.0).
 10. Width tool UI (v0.248.0).
 11. Image Trace (v0.249.0).

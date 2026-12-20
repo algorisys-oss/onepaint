@@ -181,6 +181,12 @@ pub enum Command {
     SetSymbolLibrary {
         symbols: Vec<onepaint_vector::symbols::SymbolDef>,
     },
+    /// Replace the drawing's global swatches (`setGlobalSwatches`, happypaint
+    /// v0.245.0); one undo step. Batch it with SetPathObjects to recolour
+    /// the linked shapes.
+    SetGlobalSwatches {
+        swatches: Vec<onepaint_vector::swatches::GlobalSwatch>,
+    },
     /// Replace the artboards (`setArtboards`); one undo step.
     SetArtboards {
         artboards: Vec<onepaint_doc::artboards::Artboard>,

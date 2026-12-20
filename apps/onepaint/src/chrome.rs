@@ -1370,6 +1370,7 @@ pub fn panel_body(app: &mut App, ui: &mut Ui, id: PanelId) {
         PanelId::Text => crate::text_ui::panel(app, ui),
         PanelId::Navigator => crate::navigator_ui::panel(app, ui),
         PanelId::Symbols => crate::symbols_ui::panel(app, ui),
+        PanelId::Swatches => crate::swatches_ui::panel(app, ui),
         PanelId::History => crate::history_ui::panel(app, ui),
     }
 }

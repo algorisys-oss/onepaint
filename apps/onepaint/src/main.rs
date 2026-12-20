@@ -59,6 +59,7 @@ mod sharp_view;
 mod status_bar;
 mod style_presets;
 mod styles_ui;
+mod swatches_ui;
 mod symbols_ui;
 mod tablet;
 mod text_shapes;
@@ -368,6 +369,9 @@ pub struct App {
     pub vector_rows: vector_rows::Rows,
     /// The Symbols panel's rename: symbol id and the text so far.
     pub symbol_rename: Option<(String, String)>,
+    /// The Global Swatches panel: what a click paints, the swatch being
+    /// renamed, and the swatch whose colour is being edited.
+    pub swatches: crate::swatches_ui::PanelState,
     /// A colour being dragged onto the canvas (ColorDrop).
     pub color_drop: Option<status_bar::ColorDropDrag>,
     /// Where the tool bar and the panels live (saved as `layout.json`).
@@ -518,6 +522,7 @@ impl App {
             layer_drag: None,
             vector_rows: Default::default(),
             symbol_rename: None,
+            swatches: Default::default(),
             color_drop: None,
             layout: layout::Layout::load(if cfg!(test) || scripted { None } else { layout::default_path() }),
             dock: Default::default(),

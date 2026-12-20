@@ -38,6 +38,18 @@ impl Session {
         self.set_doc_key("symbols", value);
     }
 
+    /// The drawing's global swatches (happypaint v0.245.0), junk dropped.
+    /// Kept in `doc.swatches`; they never affect rendering.
+    pub fn global_swatches(&self) -> Vec<onepaint_vector::swatches::GlobalSwatch> {
+        onepaint_vector::swatches::sanitize_swatches(self.doc.extra.get("swatches"))
+    }
+
+    pub(crate) fn set_global_swatches(&mut self, swatches: Vec<onepaint_vector::swatches::GlobalSwatch>) {
+        let clean = onepaint_vector::swatches::sanitize_swatches(serde_json::to_value(&swatches).ok().as_ref());
+        let value = (!clean.is_empty()).then(|| serde_json::to_value(&clean).unwrap_or_default());
+        self.set_doc_key("swatches", value);
+    }
+
     /// Every vector layer's shapes, in layer order, with the layer ids.
     pub fn vector_layers(&self) -> Vec<(NodeId, Vec<onepaint_stroke::bezier::PathSpec>)> {
         self.doc

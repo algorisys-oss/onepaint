@@ -1723,6 +1723,10 @@ impl Session {
                 self.set_symbol_library(symbols);
                 Ok(())
             }
+            Command::SetGlobalSwatches { swatches } => {
+                self.set_global_swatches(swatches);
+                Ok(())
+            }
             Command::SelectFromPath { mode } => self.select_from_path(mode),
             Command::FillPath => self.fill_path(),
             Command::SetSmartFilters { id, filters } => self.set_smart_filters(&id, filters),

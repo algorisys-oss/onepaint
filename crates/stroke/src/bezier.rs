@@ -145,6 +145,10 @@ pub struct PathStroke {
     /// `crate::width_profile`. Points that don't read are dropped.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_widths")]
     pub widths: Option<Vec<WidthPoint>>,
+    /// Linked to this global swatch (happypaint v0.245.0). `color` still
+    /// holds the colour: rendering never reads the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swatch: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -280,6 +284,9 @@ pub struct PathFill {
     pub opacity: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<Gradient>,
+    /// Linked to this global swatch (happypaint v0.245.0); see `PathStroke`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swatch: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }

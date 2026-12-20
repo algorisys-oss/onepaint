@@ -2096,3 +2096,99 @@ fn the_pencil_fits_a_freehand_stroke() {
     assert_eq!(h.state().session.history_len(), n + 1, "one undo step");
     assert_eq!(h.state().canvas.vector.sel, [0]);
 }
+
+#[test]
+fn global_swatches_link_recolour_and_delete() {
+    use onepaint_engine::LayerProps;
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, PathStroke, StrokeKind, Subpath};
+    let mut h = harness();
+    h.run();
+    let sq = |x: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: vec![PathAnchor::corner(x, 100.0), PathAnchor::corner(x + 80.0, 100.0), PathAnchor::corner(x, 180.0)],
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.5, 0.5, 0.5], opacity: 1.0, ..Default::default() }),
+        stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 2.0, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    let red = onepaint_color::Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+    // Two vector layers: the second one will be locked.
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let other = h.state().session.active().to_string();
+    h.state_mut().session.execute(Command::SetPathObjects { id: other.clone(), specs: vec![sq(400.0)], tree: None, live: false }).unwrap();
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq(100.0), sq(250.0)], tree: None, live: false })
+        .unwrap();
+    h.state_mut().session.execute(Command::SetColor { rgba: red }).unwrap();
+    h.state_mut().set_tool(Tool::SelectShape);
+    {
+        let app = h.state_mut();
+        app.canvas.vector.sync(&app.session);
+        app.canvas.vector.select(&id, vec![0]);
+    }
+    let toast = |h: &Harness<'_, App>| h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    let fill = |h: &Harness<'_, App>, l: &str, i: usize| h.state().session.paths(l)[i].fill.clone().unwrap_or_default();
+
+    // The Path menu opens the panel; New links the selection's fill.
+    crate::swatches_ui::open(h.state_mut());
+    h.run();
+    h.get_by_label("New").click();
+    h.run();
+    let lib = h.state().session.global_swatches();
+    assert_eq!(lib.len(), 1);
+    assert_eq!((lib[0].name.as_str(), lib[0].color), ("Swatch 1", [1.0, 0.0, 0.0]));
+    let sw = lib[0].id.clone();
+    assert_eq!((fill(&h, &id, 0).color, fill(&h, &id, 0).swatch.as_deref()), ([1.0, 0.0, 0.0], Some(sw.as_str())));
+    assert_eq!(fill(&h, &id, 1).swatch, None);
+    assert_eq!(h.state().canvas.vector.sel, [0], "the selection stays");
+
+    // Stroke target, a click on the swatch: square 2's stroke and the other
+    // layer's square link too.
+    h.state_mut().canvas.vector.select(&id, vec![1]);
+    h.get_by_label("Stroke").click();
+    h.run();
+    crate::swatches_ui::apply(h.state_mut(), &sw, onepaint_engine::vector::swatches::SwatchPart::Stroke, 0.0);
+    let st = h.state().session.paths(&id)[1].stroke.clone().unwrap_or_default();
+    assert_eq!((st.color, st.swatch.as_deref()), ([1.0, 0.0, 0.0], Some(sw.as_str())));
+    {
+        let app = h.state_mut();
+        let _ = app.session.execute(Command::SetActiveLayer { id: other.clone() });
+        app.canvas.vector.sync(&app.session);
+        app.canvas.vector.select(&other, vec![0]);
+        crate::swatches_ui::apply(app, &sw, onepaint_engine::vector::swatches::SwatchPart::Fill, 0.0);
+        let _ = app.session.execute(Command::SetActiveLayer { id: id.clone() });
+        app.canvas.vector.sync(&app.session);
+    }
+    assert_eq!(fill(&h, &other, 0).swatch.as_deref(), Some(sw.as_str()));
+    h.state_mut()
+        .session
+        .execute(Command::SetLayerProps { id: other.clone(), props: LayerProps { locked: Some(true), ..Default::default() } })
+        .unwrap();
+
+    // Recolour: both linked parts follow in one undo step; the locked
+    // layer keeps its red and says so.
+    let n = h.state().session.history_len();
+    crate::swatches_ui::recolor(h.state_mut(), &sw, [0.0, 0.0, 1.0], 0.0);
+    assert_eq!(h.state().session.history_len(), n + 1, "one step");
+    assert_eq!(fill(&h, &id, 0).color, [0.0, 0.0, 1.0]);
+    assert_eq!(h.state().session.paths(&id)[1].stroke.as_ref().map(|s| s.color), Some([0.0, 0.0, 1.0]));
+    assert_eq!(fill(&h, &other, 0).color, [1.0, 0.0, 0.0]);
+    assert!(toast(&h).contains("1 locked layer"), "{}", toast(&h));
+    assert_eq!(h.state().session.global_swatches()[0].color, [0.0, 0.0, 1.0]);
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!(fill(&h, &id, 0).color, [1.0, 0.0, 0.0]);
+    assert_eq!(h.state().session.global_swatches()[0].color, [1.0, 0.0, 0.0]);
+    h.state_mut().session.execute(Command::Redo).unwrap();
+
+    // Select uses it; Delete keeps the colours, unlinked.
+    h.state_mut().canvas.vector.sel.clear();
+    crate::swatches_ui::select_users(h.state_mut(), &sw, 0.0);
+    assert_eq!(h.state().canvas.vector.sel, [0, 1]);
+    crate::swatches_ui::delete(h.state_mut(), &sw);
+    assert!(h.state().session.global_swatches().is_empty());
+    assert_eq!((fill(&h, &id, 0).color, fill(&h, &id, 0).swatch), ([0.0, 0.0, 1.0], None));
+}

@@ -723,6 +723,7 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
     ]
     .map(String::from)
     .to_vec();
+    items.push(format!("Global Swatches… ({})", app.session.global_swatches().len()));
     let symbol_items = crate::symbols_ui::menu_items(app);
     items.extend(symbol_items.iter().map(|(l, _)| l.clone()));
     let labels: Vec<&str> = items.iter().map(String::as_str).collect();
@@ -739,8 +740,9 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(9) => ask_amount(app, Amount::Round),
         Some(10) => join(app, now),
         Some(11) => crate::text_shapes::type_on_path(app, now),
-        Some(k) if k >= 12 => {
-            if let Some((_, a)) = symbol_items.get(k - 12) {
+        Some(12) => crate::swatches_ui::open(app),
+        Some(k) if k >= 13 => {
+            if let Some((_, a)) = symbol_items.get(k - 13) {
                 crate::symbols_ui::run(app, a.clone(), now);
             }
         }
