@@ -52,6 +52,7 @@ mod pen;
 mod pen_pressure_ui;
 mod press;
 mod progressive;
+mod recolor_ui;
 mod reference;
 mod saving;
 mod settings;
@@ -372,6 +373,8 @@ pub struct App {
     /// The Global Swatches panel: what a click paints, the swatch being
     /// renamed, and the swatch whose colour is being edited.
     pub swatches: crate::swatches_ui::PanelState,
+    /// An open Recolour Artwork dialog.
+    pub recolor: Option<crate::recolor_ui::Recolor>,
     /// A colour being dragged onto the canvas (ColorDrop).
     pub color_drop: Option<status_bar::ColorDropDrag>,
     /// Where the tool bar and the panels live (saved as `layout.json`).
@@ -523,6 +526,7 @@ impl App {
             vector_rows: Default::default(),
             symbol_rename: None,
             swatches: Default::default(),
+            recolor: None,
             color_drop: None,
             layout: layout::Layout::load(if cfg!(test) || scripted { None } else { layout::default_path() }),
             dock: Default::default(),
@@ -1943,6 +1947,7 @@ impl eframe::App for App {
         gating::sync(self, ctx.input(|i| i.time));
         update_ui::card(self, &ctx);
         ask::show(self, &ctx);
+        recolor_ui::show(self, &ctx);
         loading::show(self, &ctx);
         let title = format!("{}{} — onepaint", if self.dirty() { "• " } else { "" }, self.session.doc().name);
         if title != self.title {

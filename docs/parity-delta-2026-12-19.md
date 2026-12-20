@@ -137,7 +137,12 @@ Then the editing tools and UI:
    symbol master, one step; locked layers keep theirs and say so), Select,
    Rename, Delete (colours stay, unlinked). A new stroke colour unlinks.
    Tests: `crates/vector/tests/swatches.rs` (13), one UI test.
-9. Recolour Artwork (v0.246.0).
+9. [x] Recolour Artwork (v0.246.0). `crates/vector/src/recolor.rs` ports
+   `recolor-artwork.ts` (8-bit colour rows over fills, strokes, gradient
+   stops and appearance paints; remap; HSL shift; planned map). Path ▾ ▸
+   Recolour Artwork… opens a modal: a new colour per row, Hue / Saturation /
+   Lightness for all, a live preview on the canvas, OK one undo step, Cancel
+   or Esc restores. Tests: `crates/vector/tests/recolor.rs` (11), one UI test.
 10. Width tool UI (v0.248.0).
 11. Image Trace (v0.249.0).
 12. Appearance and Effects panels (v0.250–v0.251).

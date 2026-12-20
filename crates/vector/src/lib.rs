@@ -11,6 +11,7 @@ pub mod offset;
 pub mod pathfinder;
 pub mod pencil;
 pub mod points;
+pub mod recolor;
 pub mod refit;
 pub mod render;
 pub mod select;

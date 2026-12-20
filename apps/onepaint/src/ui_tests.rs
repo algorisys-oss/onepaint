@@ -2192,3 +2192,75 @@ fn global_swatches_link_recolour_and_delete() {
     assert!(h.state().session.global_swatches().is_empty());
     assert_eq!((fill(&h, &id, 0).color, fill(&h, &id, 0).swatch), ([0.0, 0.0, 1.0], None));
 }
+
+#[test]
+fn recolour_artwork_previews_and_ok_is_one_step() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, PathStroke, StrokeKind, Subpath};
+    let mut h = harness();
+    h.run();
+    let shape = |x: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: vec![PathAnchor::corner(x, 100.0), PathAnchor::corner(x + 80.0, 100.0), PathAnchor::corner(x, 180.0)],
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [1.0, 0.0, 0.0], opacity: 1.0, swatch: Some("S".into()), ..Default::default() }),
+        stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 2.0, color: [0.0, 0.0, 1.0], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    // Nothing to recolour on a paint layer.
+    crate::recolor_ui::begin(h.state_mut(), 0.0);
+    assert!(h.state().recolor.is_none());
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.contains("vector layer")));
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![shape(100.0), shape(300.0)], tree: None, live: false })
+        .unwrap();
+    let before = h.state().session.paths(&id);
+    let n = h.state().session.history_len();
+    let fill = |h: &Harness<'_, App>, i: usize| h.state().session.paths(&id)[i].fill.clone().unwrap_or_default();
+
+    // No selection: the whole layer, two colours of two uses each, the
+    // darker (blue) first.
+    crate::recolor_ui::begin(h.state_mut(), 0.0);
+    let rows: Vec<[f32; 3]> = h.state().recolor.as_ref().map(|r| r.rows.iter().map(|r| r.color).collect()).unwrap_or_default();
+    assert_eq!(rows, [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]);
+
+    // A pick previews on the canvas; Cancel puts it back with no step.
+    if let Some(r) = h.state_mut().recolor.as_mut() {
+        r.picks.insert([255, 0, 0], [0.5, 0.5, 0.5]);
+    }
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(fill(&h, 0).color, [0.5, 0.5, 0.5], "live preview");
+    assert_eq!(fill(&h, 1).swatch, None, "a recoloured part leaves its swatch");
+    h.get_by_label("Cancel").click();
+    for _ in 0..3 {
+        h.step();
+    }
+    assert!(h.state().recolor.is_none());
+    assert_eq!(h.state().session.paths(&id), before);
+    assert_eq!(h.state().session.history_len(), n, "Cancel leaves no step");
+
+    // A hue turn for all, then OK: one step; Undo restores.
+    crate::recolor_ui::begin(h.state_mut(), 0.0);
+    if let Some(r) = h.state_mut().recolor.as_mut() {
+        r.shift.hue = 120.0;
+    }
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("OK").click();
+    for _ in 0..3 {
+        h.step();
+    }
+    assert!(h.state().recolor.is_none());
+    assert_eq!(fill(&h, 0).color.map(|v| (v * 255.0).round() as u8), [0, 255, 0]);
+    let st = h.state().session.paths(&id)[1].stroke.clone().unwrap_or_default();
+    assert_eq!(st.color.map(|v| (v * 255.0).round() as u8), [255, 0, 0]);
+    assert_eq!(h.state().session.history_len(), n + 1, "one step");
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!(h.state().session.paths(&id), before);
+}
