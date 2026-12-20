@@ -11,10 +11,11 @@ use onepaint_engine::vector::gradient::{self, FillKind};
 use onepaint_engine::vector::offset;
 use onepaint_engine::vector::pathfinder::{self, DIVIDE_MAX, PathfinderOp, ShapeFace};
 use onepaint_engine::vector::tree::{self, VectorNode};
-use onepaint_engine::vector::{compound, edit, select};
+use onepaint_engine::vector::{compound, edit, join, select, simplify};
 use onepaint_engine::{Command, Session};
 use onepaint_licence::features::Feature;
 use onepaint_stroke::bezier::{Gradient, PathSpec, Pt, flatten_subpath};
+use onepaint_stroke::corners::round_spec_corners;
 use onepaint_ui_kit::{Tokens, icons};
 use std::collections::HashSet;
 
@@ -373,6 +374,167 @@ pub fn ask_offset(app: &mut App) {
     });
 }
 
+// ── Simplify, Round Corners, Join (happypaint v0.242.0) ────────────────
+
+/// Simplify… and Round Corners… share one dialog: an amount in px,
+/// remembered per command (happypaint `shape-ops-store.ts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Amount {
+    Simplify,
+    Round,
+}
+
+impl Amount {
+    pub fn default_value(self) -> f64 {
+        match self {
+            Amount::Simplify => 1.0,
+            Amount::Round => 10.0,
+        }
+    }
+
+    pub fn range(self) -> (f64, f64) {
+        match self {
+            Amount::Simplify => (0.05, 50.0),
+            Amount::Round => (0.1, 5000.0),
+        }
+    }
+
+    /// A typed amount inside the command's range.
+    pub fn parse(self, text: &str) -> Option<f64> {
+        let v: f64 = text.trim().parse().ok()?;
+        let (lo, hi) = self.range();
+        (v.is_finite() && (lo..=hi).contains(&v)).then_some(v)
+    }
+
+    /// The remembered amount, or the default when it is out of range.
+    pub fn remembered(self, s: &crate::settings::Settings) -> f64 {
+        let v = match self {
+            Amount::Simplify => s.simplify_precision,
+            Amount::Round => s.round_radius,
+        };
+        let (lo, hi) = self.range();
+        if v.is_finite() && (lo..=hi).contains(&v) { v } else { self.default_value() }
+    }
+
+    pub fn remember(self, s: &mut crate::settings::Settings, v: f64) {
+        match self {
+            Amount::Simplify => s.simplify_precision = v,
+            Amount::Round => s.round_radius = v,
+        }
+    }
+
+    pub fn run(self, app: &mut App, v: f64, now: f64) {
+        match self {
+            Amount::Simplify => simplify(app, v, now),
+            Amount::Round => round_corners(app, v, now),
+        }
+    }
+}
+
+pub fn ask_amount(app: &mut App, cmd: Amount) {
+    if !app.require(Feature::VectorPathOps) {
+        return;
+    }
+    let (title, label, hint) = match cmd {
+        Amount::Simplify => (
+            "Simplify",
+            "Precision (px) — how far the outline may move",
+            "Fewer points, the same outline to within this distance. Corners stay sharp; a shape that cannot get simpler is left as it is.",
+        ),
+        Amount::Round => (
+            "Round Corners",
+            "Radius (px)",
+            "Every corner of the selected shapes becomes an arc of this radius. Where a side is too short, its two corners meet in the middle.",
+        ),
+    };
+    app.ask = Some(Ask {
+        title: title.into(),
+        message: Some(format!("{label}. {hint}")),
+        confirm: "OK".into(),
+        danger: false,
+        text: Some(format!("{}", cmd.remembered(&app.settings))),
+        what: AskFor::PathAmount(cmd),
+    });
+}
+
+/// Replace the selected shapes that `f` changes, in place, as one undo step.
+/// Returns how many changed.
+fn map_selected(app: &mut App, id: &str, f: impl Fn(&PathSpec) -> Option<PathSpec>) -> usize {
+    let specs = app.session.paths(id);
+    let sel = app.canvas.vector.sel.clone();
+    let mut changed = 0;
+    let next: Vec<PathSpec> = specs
+        .iter()
+        .enumerate()
+        .map(|(i, s)| match sel.contains(&i).then(|| f(s)).flatten() {
+            Some(n) => {
+                changed += 1;
+                n
+            }
+            None => s.clone(),
+        })
+        .collect();
+    if changed > 0 {
+        commit_and_select(app, id, next, sel);
+    }
+    changed
+}
+
+/// Simplify: fewer anchors within `tolerance` px; reports the saving.
+pub fn simplify(app: &mut App, tolerance: f64, now: f64) {
+    if app.canvas.vector.sel.is_empty() {
+        app.notify("Select shapes to simplify", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let (mut before, mut after) = (0, 0);
+    for &i in &app.canvas.vector.sel {
+        let Some(s) = specs.get(i) else { continue };
+        before += simplify::anchor_count(s);
+        after += simplify::simplify_spec(s, tolerance).as_ref().map_or_else(|| simplify::anchor_count(s), simplify::anchor_count);
+    }
+    if map_selected(app, &id, |s| simplify::simplify_spec(s, tolerance)) == 0 {
+        app.notify("Already as simple as it gets at this precision", now);
+        return;
+    }
+    app.notify(format!("Simplified: {before} → {after} points"), now);
+}
+
+/// Round Corners: every corner becomes an arc of `radius` px.
+pub fn round_corners(app: &mut App, radius: f64, now: f64) {
+    if app.canvas.vector.sel.is_empty() {
+        app.notify("Select shapes to round", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    if map_selected(app, &id, |s| round_spec_corners(s, radius)) == 0 {
+        app.notify("No corners to round", now);
+    }
+}
+
+/// Join: close one open path, or join two at their nearest ends.
+pub fn join(app: &mut App, now: f64) {
+    let mut sel = app.canvas.vector.sel.clone();
+    sel.sort_unstable();
+    if sel.is_empty() || sel.len() > 2 {
+        app.notify("Select one open path to close, or two to join", now);
+        return;
+    }
+    let Some(id) = editable_or_say(app, now) else { return };
+    let specs = app.session.paths(&id);
+    let picked: Vec<&PathSpec> = sel.iter().filter_map(|&i| specs.get(i)).collect();
+    let r = match picked.as_slice() {
+        [one] => join::close_spec(one),
+        [back, front] => join::join_specs(back, front),
+        _ => return,
+    };
+    match r {
+        Ok(spec) => replace_selection(app, &id, &[spec], true),
+        Err(reason) => app.notify(reason, now),
+    }
+}
+
 // ── Structure: groups, clipping masks, compound paths (V4) ──────────────
 
 /// The isolated group, when the canvas is inside one.
@@ -550,6 +712,9 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         "Release Compound Path (Ctrl+Alt+Shift+8)",
         "Offset Path…",
         "Outline Stroke",
+        "Simplify…",
+        "Round Corners…",
+        "Join (Ctrl+Alt+J)",
         "Type on Path",
     ]
     .map(String::from)
@@ -566,9 +731,12 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(5) => release_compound_path(app, now),
         Some(6) => ask_offset(app),
         Some(7) => outline_stroke(app, now),
-        Some(8) => crate::text_shapes::type_on_path(app, now),
-        Some(k) if k >= 9 => {
-            if let Some((_, a)) = symbol_items.get(k - 9) {
+        Some(8) => ask_amount(app, Amount::Simplify),
+        Some(9) => ask_amount(app, Amount::Round),
+        Some(10) => join(app, now),
+        Some(11) => crate::text_shapes::type_on_path(app, now),
+        Some(k) if k >= 12 => {
+            if let Some((_, a)) = symbol_items.get(k - 12) {
                 crate::symbols_ui::run(app, a.clone(), now);
             }
         }

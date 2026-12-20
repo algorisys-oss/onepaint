@@ -177,3 +177,51 @@ mod hold_drag {
         assert!(near(p[0][0], 0.0) && near(p[0][1], -d), "{:?}", p[0]);
     }
 }
+
+// Star (happypaint v0.242.0, shape-tool.test.ts "star").
+mod star {
+    use onepaint_stroke::shape::*;
+    const A: Pt = [100.0, 100.0];
+    fn star(o: DragOpts, b: Pt) -> Vec<Pt> {
+        let Some(Shape::Polygon { pts }) = drag_shape(ShapeKind::Star, A, b, o) else { panic!("expected a polygon") };
+        pts
+    }
+    fn r(p: Pt) -> f64 {
+        (p[0] - A[0]).hypot(p[1] - A[1])
+    }
+    const STAR: DragOpts = DragOpts { constrain: false, from_center: false, sides: 5, inner: 0.4 };
+
+    #[test]
+    fn five_points_alternate_outer_and_inner() {
+        let pts = star(STAR, [200.0, 100.0]);
+        assert_eq!(pts.len(), 10);
+        for (i, p) in pts.iter().enumerate() {
+            assert!((r(*p) - if i % 2 == 0 { 100.0 } else { 40.0 }).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn first_point_under_cursor_inner_bisects() {
+        let pts = star(STAR, [100.0, 20.0]);
+        assert!((pts[0][0] - 100.0).abs() < 1e-6 && (pts[0][1] - 20.0).abs() < 1e-6);
+        let a0 = (pts[0][1] - A[1]).atan2(pts[0][0] - A[0]);
+        let a1 = (pts[1][1] - A[1]).atan2(pts[1][0] - A[0]);
+        assert!((a1 - a0 - std::f64::consts::PI / 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn junk_inner_is_clamped() {
+        assert_eq!(clamp_inner(f64::NAN), 0.5);
+        assert_eq!(clamp_inner(0.0), MIN_INNER);
+        assert_eq!(clamp_inner(5.0), MAX_INNER);
+        let pts = star(DragOpts { inner: f64::NAN, ..STAR }, [200.0, 100.0]);
+        assert!((r(pts[1]) - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn default_inner_is_half() {
+        let pts = star(DragOpts::default(), [200.0, 100.0]);
+        assert_eq!(pts.len(), 12);
+        assert!((r(pts[1]) - 50.0).abs() < 1e-6);
+    }
+}

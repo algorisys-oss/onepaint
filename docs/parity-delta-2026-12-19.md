@@ -103,7 +103,14 @@ happypaint look the same in onepaint:
 
 Then the editing tools and UI:
 
-5. Star, Simplify, Round Corners and Join (v0.242.0).
+5. [x] Star, Simplify, Round Corners and Join (v0.242.0). Star is a
+   `ShapeKind` (2n points, inner ratio 0.1–0.95, Shape tool "Points" and
+   "Inner %"). `crates/vector/src/simplify.rs` ports the Schneider fit
+   (`fit_cubics`, reused by Pencil and Image Trace) and
+   `crates/vector/src/join.rs` ports close/join. Path ▾ has Simplify…,
+   Round Corners… (amounts remembered in settings) and Join, Ctrl+Alt+J.
+   Tests: `crates/vector/tests/{simplify,join}.rs` (13 + 9), star in
+   `crates/stroke/tests/shape.rs` (4), two app UI tests.
 6. Cut mode (Scissors and Knife), point selection, Average, and Join on end
    points (v0.243.0).
 7. Pencil (v0.244.0).

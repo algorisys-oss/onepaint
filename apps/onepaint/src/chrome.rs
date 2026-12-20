@@ -1736,15 +1736,22 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     crate::dock::fit_width(ui, 300.0);
     widgets::section_label(ui, "Shape");
-    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon];
+    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star];
     let cur = kinds.iter().position(|k| *k == app.canvas.options.shape_kind).unwrap_or(0);
-    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon"], cur) {
+    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon", "Star"], cur) {
         app.canvas.options.shape_kind = kinds[i];
     }
-    if app.canvas.options.shape_kind == K::Polygon {
+    if matches!(app.canvas.options.shape_kind, K::Polygon | K::Star) {
         let mut n = app.canvas.options.shape_sides as f32;
-        if widgets::slider_row(ui, "Sides", &mut n, 3.0..=12.0, |v| format!("{v:.0}")).changed() {
+        let label = if app.canvas.options.shape_kind == K::Star { "Points" } else { "Sides" };
+        if widgets::slider_row(ui, label, &mut n, 3.0..=12.0, |v| format!("{v:.0}")).changed() {
             app.canvas.options.shape_sides = onepaint_stroke::shape::clamp_sides(n as f64);
+        }
+    }
+    if app.canvas.options.shape_kind == K::Star {
+        let mut pct = (app.canvas.options.shape_inner * 100.0) as f32;
+        if widgets::slider_row(ui, "Inner %", &mut pct, 10.0..=95.0, |v| format!("{v:.0}%")).changed() {
+            app.canvas.options.shape_inner = onepaint_stroke::shape::clamp_inner(pct as f64 / 100.0);
         }
     }
     if app.canvas.options.shape_kind != K::Line {

@@ -227,6 +227,8 @@ pub struct ToolOptions {
     pub gradient_reverse: bool,
     pub shape_kind: ShapeKind,
     pub shape_sides: u32,
+    /// Star: inner radius / outer radius (happypaint v0.242.0).
+    pub shape_inner: f64,
     pub shape_fill: bool,
     pub background: onepaint_color::Rgba,
     /// Pen: closed paths get a fill in the current colour.
@@ -255,6 +257,7 @@ impl Default for ToolOptions {
             gradient_reverse: false,
             shape_kind: ShapeKind::Line,
             shape_sides: 6,
+            shape_inner: onepaint_stroke::shape::DEFAULT_INNER,
             shape_fill: false,
             background: onepaint_color::Rgba::WHITE,
             pen_fill: false,
@@ -1576,7 +1579,7 @@ impl Canvas {
                             let m = ui.input(|i| i.modifiers);
                             let (o, maker) = (self.options, self.vector.maker.clone());
                             let make = |a: Pt, b: Pt| {
-                                let o2 = DragOpts { constrain: m.shift, from_center: m.alt, sides: o.shape_sides };
+                                let o2 = DragOpts { constrain: m.shift, from_center: m.alt, sides: o.shape_sides, inner: o.shape_inner };
                                 drag_shape(o.shape_kind, a, b, o2).and_then(|sh| maker.as_ref().map(|mk| mk.spec(&sh)))
                             };
                             crate::vselect::drag(vd, &mut self.vector, session, d, p, m, make);
@@ -1613,7 +1616,12 @@ impl Canvas {
                         }
                         Drag::ShapeTool { start, shape } => {
                             let alt = ui.input(|i| i.modifiers.alt);
-                            let o = DragOpts { constrain: shift, from_center: alt, sides: self.options.shape_sides };
+                            let o = DragOpts {
+                                constrain: shift,
+                                from_center: alt,
+                                sides: self.options.shape_sides,
+                                inner: self.options.shape_inner,
+                            };
                             *shape = drag_shape(self.options.shape_kind, *start, d, o);
                             if let Some(sh) = shape.clone() {
                                 Self::preview_shape(session, &sh, None);

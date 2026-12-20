@@ -1646,6 +1646,11 @@ impl App {
                 if on(Action::VectorReleaseCompound) {
                     vops::release_compound_path(self, now);
                 }
+                if on(Action::VectorJoin) {
+                    vops::join(self, now);
+                }
+            } else if on(Action::VectorJoin) {
+                self.notify("Select open paths with Select Shape (A) to join them", now);
             }
             if on(Action::CreateOutlines) {
                 text_shapes::create_outlines_here(self, now);

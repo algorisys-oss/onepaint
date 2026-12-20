@@ -220,16 +220,24 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         }
         Tool::Shape => {
             use onepaint_stroke::shape::ShapeKind as K;
-            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon];
+            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star];
             let o = &mut app.canvas.options;
             let cur = kinds.iter().position(|k| *k == o.shape_kind).unwrap_or(0);
-            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon"], cur) {
+            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star"], cur) {
                 o.shape_kind = kinds[i];
             }
-            if o.shape_kind == K::Polygon {
+            if matches!(o.shape_kind, K::Polygon | K::Star) {
                 let mut n = o.shape_sides as f32;
-                if inline_slider(ui, "Sides", &mut n, 3.0..=12.0, 60.0, show_pct).changed() {
+                let label = if o.shape_kind == K::Star { "Points" } else { "Sides" };
+                if inline_slider(ui, label, &mut n, 3.0..=12.0, 60.0, show_pct).changed() {
                     o.shape_sides = onepaint_stroke::shape::clamp_sides(n as f64);
+                }
+            }
+            if o.shape_kind == K::Star {
+                // The valleys' depth, as a percent of the tips (10–95).
+                let mut pct = (o.shape_inner * 100.0) as f32;
+                if inline_slider(ui, "Inner %", &mut pct, 10.0..=95.0, 60.0, show_pct).changed() {
+                    o.shape_inner = onepaint_stroke::shape::clamp_inner(pct as f64 / 100.0);
                 }
             }
             if o.shape_kind != K::Line && chip(ui, "Fill", o.shape_fill).clicked() {

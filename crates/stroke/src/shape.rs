@@ -12,6 +12,9 @@ pub enum ShapeKind {
     Ellipse,
     Rect,
     Polygon,
+    /// A polygon of 2n vertices alternating the outer and inner radius
+    /// (v0.242.0), so polygon editing applies as is.
+    Star,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,13 +49,26 @@ pub struct DragOpts {
     pub constrain: bool,
     /// Alt: grow from the press point.
     pub from_center: bool,
+    /// Vertex count for `Polygon`, point count for `Star`.
     pub sides: u32,
+    /// `Star` only: inner radius / outer radius.
+    pub inner: f64,
 }
 
 impl Default for DragOpts {
     fn default() -> Self {
-        Self { constrain: false, from_center: false, sides: 6 }
+        Self { constrain: false, from_center: false, sides: 6, inner: DEFAULT_INNER }
     }
+}
+
+/// Star inner radius as a fraction of the outer one (v0.242.0).
+pub const MIN_INNER: f64 = 0.1;
+pub const MAX_INNER: f64 = 0.95;
+pub const DEFAULT_INNER: f64 = 0.5;
+
+/// A usable star inner ratio from any input; junk falls back to 0.5.
+pub fn clamp_inner(n: f64) -> f64 {
+    if !n.is_finite() { DEFAULT_INNER } else { n.clamp(MIN_INNER, MAX_INNER) }
 }
 
 const MIN_DRAG: f64 = 2.0;
@@ -81,12 +97,24 @@ pub fn drag_shape(kind: ShapeKind, a: Pt, b: Pt, o: DragOpts) -> Option<Shape> {
             let from = if o.from_center { [a[0] - dx, a[1] - dy] } else { a };
             Shape::Line { a: from, b: if o.constrain { snap45(from, b) } else { b } }
         }
-        ShapeKind::Polygon => {
+        ShapeKind::Polygon | ShapeKind::Star => {
             let n = o.sides.clamp(3, 12);
             let r = dx.hypot(dy);
             let mut rot = dy.atan2(dx);
             if o.constrain {
                 rot = (rot / ANGLE_STEP).round() * ANGLE_STEP;
+            }
+            if kind == ShapeKind::Star {
+                let ri = r * clamp_inner(o.inner);
+                return Some(Shape::Polygon {
+                    pts: (0..2 * n)
+                        .map(|i| {
+                            let t = rot + i as f64 * PI / n as f64;
+                            let rr = if i % 2 == 0 { r } else { ri };
+                            [a[0] + rr * t.cos(), a[1] + rr * t.sin()]
+                        })
+                        .collect(),
+                });
             }
             Shape::Polygon {
                 pts: (0..n)

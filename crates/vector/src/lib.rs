@@ -5,12 +5,14 @@
 pub mod compound;
 pub mod edit;
 pub mod gradient;
+pub mod join;
 pub mod offset;
 pub mod pathfinder;
 pub mod refit;
 pub mod render;
 pub mod select;
 pub mod shadow;
+pub mod simplify;
 pub mod snap;
 pub mod style;
 pub mod svg_export;

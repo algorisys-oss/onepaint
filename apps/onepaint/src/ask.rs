@@ -13,6 +13,8 @@ pub enum AskFor {
     SaveSelection,
     /// Offset Path's distance (spec 66 V3).
     OffsetPath,
+    /// Simplify's precision or Round Corners' radius (happypaint v0.242.0).
+    PathAmount(crate::vops::Amount),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +121,17 @@ fn answered(app: &mut App, ctx: &egui::Context, ask: Ask) {
                 crate::vops::offset_path(app, d, now);
             }
             None => app.notify("Enter a distance other than 0, up to ±1000 px", now),
+        },
+        AskFor::PathAmount(cmd) => match ask.text.as_deref().and_then(|t| cmd.parse(t)) {
+            Some(v) => {
+                cmd.remember(&mut app.settings, v);
+                app.settings.save();
+                cmd.run(app, v, now);
+            }
+            None => {
+                let (lo, hi) = cmd.range();
+                app.notify(format!("Enter a number from {lo} to {hi} px"), now);
+            }
         },
     }
 }

@@ -73,12 +73,13 @@ actions! {
     ToolMixer = "tool-mixer", "Mixer brush", Tools, ["shift+b"];
     ToolText = "tool-text", "Text", Tools, ["t"];
     ToolPen = "tool-pen", "Pen (vector path)", Tools, ["p"];
-    ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon)", Tools, ["u"];
+    ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon / star)", Tools, ["u"];
     ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
     ToolArtboard = "tool-artboard", "Artboard", Tools, ["shift+c"];
     VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];
     VectorReleaseClip = "vector-release-clip", "Release clipping mask", Vectors, ["ctrl+alt+7"];
     VectorCompound = "vector-compound", "Make compound path", Vectors, ["ctrl+8"];
+    VectorJoin = "vector-join", "Join paths (close one, or join two)", Vectors, ["ctrl+alt+j"];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];

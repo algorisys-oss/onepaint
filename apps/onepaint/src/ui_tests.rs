@@ -1845,3 +1845,88 @@ fn a_doubled_press_is_one_stroke_and_one_undo_step() {
         assert_eq!(h.state().session.history_len() - before, 1, "{tool:?}");
     }
 }
+
+/// happypaint v0.242.0: Simplify, Round Corners and Join, each one undo
+/// step on the picked shapes; Ctrl+Alt+J joins.
+#[test]
+fn simplify_round_corners_and_join() {
+    use onepaint_stroke::bezier::{PathAnchor, PathSpec, PathStroke, Subpath};
+    let mut h = harness();
+    h.run();
+    let circle = PathSpec {
+        subpaths: vec![Subpath {
+            anchors: (0..200)
+                .map(|i| {
+                    let t = i as f64 * std::f64::consts::TAU / 200.0;
+                    PathAnchor::corner(300.0 + 80.0 * t.cos(), 300.0 + 80.0 * t.sin())
+                })
+                .collect(),
+            closed: true,
+        }],
+        stroke: Some(PathStroke { size: 2.0, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    let open = |pts: &[[f64; 2]]| PathSpec {
+        subpaths: vec![Subpath { anchors: pts.iter().map(|p| PathAnchor::corner(p[0], p[1])).collect(), closed: false }],
+        stroke: Some(PathStroke { size: 2.0, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    let specs = vec![circle, open(&[[50.0, 50.0], [150.0, 50.0], [150.0, 150.0]]), open(&[[200.0, 150.0], [250.0, 50.0]])];
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
+    let count = |s: &PathSpec| s.subpaths.iter().map(|s| s.anchors.len()).sum::<usize>();
+
+    // Simplify the circle: far fewer points, one step; again changes nothing.
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    let n = h.state().session.history_len();
+    crate::vops::simplify(h.state_mut(), 1.0, 0.0);
+    h.run();
+    assert!(count(&paths(&h)[0]) <= 12, "{}", count(&paths(&h)[0]));
+    assert_eq!(h.state().session.history_len(), n + 1);
+    crate::vops::simplify(h.state_mut(), 1.0, 0.0);
+    assert_eq!(h.state().session.history_len(), n + 1, "already simple: no step");
+
+    // Round Corners on the open bend: its one inner corner becomes an arc.
+    h.state_mut().canvas.vector.select(&id, vec![1]);
+    crate::vops::round_corners(h.state_mut(), 10.0, 0.0);
+    h.run();
+    assert_eq!(count(&paths(&h)[1]), 4, "the corner splits into two arc ends");
+
+    // Ctrl+Alt+J joins the two open paths into one, selected.
+    h.state_mut().canvas.vector.select(&id, vec![1, 2]);
+    key(&mut h, egui::Key::J, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
+    let p = paths(&h);
+    assert_eq!(p.len(), 2);
+    assert_eq!(h.state().canvas.vector.sel.len(), 1);
+    let joined = &p[h.state().canvas.vector.sel[0]];
+    assert_eq!(count(joined), 6);
+    assert!(!joined.subpaths[0].closed);
+
+    // Join on that one path closes it.
+    crate::vops::join(h.state_mut(), 0.0);
+    h.run();
+    let p = paths(&h);
+    assert!(p[h.state().canvas.vector.sel[0]].subpaths[0].closed);
+}
+
+/// happypaint v0.242.0: the Shape tool's Star; a drag makes 2n points.
+#[test]
+fn the_shape_tool_draws_a_star() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    key(&mut h, egui::Key::U, egui::Modifiers::NONE);
+    {
+        let o = &mut h.state_mut().canvas.options;
+        (o.shape_kind, o.shape_sides, o.shape_inner) = (onepaint_stroke::shape::ShapeKind::Star, 5, 0.4);
+    }
+    let r = h.state().canvas.screen_rect;
+    drag(&mut h, r.center(), r.center() + egui::vec2(80.0, 0.0));
+    let p = h.state().session.paths(&id);
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].subpaths[0].anchors.len(), 10);
+}

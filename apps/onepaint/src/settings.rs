@@ -85,6 +85,10 @@ pub struct Settings {
     pub vector_style: onepaint_engine::vector::style::VectorStyle,
     /// Offset Path's distance, px (`happypaint:offset-distance`).
     pub offset_distance: f64,
+    /// Simplify's precision, px (`happypaint:simplify-precision`).
+    pub simplify_precision: f64,
+    /// Round Corners' radius, px (`happypaint:round-radius`).
+    pub round_radius: f64,
     /// Smart guides: vector shapes snap to each other
     /// (`happypaint-smart-guides`).
     pub smart_guides: bool,
@@ -141,6 +145,8 @@ impl Default for Settings {
             transform_ref: Default::default(),
             vector_style: Default::default(),
             offset_distance: 10.0,
+            simplify_precision: crate::vops::Amount::Simplify.default_value(),
+            round_radius: crate::vops::Amount::Round.default_value(),
             smart_guides: true,
             artboard_move_art: true,
             brush_recent: Default::default(),
