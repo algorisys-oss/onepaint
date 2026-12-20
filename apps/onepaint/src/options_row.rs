@@ -220,10 +220,10 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         }
         Tool::Shape => {
             use onepaint_stroke::shape::ShapeKind as K;
-            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star];
+            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Pencil];
             let o = &mut app.canvas.options;
             let cur = kinds.iter().position(|k| *k == o.shape_kind).unwrap_or(0);
-            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star"], cur) {
+            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Pencil"], cur) {
                 o.shape_kind = kinds[i];
             }
             if matches!(o.shape_kind, K::Polygon | K::Star) {
@@ -238,6 +238,14 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
                 let mut pct = (o.shape_inner * 100.0) as f32;
                 if inline_slider(ui, "Inner %", &mut pct, 10.0..=95.0, 60.0, show_pct).changed() {
                     o.shape_inner = onepaint_stroke::shape::clamp_inner(pct as f64 / 100.0);
+                }
+            }
+            if o.shape_kind == K::Pencil {
+                // How far (screen px) the path may stray from the stroke.
+                use onepaint_engine::vector::pencil::{MAX_PENCIL_SMOOTH, MIN_PENCIL_SMOOTH, clamp_pencil_smooth};
+                let mut v = o.pencil_smooth as f32;
+                if inline_slider(ui, "Smooth", &mut v, MIN_PENCIL_SMOOTH as f32..=MAX_PENCIL_SMOOTH as f32, 60.0, show_pct).changed() {
+                    o.pencil_smooth = clamp_pencil_smooth(f64::from(v));
                 }
             }
             if o.shape_kind != K::Line && chip(ui, "Fill", o.shape_fill).clicked() {

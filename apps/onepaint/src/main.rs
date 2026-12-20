@@ -1634,6 +1634,10 @@ impl App {
             if on(Action::ToolPen) {
                 self.set_tool(Tool::Pen);
             }
+            if on(Action::ToolPencil) {
+                self.set_tool(Tool::Shape);
+                self.canvas.options.shape_kind = onepaint_stroke::shape::ShapeKind::Pencil;
+            }
             if self.session.tool() == Tool::SelectShape {
                 if on(Action::VectorClip) {
                     vops::make_clip(self, now);

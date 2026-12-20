@@ -9,6 +9,7 @@ pub mod gradient;
 pub mod join;
 pub mod offset;
 pub mod pathfinder;
+pub mod pencil;
 pub mod points;
 pub mod refit;
 pub mod render;

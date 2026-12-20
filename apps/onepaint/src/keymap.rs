@@ -74,6 +74,7 @@ actions! {
     ToolText = "tool-text", "Text", Tools, ["t"];
     ToolPen = "tool-pen", "Pen (vector path)", Tools, ["p"];
     ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon / star)", Tools, ["u"];
+    ToolPencil = "tool-pencil", "Pencil — freehand into an editable path (Shape tool, vector layers)", Tools, ["shift+n"];
     ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
     ToolArtboard = "tool-artboard", "Artboard", Tools, ["shift+c"];
     VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];

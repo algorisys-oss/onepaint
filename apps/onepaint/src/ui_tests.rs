@@ -2052,3 +2052,47 @@ fn picked_points_move_average_and_delete() {
     assert_eq!(pts(&h).len(), 3);
     assert_eq!(h.state().session.paths(&id).len(), 1);
 }
+
+/// happypaint v0.244.0: Shift+N picks the Pencil; a freehand drag on a
+/// vector layer becomes a few smooth anchors, one undo step; a tap adds
+/// nothing; on a paint layer it says why it draws nothing.
+#[test]
+fn the_pencil_fits_a_freehand_stroke() {
+    let mut h = harness();
+    h.run();
+    key(&mut h, egui::Key::N, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().session.tool(), Tool::Shape);
+    assert_eq!(h.state().canvas.options.shape_kind, onepaint_stroke::shape::ShapeKind::Pencil);
+    // A paint layer: a notice, no shape.
+    // Single steps: a run would wait the toast out.
+    let c = h.state().canvas.screen_rect.center();
+    h.event(Event::PointerMoved(c));
+    h.step();
+    press(&mut h, c, true, Default::default());
+    press(&mut h, c, false, Default::default());
+    h.step();
+    let toast = h.state().toast.as_ref().map(|t| t.0.clone());
+    assert!(toast.as_deref().is_some_and(|n| n.contains("vector layer")), "{toast:?}");
+
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    let n = h.state().session.history_len();
+    // A wavy stroke, point by point.
+    h.event(Event::PointerMoved(c));
+    h.step();
+    press(&mut h, c, true, Default::default());
+    for i in 1..=60 {
+        let x = i as f32 * 4.0;
+        h.event(Event::PointerMoved(c + vec2(x, 30.0 * (x / 40.0).sin())));
+        h.step();
+    }
+    press(&mut h, c + vec2(240.0, 30.0 * 6f32.sin()), false, Default::default());
+    h.run();
+    let p = h.state().session.paths(&id);
+    assert_eq!(p.len(), 1);
+    let a = &p[0].subpaths[0].anchors;
+    assert!(!p[0].subpaths[0].closed);
+    assert!(a.len() >= 2 && a.len() < 12, "{} anchors", a.len());
+    assert_eq!(h.state().session.history_len(), n + 1, "one undo step");
+    assert_eq!(h.state().canvas.vector.sel, [0]);
+}

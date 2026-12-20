@@ -259,6 +259,15 @@ pub enum VDrag {
         picked: Vec<usize>,
         remove: bool,
     },
+    /// The Shape tool's Pencil on a vector layer: the raw stroke shows while
+    /// drawing; release fits it (`smooth` screen px at `scale`).
+    Pencil {
+        pts: Vec<Pt>,
+        base: Vec<PathSpec>,
+        scale: f64,
+        smooth: f64,
+        live: bool,
+    },
     /// The Shape tool on a vector layer: the shape follows the drag.
     NewShape {
         start: Pt,
@@ -557,6 +566,20 @@ pub fn drag(
             }
         }
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
+        VDrag::Pencil { pts, base, scale, live, .. } => {
+            // Half a screen pixel between kept points.
+            if pts.last().is_some_and(|q| (d[0] - q[0]).hypot(d[1] - q[1]) * *scale < 0.5) {
+                return;
+            }
+            pts.push(d);
+            let Some(mk) = vs.maker.as_ref() else { return };
+            let raw = onepaint_stroke::bezier::Subpath {
+                anchors: pts.iter().map(|p| onepaint_stroke::bezier::PathAnchor::corner(p[0], p[1])).collect(),
+                closed: false,
+            };
+            *live = true;
+            commit(session, &id, base.iter().cloned().chain([mk.path_spec(raw, false)]).collect(), true);
+        }
         VDrag::NewShape { start, base, live, has } => {
             match new_shape(*start, crate::vsnap::snap_point(vs, session, d, (true, true), &[])) {
                 Some(spec) => {
@@ -633,6 +656,27 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                 vs.nodes = true;
             }
         }
+        VDrag::Pencil { pts, base, scale, smooth, live } => {
+            // Fit to within the smoothing (screen px → doc); ends within 10
+            // screen px close it.
+            let fitted = onepaint_engine::vector::pencil::fit_freehand(&pts, smooth / scale, 10.0 / scale);
+            match (fitted, vs.maker.as_ref()) {
+                (Some(sp), Some(mk)) => {
+                    let closed = sp.closed;
+                    commit(session, &id, base.into_iter().chain([mk.path_spec(sp, closed)]).collect(), true);
+                    let _ = session.execute(Command::SealHistory);
+                    let n = session.paths(&id).len();
+                    if n > 0 {
+                        vs.select(&id, vec![n - 1]);
+                    }
+                }
+                // A tap: take the raw stroke back.
+                _ if live => {
+                    let _ = session.execute(Command::Undo);
+                }
+                _ => {}
+            }
+        }
         VDrag::NewShape { live, has, .. } => {
             if live && !has {
                 // The drag ended as a tap: take the half-made shape back.
@@ -698,10 +742,16 @@ impl NewShapeStyle {
     /// never fills.
     pub fn spec(&self, shape: &onepaint_stroke::shape::Shape) -> PathSpec {
         let line = matches!(shape, onepaint_stroke::shape::Shape::Line { .. });
+        self.path_spec(onepaint_stroke::shape::shape_to_subpath(shape), !line)
+    }
+
+    /// One subpath in the style (`vectorPathSpec`); `fillable` says whether
+    /// the Fill toggle applies (not to a line or an open pencil stroke).
+    pub fn path_spec(&self, subpath: onepaint_stroke::bezier::Subpath, fillable: bool) -> PathSpec {
         PathSpec {
-            subpaths: vec![onepaint_stroke::shape::shape_to_subpath(shape)],
+            subpaths: vec![subpath],
             stroke: Some(style::stroke_for_new_path(&self.style, &self.brush, self.fg)),
-            fill: style::fill_for_new_path(&self.style, self.fill && !line, self.fg, self.bg, 1.0),
+            fill: style::fill_for_new_path(&self.style, self.fill && fillable, self.fg, self.bg, 1.0),
             ..Default::default()
         }
     }

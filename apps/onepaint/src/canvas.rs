@@ -229,6 +229,8 @@ pub struct ToolOptions {
     pub shape_sides: u32,
     /// Star: inner radius / outer radius (happypaint v0.242.0).
     pub shape_inner: f64,
+    /// Pencil smoothing, screen px (happypaint v0.244.0).
+    pub pencil_smooth: f64,
     pub shape_fill: bool,
     pub background: onepaint_color::Rgba,
     /// Pen: closed paths get a fill in the current colour.
@@ -258,6 +260,7 @@ impl Default for ToolOptions {
             shape_kind: ShapeKind::Line,
             shape_sides: 6,
             shape_inner: onepaint_stroke::shape::DEFAULT_INNER,
+            pencil_smooth: onepaint_engine::vector::pencil::DEFAULT_PENCIL_SMOOTH,
             shape_fill: false,
             background: onepaint_color::Rgba::WHITE,
             pen_fill: false,
@@ -1135,7 +1138,20 @@ impl Canvas {
                 let seed = (time_ms as u64 % 0x7fff_ffff) as u32;
                 self.vector.maker = Some(crate::vselect::NewShapeStyle::of(session, self.vector.style, o.shape_fill, o.background, seed));
                 let base = session.paths(session.active());
-                Drag::Vector(crate::vselect::VDrag::NewShape { start: d, base, live: false, has: false })
+                if o.shape_kind == ShapeKind::Pencil {
+                    let (scale, smooth) = (self.view.scale, o.pencil_smooth);
+                    Drag::Vector(crate::vselect::VDrag::Pencil { pts: vec![d], base, scale, smooth, live: false })
+                } else {
+                    Drag::Vector(crate::vselect::VDrag::NewShape { start: d, base, live: false, has: false })
+                }
+            }
+            Tool::Shape if self.options.shape_kind == ShapeKind::Pencil => {
+                // The Pencil makes editable paths; a paint layer has the Brush.
+                self.notice = Some(
+                    "The Pencil draws editable paths on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here"
+                        .into(),
+                );
+                Drag::None
             }
             Tool::Shape => Drag::ShapeTool { start: d, shape: None },
             Tool::SelectShape => Drag::Vector(crate::vselect::press(&mut self.vector, session, d, p, m, self.view.scale)),

@@ -121,7 +121,13 @@ Then the editing tools and UI:
    straight side lands under the pointer (3t² − 2t³), and the refit fits
    corner-to-corner runs with `fit_cubics` (a knifed circle no longer sags).
    Tests: `crates/vector/tests/{cut,points}.rs` (18 + 9), two UI tests.
-7. Pencil (v0.244.0).
+7. [x] Pencil (v0.244.0). `crates/vector/src/pencil.rs` ports `fitFreehand`
+   (windowed corners, arc-length smoothing, quadratic tangents, split
+   tangents into `fit_cubics`). `ShapeKind::Pencil` with Smooth (screen px),
+   Shift+N; the raw stroke shows while drawing, release fits it (ends within
+   10 screen px close it), one undo step; on a paint layer it says why.
+   Tests: `crates/vector/tests/pencil.rs` (8, the jitter in JS doubles),
+   one UI test.
 8. Global swatches UI (v0.245.0).
 9. Recolour Artwork (v0.246.0).
 10. Width tool UI (v0.248.0).

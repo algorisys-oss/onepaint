@@ -15,6 +15,9 @@ pub enum ShapeKind {
     /// A polygon of 2n vertices alternating the outer and inner radius
     /// (v0.242.0), so polygon editing applies as is.
     Star,
+    /// Freehand (v0.244.0): no drag geometry here; the canvas collects the
+    /// pointer's path and fits it (`vector::pencil`).
+    Pencil,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +96,7 @@ pub fn drag_shape(kind: ShapeKind, a: Pt, b: Pt, o: DragOpts) -> Option<Shape> {
         return None;
     }
     Some(match kind {
+        ShapeKind::Pencil => return None,
         ShapeKind::Line => {
             let from = if o.from_center { [a[0] - dx, a[1] - dy] } else { a };
             Shape::Line { a: from, b: if o.constrain { snap45(from, b) } else { b } }
