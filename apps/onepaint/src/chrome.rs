@@ -2176,9 +2176,9 @@ fn guides(app: &mut App, ui: &mut Ui) {
 
         widgets::section_label(ui, "Rulers and guide lines");
         widgets::toggle(ui, &mut g.rulers, "Rulers (Shift+R): drag a guide out of a bar");
-        let units = ["px", "cm", "in"];
+        let units = onepaint_stroke::guide_lines::GUIDE_UNITS;
         let cur = units.iter().position(|u| *u == g.units).unwrap_or(0);
-        if let Some(i) = segmented(ui, &["px", "cm", "in"], cur) {
+        if let Some(i) = segmented(ui, &units, cur) {
             g.units = units[i].into();
         }
         widgets::toggle(ui, &mut g.snap_guides, "Snap to guide lines");

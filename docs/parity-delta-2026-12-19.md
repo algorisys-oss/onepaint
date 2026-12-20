@@ -177,7 +177,19 @@ Then the editing tools and UI:
    Smooth and New edge). Each change is one undo step; Expand selects the
    parts and says when it drops a shadow. Licence feature
    `vector-appearance`. Divergence 116. Test: one UI test.
-13. Units (mm, pt) and Transform Each (v0.252.0).
+13. [x] Units (mm, pt) and Transform Each (v0.252.0).
+   Units: `guide_lines` has `GUIDE_UNITS` (px, pt, mm, cm, in),
+   `unit_factor`, `unit_decimals` and `unit_spoken`; rulers, the measure
+   readout and the transform X / Y / W / H fields use the ruler unit at the
+   drawing's DPI (Transform & Align's unit menu, View ▸ Units, the Guides
+   panel). `eval_expr::evaluate_with_units` and `inline::inline_length`
+   take `10mm`, `2in`, `72pt + 10mm`. The unit is saved with the drawing.
+   Transform Each: `vector::transform_each` and `edit::units_of`; Path ▾ ▸
+   Transform Each… (scale, move in the ruler unit, rotate, reflect, Random
+   with New amounts, reference point; Reset / Cancel / Copy / OK; the
+   options are remembered). Tests: `crates/vector/tests/transform_each.rs`
+   (9), 4 in `crates/stroke/tests/guide_lines.rs`, 3 in `eval_expr`, two UI
+   tests.
 
 happypaint's performance notes for these features:
 

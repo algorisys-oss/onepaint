@@ -91,6 +91,8 @@ pub struct Settings {
     pub round_radius: f64,
     /// Image Trace's last options (`happypaint:image-trace`).
     pub image_trace: onepaint_engine::vector::image_trace::TraceOptions,
+    /// Transform Each's last options (`happypaint:transform-each`).
+    pub transform_each: onepaint_engine::vector::transform_each::TransformEachOptions,
     /// Smart guides: vector shapes snap to each other
     /// (`happypaint-smart-guides`).
     pub smart_guides: bool,
@@ -150,6 +152,7 @@ impl Default for Settings {
             simplify_precision: crate::vops::Amount::Simplify.default_value(),
             round_radius: crate::vops::Amount::Round.default_value(),
             image_trace: Default::default(),
+            transform_each: Default::default(),
             smart_guides: true,
             artboard_move_art: true,
             brush_recent: Default::default(),

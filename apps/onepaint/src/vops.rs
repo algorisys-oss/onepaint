@@ -727,6 +727,7 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
     items.push("Recolour Artwork…".into());
     items.push("Width (Shift+W)".into());
     items.push("Appearance…".into());
+    items.push("Transform Each…".into());
     let symbol_items = crate::symbols_ui::menu_items(app);
     items.extend(symbol_items.iter().map(|(l, _)| l.clone()));
     let labels: Vec<&str> = items.iter().map(String::as_str).collect();
@@ -747,8 +748,9 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(13) => crate::recolor_ui::begin(app, now),
         Some(14) => crate::vwidth::toggle(app, now),
         Some(15) => crate::appearance_ui::open(app),
-        Some(k) if k >= 16 => {
-            if let Some((_, a)) = symbol_items.get(k - 16) {
+        Some(16) => crate::each_ui::begin(app, now),
+        Some(k) if k >= 17 => {
+            if let Some((_, a)) = symbol_items.get(k - 17) {
                 crate::symbols_ui::run(app, a.clone(), now);
             }
         }

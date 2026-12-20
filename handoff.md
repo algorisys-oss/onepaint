@@ -18,9 +18,10 @@ Join; see the delta file; 45f7f85) and D6 (Cut mode, points; see the
 delta file; aefd00e), D7 (Pencil; d945889), D8 (global swatches; c3db45a)
 D9 (Recolour Artwork; 638a87f), D10 (Width tool, plus the Alt
 eyedropper no longer eats Select Shape's Alt presses; 388d382) and D11
-(Image Trace; dabdeaf) and D12 (the Appearance / Effects panel). Next:
-D13 units (mm, pt) and Transform Each (happypaint v0.252.0). Remaining:
-section D item 13 (the editing tools and their UI:
+(Image Trace; dabdeaf), D12 (the Appearance / Effects panel; b0a6bd1)
+and D13 (units and Transform Each). Section D is done. Next: review
+happypaint past v0.252.7 (Transform Again is v0.252.11). Remaining: none
+in section D (the editing tools and their UI:
 Star/Simplify/Round Corners/Join, Cut mode, Pencil, swatches, Recolour, the
 Width tool, Image Trace, the Appearance/Effects panels, units and Transform
 Each). The engine helpers already exist for Round Corners

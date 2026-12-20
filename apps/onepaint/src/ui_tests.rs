@@ -2507,3 +2507,124 @@ fn the_appearance_panel_stacks_paints_and_effects() {
     assert_eq!(h.state().session.paths(&id).len(), 2);
     assert_eq!(spec(&h, 0).effects.map(|e| e.len()), Some(2));
 }
+
+/// Units (happypaint v0.252.0): View ▸ Units ▸ mm shows the transform
+/// fields in millimetres at the drawing's DPI, and a typed number may name
+/// its own unit.
+#[test]
+fn the_transform_fields_show_and_take_mm_and_inches() {
+    use crate::workspace::Workspace;
+    let mut h = harness_sized(1400.0, 900.0);
+    h.run();
+    let spin = egui::accesskit::Role::SpinButton;
+    let app = h.state_mut();
+    app.workspaces.set(Workspace::Pro, &mut app.layout, 1400.0).unwrap();
+    let s = &mut h.state_mut().session;
+    s.execute(Command::AddLayer).unwrap();
+    let poly = onepaint_selection::rect_polygon([100.0, 100.0], [300.0, 200.0]);
+    s.execute(Command::SelectShape { contours: vec![poly], mode: onepaint_selection::Mode::Replace, antialias: false }).unwrap();
+    s.execute(Command::FillSelection).unwrap();
+    s.execute(Command::Deselect).unwrap();
+    let dpi = s.doc().dpi;
+    h.state_mut().set_tool(Tool::Move);
+    h.run();
+    crate::align_ui::set_units(h.state_mut(), "mm");
+    h.run();
+    assert_eq!(h.state().session.guides().units, "mm");
+    // 200 px wide at the drawing's DPI, shown in mm.
+    let w_mm = 200.0 / (dpi / 25.4);
+    let shown = egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_role_and_label(spin, "W")).numeric_value().unwrap_or_default();
+    assert!((shown - w_mm).abs() < 0.01, "W shows {shown} mm, want {w_mm}");
+    // `1in` in a mm field: one inch, whatever the unit.
+    type_into(&mut h, spin, "W", "1in");
+    let (_, b) = h.state().session.transform_state().unwrap();
+    let doc = [f64::from(h.state().session.doc().width), f64::from(h.state().session.doc().height)];
+    let at = h.state().settings.transform_ref;
+    let f = h.state().canvas.xform.fields_at(doc, b, at);
+    assert!((f.w - dpi).abs() < 1e-6, "W is one inch = {dpi} px: {f:?}");
+    // The menu lists every unit; px comes back.
+    crate::align_ui::set_units(h.state_mut(), "px");
+    assert_eq!(h.state().session.guides().units, "px");
+}
+
+/// Transform Each (happypaint v0.252.0): each shape about its own centre;
+/// OK is one step, Copy keeps the originals, Cancel puts them back.
+#[test]
+fn transform_each_scales_each_shape_about_its_own_centre() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath, bounds};
+    let mut h = harness();
+    h.run();
+    let sq = |x: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: vec![
+                PathAnchor::corner(x, 100.0),
+                PathAnchor::corner(x + 100.0, 100.0),
+                PathAnchor::corner(x + 100.0, 200.0),
+                PathAnchor::corner(x, 200.0),
+            ],
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.5, 0.5, 0.5], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq(100.0), sq(400.0)], tree: None, live: false })
+        .unwrap();
+    h.state_mut().set_tool(Tool::SelectShape);
+    {
+        let app = h.state_mut();
+        app.canvas.vector.sync(&app.session);
+        app.canvas.vector.select(&id, vec![0, 1]);
+    }
+    let bx = |h: &Harness<'_, App>, i: usize| bounds(std::slice::from_ref(&h.state().session.paths(&id)[i])).unwrap();
+    let n = h.state().session.history_len();
+
+    // Cancel: the preview goes, nothing is left behind.
+    crate::each_ui::begin(h.state_mut(), 0.0);
+    assert_eq!(h.state().each.as_ref().map(crate::each_ui::Each::objects), Some(2));
+    if let Some(e) = h.state_mut().each.as_mut() {
+        (e.opts.scale_x, e.opts.scale_y) = (50.0, 50.0);
+    }
+    h.run();
+    assert_eq!(bx(&h, 0), [125.0, 125.0, 50.0, 50.0], "previewed about its own centre");
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.state().each.is_none());
+    assert_eq!(bx(&h, 0), [100.0, 100.0, 100.0, 100.0]);
+    assert_eq!(h.state().session.paths(&id).len(), 2);
+
+    // OK: one step; the options are remembered.
+    crate::each_ui::begin(h.state_mut(), 0.0);
+    if let Some(e) = h.state_mut().each.as_mut() {
+        (e.opts.scale_x, e.opts.scale_y) = (50.0, 50.0);
+    }
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(bx(&h, 0), [125.0, 125.0, 50.0, 50.0]);
+    assert_eq!(bx(&h, 1), [425.0, 125.0, 50.0, 50.0]);
+    assert_eq!(h.state().session.history_len(), n + 1, "one step for the scale");
+    assert_eq!(h.state().settings.transform_each.scale_x, 50.0);
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!(bx(&h, 0), [100.0, 100.0, 100.0, 100.0], "one undo puts it back");
+
+    // Copy: the originals stay, the copies go on top, selected.
+    crate::each_ui::begin(h.state_mut(), 0.0);
+    if let Some(e) = h.state_mut().each.as_mut() {
+        e.opts = Default::default();
+        e.opts.move_x = 10.0;
+    }
+    h.run();
+    h.get_by_label("Copy").click();
+    h.run();
+    let specs = h.state().session.paths(&id);
+    assert_eq!(specs.len(), 4);
+    assert_eq!(bx(&h, 0), [100.0, 100.0, 100.0, 100.0]);
+    assert_eq!(bx(&h, 2), [110.0, 100.0, 100.0, 100.0]);
+    assert_eq!(h.state().canvas.vector.sel, vec![2, 3]);
+    let ids: std::collections::HashSet<_> = specs.iter().filter_map(|s| s.id.clone()).collect();
+    assert!(ids.len() == 4 || specs.iter().all(|s| s.id.is_none()), "copies get their own ids: {ids:?}");
+}

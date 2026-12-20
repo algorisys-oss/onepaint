@@ -290,6 +290,45 @@ pub fn expand_to_units(tree: Option<&[VectorNode]>, paths: &[PathSpec], indices:
     (0..paths.len()).filter(|&i| unit_at(i).is_some_and(|u| want.contains(&u))).collect()
 }
 
+/// The selected shapes split into the objects that transform as one
+/// (Transform Each, `unitsOf`): a whole group of the scope, a symbol
+/// copy's parts, or a single shape. Index lists in order; each object once.
+pub fn units_of(tree: Option<&[VectorNode]>, paths: &[PathSpec], indices: &[usize], scope: Option<&str>) -> Vec<Vec<usize>> {
+    let mut unit_of: HashMap<String, usize> = HashMap::new();
+    if let Some(items) = tree.and_then(|t| scope_items(t, scope)) {
+        for (k, n) in items.iter().enumerate() {
+            if let VectorNode::Group { children, .. } = n {
+                for id in flatten_ids(children) {
+                    unit_of.insert(id, k);
+                }
+            }
+        }
+    }
+    let mut sorted = indices.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut keys: Vec<String> = Vec::new();
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for i in sorted {
+        let Some(p) = paths.get(i) else { continue };
+        let key = match p.id.as_ref().and_then(|id| unit_of.get(id)) {
+            Some(g) => format!("g{g}"),
+            None => match &p.symbol {
+                Some(s) => format!("s{}", s.instance),
+                None => format!("i{i}"),
+            },
+        };
+        match keys.iter().position(|k| *k == key) {
+            Some(at) => out[at].push(i),
+            None => {
+                keys.push(key);
+                out.push(vec![i]);
+            }
+        }
+    }
+    out
+}
+
 /// The group among the scope's items holding shape `id`: what a
 /// double-click enters (`unitGroupOf`).
 pub fn unit_group_of(tree: Option<&[VectorNode]>, id: &str, scope: Option<&str>) -> Option<Group> {

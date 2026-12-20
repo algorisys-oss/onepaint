@@ -39,6 +39,43 @@ pub fn inline_number(
     suffix: &str,
     decimals: usize,
 ) -> Response {
+    number_field(ui, label, value, range, suffix, decimals, None)
+}
+
+/// `Label [12.5 mm]`: a length kept in document px and shown in a display
+/// unit (`unit`, `px_per` px each). A typed number may name another unit
+/// (`10mm`, `2in`, `72pt + 10mm`): `factor` gives how many `unit`s one of it
+/// is, `None` for a name that is no unit.
+#[allow(clippy::too_many_arguments)]
+pub fn inline_length(
+    ui: &mut Ui,
+    label: &str,
+    value_px: &mut f64,
+    range_px: std::ops::RangeInclusive<f64>,
+    unit: &str,
+    px_per: f64,
+    decimals: usize,
+    factor: &dyn Fn(&str) -> Option<f64>,
+) -> Response {
+    let k = if px_per > 0.0 && px_per.is_finite() { px_per } else { 1.0 };
+    let mut v = *value_px / k;
+    let range = range_px.start() / k..=range_px.end() / k;
+    let r = number_field(ui, label, &mut v, range, &format!(" {unit}"), decimals, Some(factor));
+    if r.changed() {
+        *value_px = v * k;
+    }
+    r
+}
+
+fn number_field(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+    decimals: usize,
+    units: Option<crate::eval_expr::UnitFactor<'_>>,
+) -> Response {
     let t = Tokens::get(ui.ctx());
     let l = ui.label(egui::RichText::new(label).font(theme::medium(12.0)).color(t.fg_muted));
     // The base for `*2` and `50%` is the value when typing began: egui
@@ -57,8 +94,10 @@ pub fn inline_number(
     let unit = suffix.trim().to_string();
     let parse = move |s: &str| {
         let s = s.trim();
-        let s = if unit.is_empty() { s } else { s.strip_suffix(unit.as_str()).unwrap_or(s) };
-        crate::eval_expr::evaluate(s, base)
+        // The field's own suffix as egui shows it; a unit-aware field reads
+        // any unit itself.
+        let s = if unit.is_empty() || units.is_some() { s } else { s.strip_suffix(unit.as_str()).unwrap_or(s) };
+        crate::eval_expr::evaluate_with_units(s, base, units)
     };
     ui.add(
         egui::DragValue::new(value)

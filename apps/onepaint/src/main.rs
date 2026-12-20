@@ -29,6 +29,7 @@ mod chrome;
 mod clip;
 mod debug;
 mod dock;
+mod each_ui;
 mod export_preview_ui;
 mod gallery;
 mod gating;
@@ -382,6 +383,8 @@ pub struct App {
     pub recolor: Option<crate::recolor_ui::Recolor>,
     /// An open Image Trace dialog.
     pub trace: Option<crate::trace_ui::TraceDialog>,
+    /// An open Transform Each.
+    pub each: Option<crate::each_ui::Each>,
     /// A colour being dragged onto the canvas (ColorDrop).
     pub color_drop: Option<status_bar::ColorDropDrag>,
     /// Where the tool bar and the panels live (saved as `layout.json`).
@@ -536,6 +539,7 @@ impl App {
             appearance: Default::default(),
             recolor: None,
             trace: None,
+            each: None,
             color_drop: None,
             layout: layout::Layout::load(if cfg!(test) || scripted { None } else { layout::default_path() }),
             dock: Default::default(),
@@ -1961,6 +1965,7 @@ impl eframe::App for App {
         ask::show(self, &ctx);
         recolor_ui::show(self, &ctx);
         trace_ui::show(self, &ctx);
+        each_ui::show(self, &ctx);
         loading::show(self, &ctx);
         let title = format!("{}{} — onepaint", if self.dirty() { "• " } else { "" }, self.session.doc().name);
         if title != self.title {

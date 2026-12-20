@@ -24,6 +24,7 @@ pub mod svg_export;
 pub mod svg_import;
 pub mod swatches;
 pub mod symbols;
+pub mod transform_each;
 pub mod tree;
 pub mod widths;
 

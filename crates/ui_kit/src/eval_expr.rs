@@ -13,10 +13,24 @@
 //! `50%` is 100 and `200-50%` is 100. A leading `*` or `/` works on the base
 //! (`*2` is base × 2). A leading `+` or `-` is a sign, so `-5` in an X field
 //! means x = −5.
+//!
+//! A number may carry a unit (`10mm`, `2 in`, `12pt`; happypaint v0.252.0)
+//! when the field says what one of each is worth in its own unit
+//! ([`evaluate_with_units`]); an unknown unit makes the text invalid.
+
+/// How many field units one of a named unit is (`None`: not a unit).
+pub type UnitFactor<'a> = &'a dyn Fn(&str) -> Option<f64>;
 
 /// The value of `text`, or `None` when it is not a valid expression or the
 /// result is not finite (`1/0`); the caller then keeps the old value.
 pub fn evaluate(text: &str, base: f64) -> Option<f64> {
+    evaluate_with_units(text, base, None)
+}
+
+/// [`evaluate`], where a number may name a unit: `units` gives how many
+/// field units one of it is (`None` for a name the field does not know).
+/// Without `units`, a unit makes the text invalid.
+pub fn evaluate_with_units(text: &str, base: f64, units: Option<UnitFactor<'_>>) -> Option<f64> {
     // Decimal commas: "12,5" is how half the world types 12.5.
     let chars: Vec<char> = text.trim().chars().collect();
     let mut src = String::with_capacity(chars.len());
@@ -34,7 +48,7 @@ pub fn evaluate(text: &str, base: f64) -> Option<f64> {
     if src.starts_with(['*', '/']) {
         src = format!("{base}{src}");
     }
-    let mut p = Parser { src: src.as_bytes(), pos: 0, base };
+    let mut p = Parser { src: src.as_bytes(), pos: 0, base, units };
     let v = p.expr()?;
     p.ws();
     (p.pos == p.src.len() && v.is_finite()).then_some(v)
@@ -44,6 +58,7 @@ struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
     base: f64,
+    units: Option<UnitFactor<'a>>,
 }
 
 impl Parser<'_> {
@@ -94,7 +109,20 @@ impl Parser<'_> {
                     self.pos += 1;
                 }
                 let s = std::str::from_utf8(&self.src[start..self.pos]).ok()?;
-                let n: f64 = s.parse().ok()?;
+                let mut n: f64 = s.parse().ok()?;
+                // A unit after the number: `10mm`, `10 mm`.
+                let mut at = self.pos;
+                while self.src.get(at).is_some_and(u8::is_ascii_whitespace) {
+                    at += 1;
+                }
+                let name_end =
+                    (at..self.src.len()).find(|&i| !(self.src[i].is_ascii_alphabetic() || self.src[i] == b'"')).unwrap_or(self.src.len());
+                if name_end > at {
+                    let name = std::str::from_utf8(&self.src[at..name_end]).ok()?.to_ascii_lowercase();
+                    let f = (self.units?)(&name).filter(|f| f.is_finite())?;
+                    n *= f;
+                    self.pos = name_end;
+                }
                 Some(self.percent(n))
             }
         }
@@ -172,6 +200,47 @@ mod tests {
     fn a_leading_times_or_divide_works_on_the_base() {
         assert_eq!(evaluate("*2", 120.0), Some(240.0));
         assert_eq!(evaluate("/3", 90.0), Some(30.0));
+    }
+
+    // A field shown in mm at 300 DPI: 1 in = 25.4 mm, 1 pt = 25.4/72 mm.
+    fn mm(u: &str) -> Option<f64> {
+        match u {
+            "mm" => Some(1.0),
+            "cm" => Some(10.0),
+            "in" => Some(25.4),
+            "pt" => Some(25.4 / 72.0),
+            "px" => Some(25.4 / 300.0),
+            _ => None,
+        }
+    }
+
+    fn evu(s: &str) -> Option<f64> {
+        super::evaluate_with_units(s, 0.0, Some(&mm))
+    }
+
+    fn near(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-9)
+    }
+
+    #[test]
+    fn a_unit_after_a_number_converts_to_the_field_unit() {
+        assert!(near(evu("1in"), 25.4));
+        assert!(near(evu("2 cm"), 20.0));
+        assert!(near(evu("72pt + 10mm"), 35.4));
+        assert!(near(evu("(1in)*2"), 50.8));
+        assert!(near(evu("300px"), 25.4));
+        assert!(near(evu("1IN"), 25.4));
+    }
+
+    #[test]
+    fn a_bare_number_is_in_the_field_unit() {
+        assert_eq!(evu("12"), Some(12.0));
+    }
+
+    #[test]
+    fn an_unknown_unit_or_units_with_no_resolver_is_not_a_number() {
+        assert_eq!(evu("2furlongs"), None);
+        assert_eq!(ev("10mm"), None);
     }
 
     #[test]

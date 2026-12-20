@@ -109,21 +109,58 @@ pub fn snap_point_to_guides(lines: &[GuideLine], p: Pt, tol: f64) -> Pt {
 
 // ── Units ──
 
-/// Document px per display unit (`px`, `cm` or `in`).
+/// Every unit, in the order the Units menus list them (mm and pt:
+/// happypaint v0.252.0). Anything else reads as px.
+pub const GUIDE_UNITS: [&str; 5] = ["px", "pt", "mm", "cm", "in"];
+
+/// A unit's spoken name, for labels ("W, in millimetres").
+pub fn unit_spoken(units: &str) -> &'static str {
+    match units {
+        "pt" => "points",
+        "mm" => "millimetres",
+        "cm" => "centimetres",
+        "in" => "inches",
+        _ => "pixels",
+    }
+}
+
+/// Document px per display unit; mm, cm, in and pt use the drawing's DPI.
 pub fn unit_size(units: &str, dpi: f64) -> f64 {
     let d = if dpi > 0.0 { dpi } else { 300.0 };
     match units {
+        "mm" => d / 25.4,
         "cm" => d / 2.54,
         "in" => d,
+        // 1 pt = 1/72 in.
+        "pt" => d / 72.0,
         _ => 1.0,
+    }
+}
+
+/// Field units per one of `name` (a typed suffix: px, pt, mm, cm, in, `"`)
+/// for a field shown in `field` units; `None` for a name that is no unit.
+pub fn unit_factor(name: &str, field: &str, dpi: f64) -> Option<f64> {
+    let n = match name {
+        "\"" | "inch" | "inches" => "in",
+        n => n,
+    };
+    GUIDE_UNITS.contains(&n).then(|| unit_size(n, dpi) / unit_size(field, dpi))
+}
+
+/// Decimals a value in `units` is shown with.
+pub fn unit_decimals(units: &str) -> usize {
+    match units {
+        "mm" | "pt" => 1,
+        "cm" | "in" => 2,
+        _ => 0,
     }
 }
 
 pub fn format_length(px: f64, units: &str, dpi: f64) -> String {
     let v = px / unit_size(units, dpi);
-    match units {
-        "cm" | "in" => format!("{v:.2} {units}"),
-        _ => format!("{} px", v.round()),
+    match unit_decimals(units) {
+        0 => format!("{} px", v.round()),
+        n => format!("{v:.n$} {units}"),
     }
 }
 
@@ -197,7 +234,7 @@ pub fn ruler_ticks_span(from: f64, to: f64, scale: f64, units: &str, dpi: f64, m
             let is_major = m < major * 1e-6 || major - m < major * 1e-6;
             let label = is_major.then(|| {
                 let v = pos / u;
-                let r = if units == "cm" || units == "in" { (v * 100.0).round() / 100.0 } else { v.round() };
+                let r = if unit_decimals(units) == 0 { v.round() } else { (v * 100.0).round() / 100.0 };
                 let r = if r == 0.0 { 0.0 } else { r };
                 format!("{r}")
             });

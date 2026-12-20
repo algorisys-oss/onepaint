@@ -14,7 +14,8 @@ use onepaint_engine::transform::TransformParams;
 use onepaint_engine::transform_numeric::FieldsPatch;
 use onepaint_engine::{Command, Tool};
 use onepaint_raster::Rect;
-use onepaint_ui_kit::inline::inline_number;
+use onepaint_stroke::guide_lines::{GUIDE_UNITS, unit_decimals, unit_factor, unit_size, unit_spoken};
+use onepaint_ui_kit::inline::{inline_length, inline_number};
 use onepaint_ui_kit::{Tokens, icons, theme, widgets};
 
 const ALIGN_BUTTONS: [(AlignMode, &str, &str); 6] = [
@@ -246,7 +247,10 @@ fn idle_box(app: &App) -> Option<Rect> {
 /// Transform: typed position, size and angle for the live box.
 fn transform_section(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    widgets::section_label(ui, "Transform");
+    ui.horizontal(|ui| {
+        widgets::section_label(ui, "Transform");
+        units_menu(app, ui);
+    });
     let busy = app.session.transform_warp().is_some();
     let has_box = busy || app.session.transform_state().is_some() || idle_box(app).is_some();
     transform_fields(app, ui, false);
@@ -273,6 +277,36 @@ fn transform_section(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Units for X / Y / W / H, the rulers and the measure readout (also View ▸
+/// Units and the Guides panel; happypaint v0.252.0).
+pub fn units_menu(app: &mut App, ui: &mut Ui) {
+    let units = app.session.guides().units.clone();
+    let shown = if GUIDE_UNITS.contains(&units.as_str()) { units.as_str() } else { "px" };
+    let r = onepaint_ui_kit::inline::menu_dropdown(ui, shown, &GUIDE_UNITS, None);
+    if let Some(i) = r {
+        set_units(app, GUIDE_UNITS[i]);
+    }
+}
+
+/// The ruler unit (saved with the drawing).
+pub fn set_units(app: &mut App, units: &str) {
+    if app.session.guides().units == units {
+        return;
+    }
+    let mut g = app.session.guides().clone();
+    g.units = units.into();
+    let _ = app.session.execute(Command::SetGuides { guides: Box::new(g) });
+}
+
+/// The ruler unit and the drawing's DPI: (unit, px per unit, decimals shown).
+pub fn length_unit(app: &App) -> (String, f64, usize) {
+    let units = app.session.guides().units.clone();
+    let units = if GUIDE_UNITS.contains(&units.as_str()) { units } else { "px".into() };
+    let k = unit_size(&units, app.session.doc().dpi);
+    let decimals = 2.max(unit_decimals(&units) + 1);
+    (units, k, decimals)
+}
+
 /// X / Y / W / H / Angle, the aspect link and the reference point: in the
 /// panel (`inline` false, three rows) or on one line in Pro's options row.
 /// Typed values may be arithmetic (`*2`, `50%`, `120+16`).
@@ -292,6 +326,12 @@ pub fn transform_fields(app: &mut App, ui: &mut Ui, inline: bool) {
     let mut patch = FieldsPatch::default();
     let far = -1.0e6..=1.0e6;
     let size = 1.0..=1.0e6;
+    // Lengths in the ruler unit; a number may name its own (`10mm`, `2in`).
+    let (unit, k, dec) = length_unit(app);
+    let dpi = app.session.doc().dpi;
+    let factor = |name: &str| unit_factor(name, &unit, dpi);
+    let spoken = unit_spoken(&unit);
+    let tip = |what: &str| format!("{what}, in {spoken} (View ▸ Units) · type 10mm, 2in, 12pt to use another · arithmetic works: *2, 50%");
     let (xt, yt) = match at.name() {
         "Top left" => ("Left edge of the box on the canvas".to_string(), "Top edge of the box on the canvas".to_string()),
         n => (
@@ -306,18 +346,18 @@ pub fn transform_fields(app: &mut App, ui: &mut Ui, inline: bool) {
                 app.settings.transform_ref = onepaint_engine::transform_numeric::RefPoint { col: sel[0], row: sel[1] };
                 app.settings.save();
             }
-            if inline_number(ui, "X", &mut v.x, far.clone(), " px", 2).on_hover_text(&xt).changed() {
+            if inline_length(ui, "X", &mut v.x, far.clone(), &unit, k, dec, &factor).on_hover_text(tip(&xt)).changed() {
                 patch.x = Some(v.x);
             }
-            if inline_number(ui, "Y", &mut v.y, far.clone(), " px", 2).on_hover_text(&yt).changed() {
+            if inline_length(ui, "Y", &mut v.y, far.clone(), &unit, k, dec, &factor).on_hover_text(tip(&yt)).changed() {
                 patch.y = Some(v.y);
             }
         };
         let mut wh = |ui: &mut Ui, app: &mut App| {
-            if inline_number(ui, "W", &mut v.w, size.clone(), " px", 2).on_hover_text("Width in pixels").changed() {
+            if inline_length(ui, "W", &mut v.w, size.clone(), &unit, k, dec, &factor).on_hover_text(tip("Width")).changed() {
                 patch.w = Some(v.w);
             }
-            if inline_number(ui, "H", &mut v.h, size.clone(), " px", 2).on_hover_text("Height in pixels").changed() {
+            if inline_length(ui, "H", &mut v.h, size.clone(), &unit, k, dec, &factor).on_hover_text(tip("Height")).changed() {
                 patch.h = Some(v.h);
             }
             let linked = app.xform_link_aspect;

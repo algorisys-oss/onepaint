@@ -103,3 +103,35 @@ fn angles_are_canonical() {
     assert!(near(angle_deg(FRAC_PI_4), 135.0));
     assert!(rulers_pinned(0.0) && rulers_pinned(2.0 * PI) && !rulers_pinned(0.3));
 }
+
+// ── mm and pt (happypaint v0.252.0) ──
+
+#[test]
+fn mm_and_pt_sizes_at_300_dpi() {
+    assert!((unit_size("mm", 300.0) - 300.0 / 25.4).abs() < 1e-9);
+    assert!((unit_size("pt", 300.0) - 300.0 / 72.0).abs() < 1e-9);
+    assert_eq!(unit_size("pt", 72.0), 1.0);
+    assert_eq!(format_length(300.0, "mm", 300.0), "25.4 mm");
+    assert_eq!(format_length(300.0, "pt", 300.0), "72.0 pt");
+}
+
+#[test]
+fn unit_factor_is_field_units_per_typed_unit() {
+    assert!((unit_factor("in", "mm", 300.0).unwrap() - 25.4).abs() < 1e-9);
+    assert!((unit_factor("\"", "cm", 300.0).unwrap() - 2.54).abs() < 1e-9);
+    assert!((unit_factor("pt", "px", 144.0).unwrap() - 2.0).abs() < 1e-9);
+    assert_eq!(unit_factor("furlong", "px", 300.0), None);
+}
+
+#[test]
+fn mm_ticks_step_in_whole_units() {
+    let t: Vec<_> = ruler_ticks_span(0.0, 300.0, 1.0, "mm", 300.0, 2000).into_iter().filter(|x| x.major).collect();
+    let step = t[1].pos - t[0].pos;
+    let in_mm = step / (300.0 / 25.4);
+    assert!((in_mm - in_mm.round()).abs() < 1e-9, "{in_mm}");
+}
+
+#[test]
+fn guide_units_lists_every_unit_once() {
+    assert_eq!(GUIDE_UNITS, ["px", "pt", "mm", "cm", "in"]);
+}

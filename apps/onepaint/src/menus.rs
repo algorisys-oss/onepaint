@@ -29,7 +29,7 @@ cmds! {
     Undo, Redo, Cut, Copy, Paste, CopyToLayer, CutToLayer, FillForeground, FillBackground, Clear, Settings,
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
     Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
-    ShowGuides, Rulers, SmartGuides, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
+    ShowGuides, Rulers, UnitsPx, UnitsPt, UnitsMm, UnitsCm, UnitsIn, SmartGuides, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
     PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelSymbols, PanelSwatches, PanelAppearance, PanelHistory, WorkspacePaint, WorkspacePro, CopyReport,
     Record, Replay, Timelapse, ExportMp4, ExportGif, ExportPngZip,
     Zen, SideSliders, SlidersLeft, SlidersRight, SlidersTop, SlidersBottom, SlidersFloat, SlidersTools,
@@ -172,6 +172,14 @@ pub fn build(app: &App) -> Vec<Menu> {
         Header("Guides".into()),
         on(Cmd::ShowGuides, "Show guides", g.visible),
         Item(item(Cmd::Rulers, "Rulers").shortcut(key(app, Action::ToggleRulers)).checked(g.rulers)),
+        MenuEntry::Sub(
+            "Units".into(),
+            [(Cmd::UnitsPx, "px"), (Cmd::UnitsPt, "pt"), (Cmd::UnitsMm, "mm"), (Cmd::UnitsCm, "cm"), (Cmd::UnitsIn, "in")]
+                .map(|(c, u)| {
+                    on(c, u, g.units == u || (u == "px" && !onepaint_stroke::guide_lines::GUIDE_UNITS.contains(&g.units.as_str())))
+                })
+                .to_vec(),
+        ),
         Item(item(Cmd::SmartGuides, "Smart guides").shortcut(key(app, Action::ToggleSmartGuides)).checked(app.settings.smart_guides)),
         Item(item(Cmd::EditGuides, "Edit guides").shortcut(key(app, Action::ToggleGuidesEdit)).checked(app.canvas.lines_editing)),
         Item(item(Cmd::Measure, "Measure").shortcut(key(app, Action::ToggleMeasure)).checked(app.canvas.measuring)),
@@ -543,6 +551,11 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
             exec(app, Command::SetGuides { guides: Box::new(g) });
         }
         Cmd::Rulers => toggle_rulers(app),
+        Cmd::UnitsPx => crate::align_ui::set_units(app, "px"),
+        Cmd::UnitsPt => crate::align_ui::set_units(app, "pt"),
+        Cmd::UnitsMm => crate::align_ui::set_units(app, "mm"),
+        Cmd::UnitsCm => crate::align_ui::set_units(app, "cm"),
+        Cmd::UnitsIn => crate::align_ui::set_units(app, "in"),
         Cmd::SmartGuides => toggle_smart_guides(app, now),
         Cmd::EditGuides => toggle_guides_edit(app),
         Cmd::Measure => toggle_measure(app),
