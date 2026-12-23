@@ -2,7 +2,8 @@
 //!
 //! A panel is a top-level group with a `panel` spec; the compositor clips its
 //! composite to the frame. Every operation is one undo step and rebuilds the
-//! page's border ink, one path layer above the panels, in the same step.
+//! page's border ink, one path layer directly below the lowest panel, in the
+//! same step.
 
 use super::*;
 use onepaint_panel::geometry::{
@@ -115,9 +116,48 @@ impl Session {
                 // shift it off its panels (happypaint v0.252.6).
                 l.locked = true;
                 path_ops::write_paths(&mut l, &specs, w, h, space);
-                self.doc.root.push(Node::Layer(l));
+                // Directly below the lowest panel, never on top: art drawn
+                // above the panels covers the frames (happypaint v0.253.4).
+                // `specs` is not empty, so a panel exists.
+                let lowest = self.doc.root.iter().position(|n| n.as_group().is_some_and(|g| panel_of(g).is_some()));
+                self.doc.root.insert(lowest.unwrap_or(self.doc.root.len()), Node::Layer(l));
             }
             (None, true) => {}
+        }
+    }
+
+    /// happypaint grid pages saved before v0.253.4 named the border layer
+    /// "Path" (`adoptLegacyBorderLayer`). When a top-level "Path" layer
+    /// draws exactly the current frames with the border pen, rename it and
+    /// lock it, so the first panel edit redraws it instead of adding a
+    /// second border layer. One that no longer matches is the user's own
+    /// path and is left alone. Run on load, outside history.
+    pub(crate) fn adopt_legacy_border_layer(&mut self) {
+        let root = &self.doc.root;
+        if root.iter().any(|n| n.as_layer().is_some_and(|l| l.name == BORDER_LAYER)) {
+            return;
+        }
+        let panels: Vec<PanelSpec> = root.iter().filter_map(|n| n.as_group().and_then(panel_of)).collect();
+        let want: Vec<Vec<Pt>> =
+            panels.iter().filter(|p| p.border() > 0.0).filter_map(|p| panel_border_outline(&p.outline, p.gutter())).collect();
+        if want.is_empty() {
+            return;
+        }
+        let matches = |l: &Layer| {
+            let paths = path_ops::read_paths(l);
+            let [spec] = paths.as_slice() else { return false };
+            spec.stroke.as_ref().is_some_and(|st| st.brush_id == BORDER_BRUSH)
+                && spec.subpaths.len() == want.len()
+                && spec.subpaths.iter().zip(&want).all(|(sub, ring)| {
+                    sub.closed
+                        && sub.anchors.len() == ring.len()
+                        && sub.anchors.iter().zip(ring).all(|(a, q)| (a.x - q.x).abs() < 1e-6 && (a.y - q.y).abs() < 1e-6)
+                })
+        };
+        let found = root.iter().position(|n| n.as_layer().is_some_and(|l| l.name == "Path" && matches(l)));
+        if let Some(Node::Layer(l)) = found.and_then(|i| self.doc.root.get_mut(i)) {
+            l.name = BORDER_LAYER.to_string();
+            l.locked = true;
         }
     }
 

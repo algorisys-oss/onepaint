@@ -35,7 +35,7 @@ fn paint_bar(s: &mut Session, y: f64) {
 }
 
 #[test]
-fn a_grid_makes_panel_groups_with_art_and_one_border_layer_on_top() {
+fn a_grid_makes_panel_groups_with_art_and_one_border_layer_below_them() {
     let mut s = Session::new(W, H, None);
     grid(&mut s, 2, 2, 24.0, 4.0);
     let frames = s.panel_frames();
@@ -47,8 +47,11 @@ fn a_grid_makes_panel_groups_with_art_and_one_border_layer_on_top() {
     assert_eq!(first.children.len(), 1);
     assert_eq!(first.children[0].name(), "Art");
     assert_eq!(s.active(), first.children[0].id());
-    // The border layer is NOT inside a panel group: it is last at top level.
-    let top = s.doc().root.last().unwrap().as_layer().unwrap();
+    // The border layer is NOT inside a panel group: it is at the top level,
+    // directly below the lowest panel (happypaint v0.253.4).
+    let root = &s.doc().root;
+    let lowest = root.iter().position(Node::is_group).unwrap();
+    let top = root[lowest - 1].as_layer().unwrap();
     assert_eq!(top.name, BORDER_LAYER);
     let paths = s.paths(&top.id);
     assert_eq!(paths.len(), 1, "one path object for a uniform page");
@@ -244,4 +247,63 @@ fn deleting_a_panel_group_redraws_the_borders() {
     s.execute(Command::Undo).unwrap();
     let id = border_layer(&s).unwrap().id.clone();
     assert_eq!(s.paths(&id)[0].subpaths.len(), 2);
+}
+
+#[test]
+fn art_above_the_panels_covers_the_frames() {
+    // happypaint v0.253.4 (manga-borders-2026-12-21): the frames sit under
+    // the panels, so a layer added on top of them is not crossed by a frame.
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 1, 2, 24.0, 4.0);
+    let mut doc = s.doc().clone();
+    let art = onepaint_doc::Layer::new("Character");
+    let art_id = art.id.clone();
+    doc.root.push(Node::Layer(art));
+    let mut s = Session::from_document(doc);
+    s.execute(Command::SetActiveLayer { id: art_id }).unwrap();
+    paint_bar(&mut s, 100.0);
+    let over = px(&s, 288, 100);
+    assert!(over[0] > 0.99 && over[3] > 0.99, "red art over the border ring: {over:?}");
+    // A panel edit redraws the borders in place; they stay under the art.
+    let id = s.panel_frames()[1].0.clone();
+    s.execute(Command::SetPanelStyle { id: Some(id), gutter: None, border: Some(6.0) }).unwrap();
+    assert_eq!(s.doc().root.iter().filter(|n| n.name() == BORDER_LAYER).count(), 1);
+    assert!(px(&s, 288, 100)[0] > 0.99);
+}
+
+#[test]
+fn a_legacy_path_border_layer_is_adopted_on_open() {
+    // Grid pages saved before happypaint v0.253.4 named the border layer
+    // "Path". Opening adopts it, so a panel edit does not add a second one.
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 2, 2, 24.0, 4.0);
+    let mut doc = s.doc().clone();
+    let mut mine = None;
+    for n in doc.root.iter_mut() {
+        if let Node::Layer(l) = n
+            && l.name == BORDER_LAYER
+        {
+            l.name = "Path".into();
+            l.locked = false;
+            // The user's own copy of the frames, nudged: not adopted.
+            let mut other = l.clone();
+            other.id = "user-path".into();
+            mine = Some(other);
+        }
+    }
+    let t = Session::from_document(doc.clone());
+    let b = border_layer(&t).expect("adopted");
+    assert!(b.locked);
+    assert_eq!(t.doc().root.iter().filter(|n| n.name() == "Path").count(), 0);
+    // A "Path" layer that no longer draws the frames is left alone.
+    let mut moved = doc;
+    moved.root.retain(|n| n.name() != "Path");
+    let mut other = mine.unwrap();
+    let mut specs: Vec<onepaint_stroke::bezier::PathSpec> = serde_json::from_value(other.extra["paths"].clone()).unwrap();
+    specs[0].subpaths[0].anchors[0].x += 5.0;
+    other.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap());
+    moved.root.push(Node::Layer(other));
+    let u = Session::from_document(moved);
+    assert!(border_layer(&u).is_none());
+    assert_eq!(u.doc().root.iter().filter(|n| n.name() == "Path").count(), 1);
 }

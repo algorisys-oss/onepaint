@@ -705,6 +705,7 @@ impl Session {
             happy_ids: Default::default(),
         };
         s.load_saved_selections();
+        s.adopt_legacy_border_layer();
         s.quantize_document();
         s.load_anim();
         s.guides = s.doc.extra.get("guides").and_then(|v| serde_json::from_value::<Guides>(v.clone()).ok()).unwrap_or_default().sanitized();
@@ -1140,7 +1141,12 @@ impl Session {
         let opacity =
             if paint { brush.opacity * onepaint_brush::height::pigment_opacity(brush.pigment_load()) } else { brush.opacity } as f32;
         let impasto = if paint { brush.impasto_body() } else { 0.0 };
-        let carves = erase && !noop && !to_mask && layer.height.is_some();
+        // Paint laid over impasto covers it (happypaint v0.252.9): a Normal
+        // stroke that builds no relief carves the field by its coverage ×
+        // opacity, as the eraser does. Other blend modes tint without
+        // covering; the Oil Blender levels through the smudge path.
+        let covers = paint && impasto <= 0.0 && bm == BlendMode::Normal;
+        let carves = ((erase && !noop) || covers) && !to_mask && layer.height.is_some();
         let height = if impasto > 0.0 || carves { self.height_begin(&self.active) } else { None };
         // The paper bites paint going on, never an erase or a mask (PE:805).
         let paper = self.doc.paper().filter(|_| paint).map(|p| (p, brush.paper_response.unwrap_or(1.0)));
@@ -1393,7 +1399,9 @@ impl Session {
                 self.mark_dirty(Rect::from_tile(tx, ty));
             }
         }
-        if st.mode == StrokeMode::Erase && st.height.is_some() {
+        // A height edit on a stroke that builds no relief is a carve: the
+        // eraser, or Normal paint covering impasto.
+        if st.height.is_some() && st.impasto <= 0.0 {
             self.height_carve(&st.layer, &st.buffer, st.opacity);
         }
         let relief = st.height.take().and_then(|h| self.height_end(h));

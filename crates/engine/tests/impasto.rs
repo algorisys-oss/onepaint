@@ -107,6 +107,45 @@ fn the_eraser_carves_relief_and_cancel_restores_it() {
     assert!((height(&s, 100, 60) - h).abs() < 1e-3, "undo restores the carve");
 }
 
+/// A flat preset with its own blend mode and opacity.
+fn flat(s: &mut Session, blend: &str, opacity: f64) {
+    let mut b = onepaint_brush::preset("hard-round").unwrap();
+    b.extra.insert("blendMode".into(), serde_json::json!(blend));
+    b.opacity = opacity;
+    s.execute(Command::SetBrushPreset { preset: Box::new(b) }).unwrap();
+    s.execute(Command::SetBrushSize { size: 40.0 }).unwrap();
+}
+
+#[test]
+fn normal_paint_over_impasto_covers_the_relief() {
+    // happypaint v0.252.9 (paint-covers-impasto-2026-12-19).
+    let mut s = session();
+    brush(&mut s, "thick-paint", 30.0);
+    drag(&mut s, 30.0, 170.0, 60.0);
+    let h = height(&s, 100, 60);
+    assert!(h > 0.05);
+    flat(&mut s, "normal", 1.0);
+    drag(&mut s, 80.0, 120.0, 60.0);
+    assert!(height(&s, 100, 60) < h * 0.05, "opaque paint flattens: {}", height(&s, 100, 60));
+    assert!(height(&s, 40, 60) > 0.05, "untouched outside the stroke");
+    s.execute(Command::Undo).unwrap();
+    assert!((height(&s, 100, 60) - h).abs() < 1e-3, "undo brings the relief back");
+    // A thin glaze flattens only part of it.
+    flat(&mut s, "normal", 0.3);
+    drag(&mut s, 80.0, 120.0, 60.0);
+    let g = height(&s, 100, 60);
+    assert!(g > h * 0.4 && g < h * 0.95, "glaze keeps some texture: {g} of {h}");
+    s.execute(Command::Undo).unwrap();
+    // Darken tints without covering.
+    flat(&mut s, "darken", 1.0);
+    drag(&mut s, 80.0, 120.0, 60.0);
+    assert!((height(&s, 100, 60) - h).abs() < 1e-3, "darken keeps the relief");
+    // Thick paint still piles up.
+    brush(&mut s, "thick-paint", 30.0);
+    drag(&mut s, 30.0, 170.0, 60.0);
+    assert!(height(&s, 100, 60) > h, "impasto builds on impasto");
+}
+
 #[test]
 fn wet_oil_builds_relief_and_a_blender_levels_it() {
     let mut s = session();
