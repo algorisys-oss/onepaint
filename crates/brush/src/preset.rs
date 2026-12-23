@@ -32,6 +32,21 @@ pub struct Grain {
     pub moves: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub random: Option<f64>,
+    /// How much of a dab still reaches the grain's valleys, 0..1, so how many
+    /// passes fill the tooth (happypaint v0.253.9). Absent = the 0.12 floor
+    /// every grain had before, so saved brushes keep their look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<f64>,
+}
+
+/// The grain floor of a brush that sets no `fill` (`GRAIN_FILL_DEFAULT`).
+pub const GRAIN_FILL_DEFAULT: f64 = 0.12;
+
+impl Grain {
+    /// `fill`, clamped to 0..1, or [`GRAIN_FILL_DEFAULT`].
+    pub fn fill_or_default(&self) -> f64 {
+        self.fill.filter(|f| f.is_finite()).map_or(GRAIN_FILL_DEFAULT, |f| f.clamp(0.0, 1.0))
+    }
 }
 
 fn default_grain_scale() -> f64 {
@@ -273,6 +288,20 @@ impl BrushPreset {
     pub fn impasto_body(&self) -> f64 {
         crate::height::pigment_body(self.impasto_depth(), self.pigment_load())
     }
+}
+
+/// `preset(id)` as a Brush path saved before happypaint v0.241.26 was drawn
+/// with it (`getPresetAsBefore`). Such a path keeps no copy of its brush
+/// and freezes to its preset on open, so a preset whose look changed since
+/// must freeze to its old settings, or old drawings change. Add an entry
+/// whenever a built-in preset's look changes.
+pub fn preset_as_before(id: &str) -> Option<BrushPreset> {
+    let mut p = preset(id)?;
+    // v0.253.9: Pencil moved to the Pencil Tooth grain with a fill.
+    if p.id == "pencil" {
+        p.grain = Some(Grain { id: "paper".into(), scale: 60.0, strength: 0.4, moves: None, random: None, fill: None });
+    }
+    Some(p)
 }
 
 /// A built-in preset, or an imported one from the user library.

@@ -52,7 +52,7 @@ impl Mask {
     }
 }
 
-fn decode(bytes: &[u8]) -> Option<Mask> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<Mask> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = dec.read_info().ok()?;
@@ -165,8 +165,15 @@ pub fn grain_for(id: &str) -> Option<Arc<Mask>> {
         let n = crate::paper_field::TILE_UNITS;
         return generated(format!("grain:{id}"), || Mask::from_u8(n, &crate::paper_field::paper_tile(g.kind, n)));
     }
+    if id == PENCIL_TOOTH {
+        let n = crate::noise_grain::PENCIL_TOOTH_SIZE;
+        return generated(format!("grain:{id}"), || Mask::from_u8(n, &crate::noise_grain::pencil_tooth()));
+    }
     cached(format!("grain:{id}"), || GRAINS.iter().find(|g| g.0 == id).map(|g| g.3))
 }
+
+/// The generated Pencil Tooth grain (happypaint v0.253.9).
+pub const PENCIL_TOOTH: &str = "pencil-tooth";
 
 /// A procedural paper's sheet look (spec 57): mottle and fleck tiles the
 /// size of its height tile, how strongly it mottles and its flecks' colour
@@ -213,7 +220,11 @@ pub fn tip_ids() -> Vec<&'static str> {
 
 /// Grain names for the UI.
 pub fn grain_names() -> Vec<(&'static str, &'static str)> {
-    GRAINS.iter().map(|g| (g.0, g.1)).collect()
+    let mut v: Vec<_> = GRAINS.iter().map(|g| (g.0, g.1)).collect();
+    // After Paper, as in happypaint's `BRUSH_GRAINS`.
+    let at = v.iter().position(|g| g.0 == "paper").map_or(v.len(), |i| i + 1);
+    v.insert(at, (PENCIL_TOOTH, "Pencil Tooth"));
+    v
 }
 
 /// Per-stroke grain parameters: canvas-fixed texture, offset and rotation.
@@ -223,14 +234,23 @@ pub struct GrainSampler {
     strength: f32,
     off: [f64; 2],
     rot: (f64, f64),
+    /// Share of a dab that reaches the valleys (`grain.fill`).
+    fill: f32,
 }
 
 impl GrainSampler {
     pub fn new(g: &crate::Grain, off: [f64; 2], rot: f64) -> Option<Self> {
-        Some(Self { tex: grain_for(&g.id)?, scale: g.scale.max(1.0), strength: g.strength as f32, off, rot: (rot.cos(), rot.sin()) })
+        Some(Self {
+            tex: grain_for(&g.id)?,
+            scale: g.scale.max(1.0),
+            strength: g.strength as f32,
+            off,
+            rot: (rot.cos(), rot.sin()),
+            fill: g.fill_or_default() as f32,
+        })
     }
 
-    /// Coverage multiplier at doc px (x, y): `max(smoothstep(s−.25, s+.05, g), .12)`.
+    /// Coverage multiplier at doc px (x, y): `max(smoothstep(s−.25, s+.05, g), fill)`.
     #[inline]
     pub fn factor(&self, x: f64, y: f64) -> f32 {
         let (gx, gy) = (x - self.off[0], y - self.off[1]);
@@ -239,6 +259,6 @@ impl GrainSampler {
         let g = self.tex.sample_repeat(rx / self.scale, ry / self.scale);
         let (e0, e1) = (self.strength - 0.25, self.strength + 0.05);
         let t = ((g - e0) / (e1 - e0)).clamp(0.0, 1.0);
-        (t * t * (3.0 - 2.0 * t)).max(0.12)
+        (t * t * (3.0 - 2.0 * t)).max(self.fill)
     }
 }

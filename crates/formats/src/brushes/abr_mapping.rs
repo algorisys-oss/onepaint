@@ -193,7 +193,7 @@ pub fn map_abr_descriptor(desc: &Value, p: &mut BrushPreset) -> MappedAbr {
         p.wash = false;
     }
     if is_true(desc.get("Nose")) {
-        p.grain = Some(Grain { id: "speckle".into(), scale: 40.0, strength: 0.3, moves: Some(1.0), random: None });
+        p.grain = Some(Grain { id: "speckle".into(), scale: 40.0, strength: 0.3, moves: Some(1.0), random: None, fill: None });
     }
 
     if let Some(dual) = desc.get("dualBrush")

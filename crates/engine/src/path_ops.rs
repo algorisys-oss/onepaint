@@ -145,20 +145,35 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
         brush.smoothing = 0.0;
         brush.stabilizer = None;
         let lin = space.pixel(Rgba::new(st.color[0], st.color[1], st.color[2], 1.0));
+        // Pen pressure the vector Pencil recorded (happypaint v0.253.0),
+        // along each subpath; without it, full pressure as before.
+        let prof = st.pressure.as_deref().and_then(onepaint_stroke::width_profile::clean_pressure);
         for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
             let poly = flatten_subpath(sub, 2.0);
             if poly.len() < 2 {
                 continue;
             }
+            let pressures: Vec<f64> = match &prof {
+                Some(prof) => {
+                    let mut cum = vec![0.0];
+                    for w in poly.windows(2) {
+                        cum.push(cum[cum.len() - 1] + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+                    }
+                    let len = cum[cum.len() - 1];
+                    let len = if len > 0.0 { len } else { 1.0 };
+                    cum.iter().map(|c| onepaint_stroke::width_profile::pressure_at(prof, c / len)).collect()
+                }
+                None => vec![1.0; poly.len()],
+            };
             // A closed subpath has no ends to taper: a tapering nib notched
             // it where it starts and ends (happypaint v0.217.1).
             let b = if sub.closed { onepaint_brush::BrushPreset { taper: None, ..brush.clone() } } else { brush.clone() };
             let mut eng = StrokeEngine::new(b, [lin[0], lin[1], lin[2]], st.seed.unwrap_or(PATH_DEFAULT_SEED));
             eng.set_space(space);
-            let pt = |p: [f64; 2]| StrokePoint { x: p[0], y: p[1], pressure: 1.0, ..Default::default() };
-            let mut dabs = eng.begin(pt(poly[0]));
-            for p in &poly[1..] {
-                dabs.extend(eng.add(pt(*p)));
+            let pt = |p: [f64; 2], pressure: f64| StrokePoint { x: p[0], y: p[1], pressure, ..Default::default() };
+            let mut dabs = eng.begin(pt(poly[0], pressures[0]));
+            for (p, q) in poly[1..].iter().zip(&pressures[1..]) {
+                dabs.extend(eng.add(pt(*p, *q)));
             }
             dabs.extend(eng.end());
             let mut buf = Surface::new();

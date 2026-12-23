@@ -64,7 +64,7 @@ fn for_each_stroke(nodes: &mut [Node], f: &mut impl FnMut(&mut PathStroke)) {
 pub fn freeze(doc: &mut Document) {
     for_each_stroke(&mut doc.root, &mut |st| {
         if st.brush.is_none()
-            && let Some(b) = onepaint_brush::preset(&st.brush_id)
+            && let Some(b) = onepaint_brush::preset_as_before(&st.brush_id)
         {
             st.brush = Some(snapshot(&b));
         }

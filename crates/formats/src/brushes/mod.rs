@@ -212,6 +212,7 @@ fn import_procreate(bytes: &[u8], filename: &str) -> Result<BrushImport, FormatE
                         strength: n("textureDepth").map_or(0.35, |v| v.clamp(0.05, 1.0)),
                         moves: Some(0.0),
                         random: None,
+                        fill: None,
                     });
                 }
                 None => out.warnings.push(format!("could not decode Grain.png for \"{}\"", b.name)),

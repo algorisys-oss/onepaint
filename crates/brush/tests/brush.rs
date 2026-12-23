@@ -261,3 +261,18 @@ fn dab_diameter_at_follows_the_dab_loop() {
     let b = BrushPreset { dynamics: Some(dynamics), ..brush(0.9, 1.0) };
     assert!((dab_diameter_at(&b, 0.5) - 60.0).abs() < 1e-3, "size bindings win: {}", dab_diameter_at(&b, 0.5));
 }
+
+#[test]
+fn grain_fill_sets_how_much_reaches_the_valleys() {
+    // happypaint v0.253.9: `grain.fill` replaces the fixed 0.12 floor;
+    // absent keeps 0.12, so saved brushes draw as before.
+    let floor = |fill: Option<f64>| {
+        let g = Grain { id: "pencil-tooth".into(), scale: 240.0, strength: 0.9, fill, ..Default::default() };
+        let s = GrainSampler::new(&g, [0.0, 0.0], 0.0).unwrap();
+        (0..2000).map(|i| s.factor(f64::from(i) * 0.37, f64::from(i) * 0.11)).fold(f32::MAX, f32::min)
+    };
+    assert!((floor(None) - 0.12).abs() < 1e-6);
+    assert!((floor(Some(0.35)) - 0.35).abs() < 1e-6);
+    assert!((floor(Some(7.0)) - 1.0).abs() < 1e-6, "clamped");
+    assert_eq!(Grain { fill: Some(0.35), ..Default::default() }.fill_or_default(), 0.35);
+}

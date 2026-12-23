@@ -63,6 +63,8 @@ pub enum Param {
     HueShift,
     /// How far the grain rolls with the brush (`grain.move`).
     GrainMove,
+    /// How much of a dab reaches the grain's valleys (`grain.fill`, v0.253.9).
+    GrainFill,
     /// Dual brush: how much the second tip carves (`maskTip.strength`).
     MaskStrength,
     /// Colour-tip recolour: hue (degrees), saturation and brightness gains.
@@ -108,7 +110,7 @@ pub const SECTIONS: &[(&str, &[Param])] = {
         ("Shape", &[Hardness, Flow, Tilt, Pressure, Squash, Spin, SpeedSize, SpeedFlow]),
         ("Pressure", &[SizePressure, FlowPressure]),
         ("Jitter", &[Scatter, SizeJitter, AngleJitter, SpacingJitter, HueJitter, SatJitter, ValJitter, PressureDarken, HueShift]),
-        ("Grain", &[GrainAmount, GrainScale, GrainMove, PaperResponse]),
+        ("Grain", &[GrainAmount, GrainScale, GrainFill, GrainMove, PaperResponse]),
         ("Dual brush", &[MaskStrength]),
         ("Colour tip", &[TipHue, TipSat, TipVal]),
         ("Wet", &[Wetness, Load, Mix]),
@@ -226,6 +228,7 @@ impl Param {
             SpacingJitter => info("Space·J", 0.0, 1.0, Percent),
             HueShift => info("Hue→Shift", -1.0, 1.0, Percent),
             GrainMove => info("Movement", 0.0, 1.0, Percent),
+            GrainFill => info("Fill", 0.0, 1.0, Percent),
             MaskStrength => info("Strength", 0.0, 1.0, Percent),
             TipHue => info("Tip hue", -180.0, 180.0, Degrees),
             TipSat => info("Tip sat", 0.0, 2.0, Percent),
@@ -265,7 +268,7 @@ impl Param {
             Param::Load => wet_num(b, "wetness", 0.0) > 0.0 || b.impasto_depth() > 0.0,
             Param::Mix => !is_blender(b) && wet_num(b, "wetness", 0.0) > 0.0,
             Param::FluidWater | Param::FluidPigment | Param::FluidHalo => b.fluid().is_some_and(|f| f.water > 0.0 || f.blow > 0.0),
-            Param::GrainMove => b.grain.is_some(),
+            Param::GrainMove | Param::GrainFill => b.grain.is_some(),
             Param::MaskStrength => b.extra.contains_key("maskTip"),
             Param::TipHue | Param::TipSat | Param::TipVal => crate::color_tip_for(&b.tip_id).is_some(),
             _ => true,
@@ -316,6 +319,7 @@ impl Param {
             SpacingJitter => b.spacing_jitter.unwrap_or(0.0),
             HueShift => color_get(b, |c| c.hue_shift),
             GrainMove => b.grain.as_ref().and_then(|g| g.moves).unwrap_or(0.0),
+            GrainFill => b.grain.as_ref().map_or(crate::GRAIN_FILL_DEFAULT, crate::Grain::fill_or_default),
             MaskStrength => b.extra.get("maskTip").and_then(|m| m.get("strength")).and_then(|v| v.as_f64()).unwrap_or(0.7),
             TipHue => recolor_get(b, "hue", 0.0) * 360.0,
             TipSat => recolor_get(b, "sat", 1.0),
@@ -490,6 +494,13 @@ impl Param {
                     g.moves = (v > 0.0).then_some(v);
                 }
             }
+            GrainFill => {
+                if let Some(g) = &mut b.grain {
+                    // Saved only when it differs from the old floor.
+                    let v = clamp01(v);
+                    g.fill = ((v - crate::GRAIN_FILL_DEFAULT).abs() > 1e-9).then_some(v);
+                }
+            }
             MaskStrength => {
                 if let Some(o) = b.extra.get_mut("maskTip").and_then(|m| m.as_object_mut()) {
                     o.insert("strength".into(), serde_json::json!(clamp01(v)));
@@ -617,7 +628,7 @@ pub fn set_blender(b: &mut BrushPreset, on: bool) {
 pub fn set_grain(b: &mut BrushPreset, id: Option<&str>) {
     b.grain = id.map(|id| match &b.grain {
         Some(g) => Grain { id: id.into(), ..g.clone() },
-        None => Grain { id: id.into(), scale: 160.0, strength: 0.5, moves: None, random: None },
+        None => Grain { id: id.into(), scale: 160.0, strength: 0.5, moves: None, random: None, fill: None },
     });
 }
 

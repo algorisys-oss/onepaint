@@ -6,6 +6,7 @@
 mod assets;
 pub mod fluid;
 pub mod height;
+pub mod noise_grain;
 pub mod paper;
 pub mod paper_field;
 mod preset;
@@ -20,8 +21,8 @@ mod tips;
 mod user;
 
 pub use tips::{
-    ColorTip, GrainSampler, Mask as TipMask, PaperLook, Tip, color_tip_for, grain_for, grain_names, grain_unit_mm, paper_look, tip_for,
-    tip_ids,
+    ColorTip, GrainSampler, Mask as TipMask, PENCIL_TOOTH, PaperLook, Tip, color_tip_for, grain_for, grain_names, grain_unit_mm,
+    paper_look, tip_for, tip_ids,
 };
 pub use user::{
     CUSTOM_CATEGORY, CUSTOM_ID_PREFIX, IMPORTED_CATEGORY, USER_GRAIN_PREFIX, USER_TIP_PREFIX, UserGrain, UserLibrary, add_custom_brush,

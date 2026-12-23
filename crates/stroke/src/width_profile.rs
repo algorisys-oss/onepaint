@@ -2,7 +2,7 @@
 //! `engine/vector/stroke-width.ts`, v0.248.0). The geometry that draws them
 //! is in `onepaint_vector::widths`.
 
-use crate::bezier::{PathStroke, WidthPoint};
+use crate::bezier::{PathStroke, PressurePoint, WidthPoint};
 
 /// The widest a width point may make a stroke (× its size).
 pub const MAX_WIDTH_MUL: f64 = 20.0;
@@ -59,4 +59,35 @@ pub fn max_width_mul(s: Option<&PathStroke>) -> f64 {
         return 1.0;
     }
     s.and_then(|s| clean_widths(s.widths.as_deref().unwrap_or_default())).map_or(1.0, |ws| ws.iter().map(|p| p.w).fold(0.0, f64::max))
+}
+
+/// Recorded pressure as drawn (`cleanPressure`, happypaint v0.253.0):
+/// finite points clamped to 0..1, sorted by `t` (stable), at most
+/// [`MAX_WIDTH_POINTS`]. `None` when nothing is left.
+pub fn clean_pressure(list: &[PressurePoint]) -> Option<Vec<PressurePoint>> {
+    let mut out: Vec<PressurePoint> = list
+        .iter()
+        .filter(|q| q.t.is_finite() && q.p.is_finite())
+        .map(|q| PressurePoint { t: q.t.clamp(0.0, 1.0), p: q.p.clamp(0.0, 1.0) })
+        .collect();
+    out.sort_by(|a, b| a.t.total_cmp(&b.t));
+    out.truncate(MAX_WIDTH_POINTS);
+    (!out.is_empty()).then_some(out)
+}
+
+/// The pressure at `t` (`pressureAt`): linear between points, held past
+/// the ends; 1 with no points.
+pub fn pressure_at(ps: &[PressurePoint], t: f64) -> f64 {
+    let (Some(first), Some(last)) = (ps.first(), ps.last()) else { return 1.0 };
+    if t <= first.t {
+        return first.p;
+    }
+    for w in ps.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if t <= b.t {
+            let u = if b.t > a.t { (t - a.t) / (b.t - a.t) } else { 1.0 };
+            return a.p + (b.p - a.p) * u;
+        }
+    }
+    last.p
 }

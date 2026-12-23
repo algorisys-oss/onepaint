@@ -89,3 +89,57 @@ fn custom_tips_and_grains_travel_with_the_drawing() {
     assert_eq!(&*got[0].bytes, &tip[..]);
     assert!(onepaint_brush::user_asset(tip_id).is_some());
 }
+
+#[test]
+fn an_old_pencil_path_freezes_to_the_pencil_it_was_drawn_with() {
+    // happypaint v0.253.9 `getPresetAsBefore`: Pencil moved to Pencil Tooth,
+    // but a path saved with no brush copy was drawn with the paper grain.
+    let mut d = path_doc(stroke("pencil", None));
+    freeze(&mut d);
+    let b = brush_for(&strokes(&d)[0]);
+    let g = b.grain.unwrap();
+    assert_eq!((g.id.as_str(), g.scale, g.fill), ("paper", 60.0, None));
+    let now = onepaint_brush::preset("pencil").unwrap().grain.unwrap();
+    assert_eq!((now.id.as_str(), now.scale, now.fill), ("pencil-tooth", 240.0, Some(0.35)));
+}
+
+/// Painted coverage across the diagonal at `t` (0..1 along it).
+fn width_at(px: &onepaint_raster::Surface, t: f64) -> usize {
+    let c = 4.0 + 56.0 * t;
+    (-12..=12).filter(|k| px.get((c + f64::from(*k)) as i32, (c - f64::from(*k)) as i32)[3] > 0.5).count()
+}
+
+#[test]
+fn a_brush_path_draws_with_its_recorded_pressure() {
+    // happypaint v0.253.0: `stroke.pressure` feeds the brush engine; a path
+    // without it draws at full pressure, as before.
+    use onepaint_stroke::bezier::PressurePoint;
+    let mut b = onepaint_brush::preset("hard-round").unwrap();
+    b.size_pressure = 1.0;
+    let mut st = stroke("hard-round", Some(snapshot(&b)));
+    st.size = 12.0;
+    let draw = |st: PathStroke| {
+        let spec = PathSpec {
+            subpaths: vec![Subpath { anchors: vec![PathAnchor::corner(4.0, 4.0), PathAnchor::corner(60.0, 60.0)], closed: false }],
+            stroke: Some(st),
+            ..Default::default()
+        };
+        onepaint_engine::path_ops::render_paths(&[spec], None, 64, 64, onepaint_color::Space::Linear)
+    };
+    let even = draw(st.clone());
+    st.pressure = Some(vec![PressurePoint { t: 0.0, p: 0.2 }, PressurePoint { t: 1.0, p: 1.0 }]);
+    let ramp = draw(st.clone());
+    assert!(width_at(&ramp, 0.2) < width_at(&ramp, 0.8), "thin where light: {} vs {}", width_at(&ramp, 0.2), width_at(&ramp, 0.8));
+    assert!(width_at(&ramp, 0.2) < width_at(&even, 0.2));
+    // It survives a save as a real field.
+    let json = serde_json::to_value(&st).unwrap();
+    assert_eq!(json["pressure"][1]["p"], serde_json::json!(1.0));
+    let back: PathStroke = serde_json::from_value(json).unwrap();
+    assert_eq!(back.pressure, st.pressure);
+    // Bad entries are dropped, not fatal.
+    let odd: PathStroke = serde_json::from_value(
+        serde_json::json!({"brushId": "x", "size": 1, "color": [0, 0, 0], "opacity": 1, "pressure": [{"t": 0.5}, {"t": 0.2, "p": 0.4}]}),
+    )
+    .unwrap();
+    assert_eq!(odd.pressure, Some(vec![PressurePoint { t: 0.2, p: 0.4 }]));
+}

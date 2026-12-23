@@ -145,6 +145,12 @@ pub struct PathStroke {
     /// `crate::width_profile`. Points that don't read are dropped.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_widths")]
     pub widths: Option<Vec<WidthPoint>>,
+    /// Brush strokes: the pen pressure the vector Pencil recorded, as points
+    /// along each subpath (happypaint v0.253.0); see
+    /// `crate::width_profile::pressure_at`. Absent = full pressure all along.
+    /// Points that don't read are dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_pressure")]
+    pub pressure: Option<Vec<PressurePoint>>,
     /// Linked to this global swatch (happypaint v0.245.0). `color` still
     /// holds the colour: rendering never reads the link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +164,18 @@ pub struct PathStroke {
 pub struct WidthPoint {
     pub t: f64,
     pub w: f64,
+}
+
+/// Pen pressure `p` (0..1) at `t` (0..1 of a subpath's length).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PressurePoint {
+    pub t: f64,
+    pub p: f64,
+}
+
+fn lenient_pressure<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<PressurePoint>>, D::Error> {
+    let v = Option::<Vec<serde_json::Value>>::deserialize(d).unwrap_or_default();
+    Ok(v.map(|list| list.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect()))
 }
 
 fn lenient_widths<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<WidthPoint>>, D::Error> {
