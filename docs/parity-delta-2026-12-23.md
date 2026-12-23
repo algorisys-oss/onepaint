@@ -7,7 +7,7 @@ desktop or in wgpu.
 
 ## A. Bugs that also affect onepaint
 
-- [ ] **v0.252.9: paint laid over impasto does not cover the relief.**
+- [x] **v0.252.9: paint laid over impasto does not cover the relief.**
   Same bug in onepaint. `begin_stroke` (`crates/engine/src/lib.rs:1143`)
   takes a height edit only for impasto brushes and for erasers. A Normal
   paint stroke over RGBA Oil changes the colour, but the ridges and their
@@ -19,7 +19,9 @@ desktop or in wgpu.
   Wet mixing brushes do not carve yet (happypaint has the same gap). Port
   the browser test's checks: opaque cover, thin glaze partial, undo
   restores, impasto still piles, Darken keeps relief.
-- [ ] **v0.253.4: panel borders cross the artwork.** onepaint pushes the
+  Done: `covers` in `stroke_begin`, carve at stroke end; test
+  `normal_paint_over_impasto_covers_the_relief`.
+- [x] **v0.253.4: panel borders cross the artwork.** onepaint pushes the
   "Panel borders" layer to the top of the root
   (`panel_ops.rs::rebuild_panel_borders`), so it is drawn over every art
   layer above the panels. happypaint now puts it at the top level directly
@@ -29,7 +31,12 @@ desktop or in wgpu.
   level draws exactly the current frames, rename it "Panel borders" and
   lock it on load. Without this, the first panel edit in onepaint adds a
   second border layer. A layer that no longer matches is left alone.
-- [ ] **v0.253.9: Pencil Tooth grain and grain Fill.** The grain floor is a
+  Done: `rebuild_panel_borders` inserts below the lowest panel,
+  `adopt_legacy_border_layer` runs in `Session::from_document`; tests
+  `art_above_the_panels_covers_the_frames` and
+  `a_legacy_path_border_layer_is_adopted_on_open`. An existing border
+  layer stays where it is (happypaint does the same).
+- [x] **v0.253.9: Pencil Tooth grain and grain Fill.** The grain floor is a
   fixed 0.12 in onepaint (`tips.rs:242`, `GrainSampler::factor`). Port:
   - `Grain.fill: Option<f64>` (absent = 0.12, saved only when it differs),
     used by the stamp grain and the GPU stamp path when it lands.
@@ -42,30 +49,56 @@ desktop or in wgpu.
     and freezes to its preset when it opens. It must freeze to the *old*
     Pencil (paper, 60, no fill), or old drawings change how they look.
   - Brush settings ▸ Grain: a Fill slider.
-- [ ] **v0.253.0 (format): `stroke.pressure` on Brush paths.** This is a
+
+  Done: `Grain.fill` and `GRAIN_FILL_DEFAULT`, `GrainSampler` floor,
+  `brush/src/noise_grain.rs` (its test regenerates `paper` and matches
+  `paper.png` byte for byte, so the port of the generator is exact),
+  `preset_as_before` in `path_brush::freeze`, `Param::GrainFill`. There is
+  no GPU stamp path for grain yet, so nothing on the GPU side changed.
+- [x] **v0.253.0 (format): `stroke.pressure` on Brush paths.** This is a
   new optional array on Brush-kind path strokes: points along the path,
   0..1. `rasterizePathSpec` feeds it to the brush engine. onepaint keeps it
   through `PathStroke.extra`, but draws the path at full pressure. A
   happypaint v0.253 drawing with a vector-Pencil Brush stroke therefore
   renders differently in onepaint. Make it a real field and feed it to the
   stroke sampler. Paths without it draw as before.
-- [ ] **v0.253.6: autosave after a failed write.** onepaint does not have
+  Done: `PathStroke.pressure` (bad entries dropped),
+  `width_profile::{clean_pressure, pressure_at}`, used by
+  `path_ops::render_paths`; test `a_brush_path_draws_with_its_recorded_pressure`.
+- [x] **v0.253.6: autosave after a failed write.** onepaint does not have
   happypaint's cause (re-writing the bytes it read at open): `ChunkCache`
   only holds bytes from its own encodes. But a failed write leaves the
   cache in place, and the next try reuses it. Clear `Autosave::chunks`
   when a write fails, so the retry encodes every tile fresh. The failure
   reason is already logged (`take_failure`).
-- [ ] **v0.253.7: gallery thumbnails stuck blank.** `Gallery::thumb` caches
+- [x] **v0.253.7: gallery thumbnails stuck blank.** `Gallery::thumb` caches
   `None` when a read fails, for example while the autosave is replacing
   that file, and keeps it until the gallery is rebuilt. Retry a failed
   thumbnail (twice, as happypaint does), and drop a card's thumbnail when
   the autosave writes that file.
-- [ ] **v0.253.8: docked panels cut off on a narrow dock.** onepaint has the
+  Done: three reads, 0.5 s apart (`Gallery::failed`). The second half
+  already held: the gallery lists only files you saved, never autosaves,
+  and `Gallery::touch` drops a card's thumbnail on each save.
+- [x] **v0.253.8: docked panels cut off on a narrow dock.** onepaint has the
   same minimum dock width, 190 px (`layout.rs::DOCK_MIN_W`). Check by eye
   (`ONEPAINT_SCREENSHOT`) whether the Layers panel's ⋯ buttons and Opacity
   slider clip at 190 px. If they do, port `renderedDockWidth`: draw the
   dock at max(stored width, widest docked panel's minimum) and keep the
   stored width unchanged.
+  Checked: it applied. At 190 px Brushes lost Export, its chips and the
+  list's right edge; Layers its colour row (it even clipped 7 px at the
+  280 px default); Properties its buttons. Ported as happypaint does it:
+  `PanelId::dock_min_width` (a table measured in onepaint, so the values
+  differ from happypaint's) and `dock::rendered_width` = max(stored, the
+  widest open panel's minimum); the stored width is kept, and the width
+  drag starts from the drawn width. A first try measured overflow live,
+  but a dock that widens as content grows moves the canvas under the
+  pointer (it broke a double-click in a UI test), so the table stays and
+  the live measure is a test guard: `dock_fits_every_panel` docks each
+  panel at 190 px and fails if anything runs past the edge. Also
+  `a_narrow_dock_is_drawn_wide_enough_for_its_panels`; by eye with
+  `ONEPAINT_DOCK=narrow`. A default right dock is now drawn at 296 px, not
+  280.
 
 ## B. Vector features, not ported yet
 

@@ -2,13 +2,13 @@
 
 Last updated 2026-12-23. Read this first when picking the work back up.
 
-Current run (2026-12-23, user: "review happypaint changes up to latest
-commit, including iPad fixes"): reviewed v0.252.8 → v0.253.11 (19
-commits). The list is in `docs/parity-delta-2026-12-23.md` (not committed
-yet). Nothing is implemented. Next: wait for the user to choose. The
-suggested order is section A (impasto cover, panel border placement and
-legacy adoption, grain Fill and Pencil Tooth, `stroke.pressure`), then the
-autosave/gallery fixes, then B1–B4.
+Current run (2026-12-23): reviewed happypaint v0.252.8 → v0.253.11; the
+list is in `docs/parity-delta-2026-12-23.md` (committed, 11c5e0b). The user
+then asked for all of section A plus the bug fixes: all done, tested
+(engine, brush, stroke, formats, app 267/267, clippy) and committed. Left
+in that file: section B (Transform Again / Select Same, Outline view,
+Centre-line trace, Blob Brush) and the optional section D (stall log,
+merged log lines). Nothing pushed.
 
 Current run (2026-12-19, unattended, happypaint v0.241.36 → v0.252.7): the
 list is in `docs/parity-delta-2026-12-19.md`. Done and committed (not
