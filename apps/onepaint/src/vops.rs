@@ -728,6 +728,9 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
     items.push("Width (Shift+W)".into());
     items.push("Appearance…".into());
     items.push("Transform Each…".into());
+    items.push("Transform Again (Ctrl+D)".into());
+    let same = onepaint_engine::vector::select_same::SameKind::ALL;
+    items.extend(same.iter().map(|k| format!("Select Same: {}", k.short())));
     let symbol_items = crate::symbols_ui::menu_items(app);
     items.extend(symbol_items.iter().map(|(l, _)| l.clone()));
     let labels: Vec<&str> = items.iter().map(String::as_str).collect();
@@ -749,8 +752,12 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
         Some(14) => crate::vwidth::toggle(app, now),
         Some(15) => crate::appearance_ui::open(app),
         Some(16) => crate::each_ui::begin(app, now),
-        Some(k) if k >= 17 => {
-            if let Some((_, a)) = symbol_items.get(k - 17) {
+        Some(17) => {
+            crate::vagain::transform_again(app, now);
+        }
+        Some(k) if (18..18 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 18], now),
+        Some(k) if k >= 18 + same.len() => {
+            if let Some((_, a)) = symbol_items.get(k - 18 - same.len()) {
                 crate::symbols_ui::run(app, a.clone(), now);
             }
         }

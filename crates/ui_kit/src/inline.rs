@@ -207,22 +207,29 @@ fn dropdown_impl(
     );
     let mut picked = None;
     if open {
+        // A list taller than the window scrolls (happypaint v0.252.11: the
+        // Path ▾ menu's last items were cut off on a 900 px screen).
+        let room = (ui.ctx().content_rect().bottom() - rect.bottom() - 20.0).max(26.0 * 4.0);
         let list = Area::new(Id::new(("dropdown", id))).order(Order::Foreground).fixed_pos(rect.left_bottom() + vec2(0.0, 4.0)).show(
             ui.ctx(),
             |ui| {
                 crate::widgets::popover_frame(ui).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (i, o) in options.iter().enumerate() {
-                        let (r, row) = ui.allocate_exact_size(vec2(rect.width().max(widest + 24.0), 26.0), Sense::click());
-                        row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, Some(i) == selected, *o));
-                        if row.hovered() || Some(i) == selected {
-                            ui.painter().rect_filled(r, t.radius_sm, if row.hovered() { t.hover } else { t.accent_soft });
+                    egui::ScrollArea::vertical().id_salt(("dropdown-scroll", id)).max_height(room).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, o) in options.iter().enumerate() {
+                            let (r, row) = ui.allocate_exact_size(vec2(rect.width().max(widest + 24.0), 26.0), Sense::click());
+                            row.widget_info(|| {
+                                egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, Some(i) == selected, *o)
+                            });
+                            if row.hovered() || Some(i) == selected {
+                                ui.painter().rect_filled(r, t.radius_sm, if row.hovered() { t.hover } else { t.accent_soft });
+                            }
+                            ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *o, theme::medium(12.0), t.fg);
+                            if row.clicked() {
+                                picked = Some(i);
+                            }
                         }
-                        ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *o, theme::medium(12.0), t.fg);
-                        if row.clicked() {
-                            picked = Some(i);
-                        }
-                    }
+                    });
                 });
             },
         );

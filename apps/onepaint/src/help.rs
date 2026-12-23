@@ -136,6 +136,14 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Fill: Linear or Radial runs foreground → background across the shape; the blend button aims it — drag on the canvas, or drag its ends (Shift: 45°)",
             ),
             ("Pathfinder", "Two or more shapes: Unite, Minus Front, Intersect, Exclude, Divide"),
+            (
+                "Transform Again (Ctrl+D)",
+                "Repeats the last move, scale, turn or Transform Each on the selection; after an Alt+drag copy it copies again, so Ctrl+D makes a row of evenly spaced copies",
+            ),
+            (
+                "Select Same",
+                "Path ▾ ▸ Select Same: every shape on the layer with the same fill colour, stroke colour, stroke weight, fill and stroke, appearance or symbol as the selection",
+            ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
                 "Path ▾",

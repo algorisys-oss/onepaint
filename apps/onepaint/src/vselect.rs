@@ -10,6 +10,7 @@
 use crate::App;
 use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::vector::points::{self, AnchorRef};
+use onepaint_engine::vector::transform_again::{AgainStep, is_identity_map};
 use onepaint_engine::vector::{edit, select, style, tree};
 use onepaint_engine::{Command, Session, Tool};
 use onepaint_stroke::bezier::{Affine, PathSpec, affine, flatten_subpath};
@@ -114,6 +115,11 @@ pub struct VectorState {
     pub hover: Option<Pt>,
     /// Shape Builder's pieces, keyed by the selection's geometry.
     pub(crate) faces: Option<(String, Vec<onepaint_engine::vector::pathfinder::ShapeFace>)>,
+    /// Transform Again (Ctrl+D, happypaint v0.252.11): the last transform
+    /// of the selection.
+    pub again: Option<AgainStep>,
+    /// The map the move, scale or turn under way shows now.
+    drag_map: Option<Affine>,
 }
 
 impl VectorState {
@@ -532,6 +538,7 @@ pub fn drag(
             *live = true;
             let (dx, dy) = crate::vsnap::snap_move(vs, session, base, d[0] - grab[0], d[1] - grab[1]);
             let m = translate(dx, dy);
+            vs.drag_map = Some(m);
             let specs = if *copy {
                 let copies: Vec<PathSpec> = vs.sel.iter().filter_map(|&i| base.get(i)).map(|s| affine(s, &m)).collect();
                 // Each copied symbol copy becomes a new copy.
@@ -546,6 +553,7 @@ pub fn drag(
             let sel = vs.sel.clone();
             let d = crate::vsnap::snap_point(vs, session, d, crate::vsnap::handle_sides(*handle), &sel);
             let m = select::scale_map(*bx, *handle, d, m.alt, m.shift);
+            vs.drag_map = Some(m);
             commit(session, &id, map_selected(base, &vs.sel, &m), true);
         }
         VDrag::Rotate { start, base, bx, angle } => {
@@ -560,6 +568,7 @@ pub fn drag(
                 vs.hint = Default::default();
             }
             *angle = a;
+            vs.drag_map = Some(map);
             commit(session, &id, map_selected(base, &vs.sel, &map), true);
         }
         VDrag::Node { hit, index, base, refs, moved } => {
@@ -646,6 +655,16 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
     let id = session.active().to_string();
     vs.targets = None;
     vs.hint = Default::default();
+    // A move, Alt-drag copy, scale or turn that changed something is what
+    // Transform Again repeats next.
+    let map = vs.drag_map.take();
+    if let (Some(map), VDrag::Move { live: true, base, .. } | VDrag::Scale { base, .. } | VDrag::Rotate { base, .. }) = (map, &vd) {
+        let copy = matches!(vd, VDrag::Move { copy: true, .. });
+        let bx = select::geometry_box(vs.sel.iter().filter_map(|&i| base.get(i)));
+        if let Some(bx) = bx.filter(|_| !is_identity_map(&map)) {
+            vs.again = Some(AgainStep::Map { map, bx, copy });
+        }
+    }
     match vd {
         VDrag::Move { live: true, copy: true, base, .. } => {
             // Select the copies: give them ids now, then find them.

@@ -2,13 +2,14 @@
 
 Last updated 2026-12-23. Read this first when picking the work back up.
 
-Current run (2026-12-23): reviewed happypaint v0.252.8 → v0.253.11; the
-list is in `docs/parity-delta-2026-12-23.md` (committed, 11c5e0b). The user
-then asked for all of section A plus the bug fixes: all done, tested
-(engine, brush, stroke, formats, app 267/267, clippy) and committed. Left
-in that file: section B (Transform Again / Select Same, Outline view,
-Centre-line trace, Blob Brush) and the optional section D (stall log,
-merged log lines). Nothing pushed.
+Current run (2026-12-23, part 2; user: "complete section B and D,
+commit/push"): working through `docs/parity-delta-2026-12-23.md`.
+Section A was committed earlier (c748ec5..76e1e9a). B1 (Transform Again,
+Select Same) done and committed. Next: B2 Outline view, B3 Centre-line
+trace, B4 Blob Brush + Pencil pressure, then D (stall log, merged log
+lines), then push dev. Run the app tests with with_step_dt where a
+double-click matters; keep test shapes big (small ones put the press on
+a scale handle).
 
 Current run (2026-12-19, unattended, happypaint v0.241.36 → v0.252.7): the
 list is in `docs/parity-delta-2026-12-19.md`. Done and committed (not

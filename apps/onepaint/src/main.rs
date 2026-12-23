@@ -77,6 +77,7 @@ mod track_grid;
 mod ui_tests;
 mod update;
 mod update_ui;
+mod vagain;
 mod vcut;
 mod vector_io;
 mod vector_rows;
@@ -1462,9 +1463,16 @@ impl App {
             if sc(cmd, Key::A) {
                 let _ = self.session.execute(Command::SelectAll);
             }
+            // Transform Again with Select Shape and picked shapes
+            // (happypaint v0.252.11); Deselect everywhere else.
             if sc(cmd, Key::D) {
-                self.canvas.cancel_poly();
-                let _ = self.session.execute(Command::Deselect);
+                let again = self.session.tool() == Tool::SelectShape
+                    && !self.canvas.vector.sel.is_empty()
+                    && crate::vagain::transform_again(self, ctx.input(|i| i.time));
+                if !again {
+                    self.canvas.cancel_poly();
+                    let _ = self.session.execute(Command::Deselect);
+                }
             }
             // The pen's path in progress takes Enter, Escape and Backspace.
             if self.canvas.pen.building.is_some() {

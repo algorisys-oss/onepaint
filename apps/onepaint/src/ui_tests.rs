@@ -2685,3 +2685,77 @@ fn dock_fits_every_panel() {
         }
     }
 }
+
+#[test]
+fn transform_again_repeats_an_alt_drag_copy_and_select_same_finds_the_fills() {
+    // happypaint v0.252.11 (vector-repeat-same-2026-12-20).
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    h.state_mut().settings.smart_guides = false;
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let vid = h.state().session.active().to_string();
+    let sq = |x: f64, color: [f32; 3]| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[x, 500.0], [x + 200.0, 500.0], [x + 200.0, 700.0], [x, 700.0]]
+                .iter()
+                .map(|p| PathAnchor::corner(p[0], p[1]))
+                .collect(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color, opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    let (blue, red) = ([0.2, 0.4, 0.8], [0.9, 0.1, 0.1]);
+    let specs = vec![sq(120.0, blue), sq(1500.0, red)];
+    h.state_mut().session.execute(Command::SetPathObjects { id: vid.clone(), specs, tree: None, live: false }).unwrap();
+    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    let at = |h: &Harness<'_, App>, d: [f64; 2]| {
+        let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
+        let s = v.doc_to_screen(d);
+        pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
+    };
+    let left = |h: &Harness<'_, App>| -> Vec<f64> { h.state().session.paths(&vid).iter().map(|s| s.subpaths[0].anchors[0].x).collect() };
+    h.state_mut().canvas.vector.select(&vid, vec![0]);
+    h.run();
+
+    // Ctrl+D before any transform: nothing to repeat, nothing changes.
+    key(&mut h, egui::Key::D, egui::Modifiers::COMMAND);
+    assert_eq!(left(&h).len(), 2);
+
+    // Alt+drag 250 px right: a copy, selected.
+    let (a, b) = (at(&h, [220.0, 600.0]), at(&h, [470.0, 600.0]));
+    h.event(Event::PointerMoved(a));
+    h.step();
+    let alt = egui::Modifiers::ALT;
+    h.event_modifiers(Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: alt }, alt);
+    h.step();
+    for i in 1..=10 {
+        h.event_modifiers(Event::PointerMoved(a + (b - a) * (i as f32 / 10.0)), egui::Modifiers::ALT);
+        h.step();
+    }
+    h.event_modifiers(Event::PointerButton { pos: b, button: PointerButton::Primary, pressed: false, modifiers: alt }, alt);
+    h.run();
+    let x = left(&h);
+    assert_eq!(x.len(), 3);
+    assert!((x[2] - 370.0).abs() < 0.5, "the copy 250 px along: {x:?}");
+    assert_eq!(h.state().canvas.vector.sel, [2]);
+
+    // Ctrl+D twice: two more copies, evenly spaced, the newest selected.
+    key(&mut h, egui::Key::D, egui::Modifiers::COMMAND);
+    key(&mut h, egui::Key::D, egui::Modifiers::COMMAND);
+    let x = left(&h);
+    assert_eq!(x.len(), 5, "{x:?}");
+    assert!((x[3] - 620.0).abs() < 0.5 && (x[4] - 870.0).abs() < 0.5, "{x:?}");
+    assert_eq!(h.state().canvas.vector.sel, [4]);
+
+    // Select Same ▸ Fill colour: every blue square, not the red one.
+    crate::vagain::select_same_as(h.state_mut(), onepaint_engine::vector::select_same::SameKind::Fill, 0.0);
+    assert_eq!(h.state().canvas.vector.sel, [0, 2, 3, 4]);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0 == "4 shapes with the same fill colour"));
+
+    // Outside Select Shape, Ctrl+D deselects as before and copies nothing.
+    key(&mut h, egui::Key::B, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::D, egui::Modifiers::COMMAND);
+    assert_eq!(left(&h).len(), 5);
+}

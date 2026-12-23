@@ -105,6 +105,10 @@ pub fn end(app: &mut App, mut e: Each, commit: bool, copy: bool) {
         app.settings.save();
     }
     let planned = if commit { e.planned() } else { None };
+    if planned.is_some() {
+        // What Transform Again (Ctrl+D) repeats next.
+        app.canvas.vector.again = Some(onepaint_engine::vector::transform_again::AgainStep::Each { options: e.opts, seed: e.seed, copy });
+    }
     if e.previewed {
         let keep = planned.is_some() && !copy;
         let _ = app.session.execute(if keep { Command::SealHistory } else { Command::Undo });

@@ -102,7 +102,7 @@ desktop or in wgpu.
 
 ## B. Vector features, not ported yet
 
-1. [ ] **Transform Again (Ctrl+D) and Select Same (v0.252.11).** In Select
+1. [x] **Transform Again (Ctrl+D) and Select Same (v0.252.11).** In Select
    Shape with shapes picked, Ctrl+D repeats the last move, Alt-drag copy
    (as a copy), handle scale, turn or Transform Each. A scale or turn
    repeats about the same point of the new selection. Otherwise Ctrl+D
@@ -112,6 +112,12 @@ desktop or in wgpu.
    match in a group picks the group. Port
    `vector/transform-again.ts` and `select-same.ts` and their 14 tests. The
    Path ▾ menu scrolls when it is taller than the window.
+   Done: `vector::{transform_again, select_same}` (their 9 tests ported),
+   app `vagain.rs`; Select Shape's drags and Transform Each record the
+   step (`VectorState::again`); Ctrl+D in `main.rs`; Path ▾ items
+   "Transform Again (Ctrl+D)" and "Select Same: …"; dropdowns taller than
+   the window scroll (`ui_kit::inline`); Help entries. UI test
+   `transform_again_repeats_an_alt_drag_copy_and_select_same_finds_the_fills`.
 2. [ ] **Outline view, Ctrl+Shift+Y (v0.252.12).** On screen only: path
    layers draw as thin lines without fill, stroke or effects. Exports,
    saves and thumbnails are unchanged, and the mode is not saved. Select
