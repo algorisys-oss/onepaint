@@ -7,7 +7,9 @@ commit/push"): working through `docs/parity-delta-2026-12-23.md`.
 Section A was committed earlier (c748ec5..76e1e9a). B1 (Transform Again,
 Select Same), B2 (Outline view), B3 (Centre-line trace) and B4 (Blob
 Brush, Pencil pressure) done and committed. D1 (stall log) and D2 (merged log
-lines) done. Next: full gates (fmt, clippy, tests per crate), commit, push dev. Run the app tests with with_step_dt where a
+lines) done. Gates green (fmt, clippy, vector/stroke/ui-kit/engine/app
+tests); pushed to origin/dev. Sections A, B and D of the delta are done;
+nothing from it is left. Run the app tests with with_step_dt where a
 double-click matters; keep test shapes big (small ones put the press on
 a scale handle).
 

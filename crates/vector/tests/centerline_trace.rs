@@ -53,7 +53,7 @@ fn trace(caps: &[Cap]) -> Vec<PathSpec> {
 
 fn ends(s: &PathSpec) -> [PathAnchor; 2] {
     let a = &s.subpaths[0].anchors;
-    [a[0].clone(), a[a.len() - 1].clone()]
+    [a[0], a[a.len() - 1]]
 }
 
 #[test]
