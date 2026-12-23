@@ -482,11 +482,15 @@ impl Session {
     fn display_doc_with(&self, live: &[onepaint_doc::NodeId]) -> std::borrow::Cow<'_, Document> {
         let anim = self.anim.enabled && total_slots(&self.doc.root) > 0;
         let spatial = Self::has_spatial_adjustments(&self.doc.root);
-        if !anim && !spatial && !self.has_smart_filters() {
+        let outline = self.outline_view();
+        if !anim && !spatial && !outline && !self.has_smart_filters() {
             return std::borrow::Cow::Borrowed(&self.doc);
         }
         let mut view =
             if anim { view_document(&self.doc, &self.anim, self.anim_slot, !self.anim_playing, &self.active) } else { self.doc.clone() };
+        if outline {
+            hide_path_layers(&mut view.root);
+        }
         self.apply_smart_filters(&mut view.root);
         if spatial {
             // Mid-stroke the backdrop is reused; it refreshes when the stroke ends.
@@ -664,4 +668,15 @@ fn find_node_mut<'a>(nodes: &'a mut [Node], id: &str) -> Option<&'a mut Node> {
         }
     }
     None
+}
+
+/// Outline view: hide every path layer (the canvas draws their outlines).
+fn hide_path_layers(nodes: &mut [onepaint_doc::Node]) {
+    for n in nodes {
+        match n {
+            onepaint_doc::Node::Layer(l) if l.extra.contains_key("paths") => l.visible = false,
+            onepaint_doc::Node::Layer(_) => {}
+            onepaint_doc::Node::Group(g) => hide_path_layers(&mut g.children),
+        }
+    }
 }

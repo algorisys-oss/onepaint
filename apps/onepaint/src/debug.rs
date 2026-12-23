@@ -28,7 +28,7 @@
 //!   `ONEPAINT_DOCK=narrow` does that with both docks at their minimum width;
 //!   `ONEPAINT_DOCK=float` floats a vertical tool bar and groups Colour with Align instead.
 //! - `ONEPAINT_PANELS=1` lays out a 2×2 manga page, cuts a panel, inks across a frame, and shows the Panel tool.
-//! - `ONEPAINT_VIEW=gray|proof|warn` turns on a present-only view mode (spec 48).
+//! - `ONEPAINT_VIEW=gray|proof|warn|outline` turns on a present-only view mode (spec 48).
 //! - `ONEPAINT_NEW=16384x12000` starts with a blank document of that size (before the demo, if any);
 //!   `@8` after the size makes it 8-bit (`2048x1536@8`).
 //! - `ONEPAINT_MAX_SHEET=256` caps the composite's sheet side, to see sheets (spec 40) on small documents.
@@ -212,7 +212,11 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         && let Some(v) = &app.debug.view
     {
         use onepaint_color::cmyk::ViewModes;
+        if v == "outline" {
+            app.session.set_outline_view(true);
+        }
         let modes = match v.as_str() {
+            "outline" => ViewModes::default(),
             "proof" => ViewModes { proof: true, ..Default::default() },
             "warn" => ViewModes { gamut_warn: 2.0, ..Default::default() },
             _ => ViewModes { grayscale: true, ..Default::default() },

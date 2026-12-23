@@ -354,3 +354,26 @@ fn a_live_corner_draws_and_hits_rounded() {
     assert!(onepaint_vector::select::spec_hit(&sq, [77.0, 22.0], 0.0));
     assert_eq!(s.paths(&id)[0].subpaths[0].anchors.len(), 4);
 }
+
+#[test]
+fn outline_view_leaves_path_layers_out_of_the_screen_only() {
+    // happypaint v0.252.12: Ctrl+Shift+Y shows vector shapes as lines; the
+    // composite on screen drops them, exports keep them.
+    let mut s = Session::new(120, 100, Some(Rgba::WHITE));
+    s.execute(Command::CreatePathLayer { spec: Box::new(square(20.0, 20.0, 80.0, 70.0, false, true)) }).unwrap();
+    let blue = |t: &onepaint_raster::Tile| t.get(50, 45);
+    let shown = |s: &Session| s.composite(&[(0, 0)]).remove(0).1;
+    assert!(blue(&shown(&s))[2] > 0.99 && blue(&shown(&s))[0] < 0.01, "the fill shows");
+    s.take_dirty_tiles();
+    s.set_outline_view(true);
+    assert!(s.outline_view());
+    assert!(!s.take_dirty_tiles().is_empty(), "the canvas redraws");
+    let p = blue(&shown(&s));
+    assert!(p[0] > 0.99 && p[2] > 0.99, "only the white paper is left: {p:?}");
+    let f = s.flatten();
+    let i = ((45 * 120 + 50) * 4) as usize;
+    assert!(f[i + 2] > 0.99 && f[i] < 0.01, "an export still has the shape");
+    assert!(s.doc().layer(s.active()).unwrap().visible, "the layer itself stays visible");
+    s.set_outline_view(false);
+    assert!(blue(&shown(&s))[2] > 0.99 && blue(&shown(&s))[0] < 0.01);
+}

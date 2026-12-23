@@ -28,7 +28,7 @@ cmds! {
     Gallery, NewCanvas, Open, Save, SaveAs, SaveBook, Export, ExportBoardsPng, ExportBoardsJpeg, ExportBoardsSvg, ExportBoardsPdf, ExportBoardsPdfFlat, ImportSvg, PlaceImage, PasteImage, Paper,
     Undo, Redo, Cut, Copy, Paste, CopyToLayer, CutToLayer, FillForeground, FillBackground, Clear, Settings,
     ZoomIn, ZoomOut, ZoomFit, Zoom100, RotateLeft, RotateRight, RotateReset, MirrorH, MirrorV,
-    Grayscale, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
+    Grayscale, OutlineView, PrintPreview, PressProfile, PaperWhite, BlackInk, GamutWarning, FillMode,
     ShowGuides, Rulers, UnitsPx, UnitsPt, UnitsMm, UnitsCm, UnitsIn, SmartGuides, EditGuides, Measure, SymmetryVertical, SymmetryHorizontal, MoveSymmetryAxis, Scrollbars,
     PanelLayers, PanelProperties, PanelBrushSettings, PanelReference, PanelAlign, PanelAnimation, PanelPalettes, PanelToolOptions, PanelGuides, PanelText, PanelNavigator, PanelSymbols, PanelSwatches, PanelAppearance, PanelHistory, WorkspacePaint, WorkspacePro, CopyReport,
     Record, Replay, Timelapse, ExportMp4, ExportGif, ExportPngZip,
@@ -152,6 +152,7 @@ pub fn build(app: &App) -> Vec<Menu> {
         Item(item(Cmd::MirrorV, "Mirror top–bottom").shortcut(key(app, Action::MirrorV)).checked(app.canvas.view.flip[1])),
         Sep,
         Item(item(Cmd::Grayscale, "Grayscale (value check)").shortcut("Ctrl+Y").checked(v.grayscale)),
+        Item(item(Cmd::OutlineView, "Outline (vector shapes as lines)").shortcut("Ctrl+Shift+Y").checked(app.session.outline_view())),
         on(Cmd::PrintPreview, "Print preview (CMYK proof)", v.proof),
     ];
     if v.proof {
@@ -531,6 +532,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::RotateReset => rotate(app, None),
         Cmd::MirrorH => mirror(app, 0),
         Cmd::MirrorV => mirror(app, 1),
+        Cmd::OutlineView => app.session.set_outline_view(!app.session.outline_view()),
         Cmd::Grayscale | Cmd::PrintPreview | Cmd::PaperWhite | Cmd::BlackInk | Cmd::GamutWarning => {
             let mut v = app.canvas.view_modes();
             match cmd {

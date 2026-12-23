@@ -537,6 +537,8 @@ pub struct Canvas {
     pub pen: crate::pen::PenState,
     /// Select Shape's selection, the shape clipboard and the vector style.
     pub vector: crate::vselect::VectorState,
+    /// Outline view's flattened shapes (Ctrl+Shift+Y).
+    outlines: crate::outline_view::OutlineCache,
     /// The Artboard tool's picked board and drag preview.
     pub boards: crate::artboard_tool::Boards,
     /// The bar's artboard name while it is typed: board id and text.
@@ -612,6 +614,7 @@ impl Canvas {
             measure: None,
             pen: Default::default(),
             vector: Default::default(),
+            outlines: Default::default(),
             boards: Default::default(),
             boards_name: None,
             gestures: Default::default(),
@@ -2411,6 +2414,9 @@ impl Canvas {
     ) {
         {
             let t = onepaint_ui_kit::Tokens::get(ui.ctx());
+            let mut outlines = std::mem::take(&mut self.outlines);
+            outlines.draw(ui.painter(), &t, session, |d| self.to_screen(rect, d));
+            self.outlines = outlines;
             let tool = session.tool() == Tool::Artboard;
             crate::artboard_tool::overlay(ui.painter(), &t, &self.boards, session, tool, &|d| self.to_screen(rect, d));
         }

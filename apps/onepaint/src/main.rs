@@ -47,6 +47,7 @@ mod memory;
 mod menus;
 mod net;
 mod options_row;
+mod outline_view;
 mod palette;
 mod palettes;
 mod panel_ui;
@@ -1394,6 +1395,12 @@ impl App {
         }
         if sc(cmd | Modifiers::SHIFT, Key::Z) {
             let _ = self.session.execute(Command::Redo);
+        }
+        if sc(cmd | Modifiers::SHIFT, Key::Y) {
+            // Outline view (happypaint v0.252.12; Illustrator's Ctrl+Y is
+            // our grayscale check).
+            let on = !self.session.outline_view();
+            self.session.set_outline_view(on);
         }
         if sc(cmd, Key::Y) {
             // Value check (happypaint: redo is Ctrl+Shift+Z, so Y is free).
@@ -3183,6 +3190,11 @@ pub(crate) mod tests {
         assert!(h.state().canvas.view_modes().grayscale);
         key(&mut h, egui::Key::Y, egui::Modifiers::COMMAND);
         assert!(!h.state().canvas.view_modes().grayscale);
+        // Ctrl+Shift+Y is the Outline view (happypaint v0.252.12), not grayscale.
+        key(&mut h, egui::Key::Y, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        assert!(h.state().session.outline_view() && !h.state().canvas.view_modes().grayscale);
+        key(&mut h, egui::Key::Y, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        assert!(!h.state().session.outline_view());
         h.state_mut().popover = Some(Popover::Guides);
         h.run();
         h.get_by_label("Print preview (CMYK proof)").click();

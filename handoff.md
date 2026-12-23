@@ -5,7 +5,7 @@ Last updated 2026-12-23. Read this first when picking the work back up.
 Current run (2026-12-23, part 2; user: "complete section B and D,
 commit/push"): working through `docs/parity-delta-2026-12-23.md`.
 Section A was committed earlier (c748ec5..76e1e9a). B1 (Transform Again,
-Select Same) done and committed. Next: B2 Outline view, B3 Centre-line
+Select Same) and B2 (Outline view) done and committed. Next: B3 Centre-line
 trace, B4 Blob Brush + Pencil pressure, then D (stall log, merged log
 lines), then push dev. Run the app tests with with_step_dt where a
 double-click matters; keep test shapes big (small ones put the press on

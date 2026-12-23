@@ -118,7 +118,7 @@ desktop or in wgpu.
    "Transform Again (Ctrl+D)" and "Select Same: …"; dropdowns taller than
    the window scroll (`ui_kit::inline`); Help entries. UI test
    `transform_again_repeats_an_alt_drag_copy_and_select_same_finds_the_fills`.
-2. [ ] **Outline view, Ctrl+Shift+Y (v0.252.12).** On screen only: path
+2. [x] **Outline view, Ctrl+Shift+Y (v0.252.12).** On screen only: path
    layers draw as thin lines without fill, stroke or effects. Exports,
    saves and thumbnails are unchanged, and the mode is not saved. Select
    Shape still picks by the shape's inside. In onepaint this is a
@@ -138,6 +138,10 @@ desktop or in wgpu.
    stroke stores `stroke.pressure` (see A). There is a Pressure toggle, and
    a mouse always draws even. Port `blob-brush.ts` and its 17 tests. The
    merge uses the existing `pathfinder` union.
+   Done: `Session::set_outline_view` hides path layers in the screen
+   composite only (`display_doc`); `outline_view.rs` draws the lines
+   (tokens `outline_ink`/`outline_halo`); View menu, Ctrl+Shift+Y, Help.
+   `ONEPAINT_VIEW=outline` for screenshots.
 
 ## C. Already true, or does not apply
 

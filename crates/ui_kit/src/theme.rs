@@ -51,6 +51,10 @@ pub struct Tokens {
     /// Smart guides on the canvas (happypaint `#ff3ea5`): one colour in
     /// both themes, since it sits over artwork, not chrome.
     pub smart_guide: Color32,
+    /// Outline view's lines (happypaint v0.252.12): a dark line on a light
+    /// halo, so it reads over any paint; the same in both themes.
+    pub outline_ink: Color32,
+    pub outline_halo: Color32,
     pub shadow: Color32,
     pub checker_a: Color32,
     pub checker_b: Color32,
@@ -83,6 +87,8 @@ impl Tokens {
                 success: Color32::from_rgb(0x3e, 0xc4, 0x6d),
                 warning: Color32::from_rgb(0xe0, 0xa2, 0x3c),
                 smart_guide: Color32::from_rgb(0xff, 0x3e, 0xa5),
+                outline_ink: Color32::from_rgba_unmultiplied(25, 25, 25, 242),
+                outline_halo: Color32::from_rgba_unmultiplied(255, 255, 255, 140),
                 shadow: Color32::from_black_alpha(115),
                 checker_a: Color32::from_rgb(0x3a, 0x3a, 0x3a),
                 checker_b: Color32::from_rgb(0x44, 0x44, 0x44),
@@ -111,6 +117,8 @@ impl Tokens {
                 success: Color32::from_rgb(0x2e, 0xa8, 0x5a),
                 warning: Color32::from_rgb(0xc0, 0x7d, 0x18),
                 smart_guide: Color32::from_rgb(0xff, 0x3e, 0xa5),
+                outline_ink: Color32::from_rgba_unmultiplied(25, 25, 25, 242),
+                outline_halo: Color32::from_rgba_unmultiplied(255, 255, 255, 140),
                 shadow: Color32::from_black_alpha(46),
                 checker_a: Color32::from_rgb(0xc8, 0xc8, 0xcc),
                 checker_b: Color32::from_rgb(0xe2, 0xe2, 0xe6),

@@ -535,6 +535,9 @@ pub struct Session {
     save_cache: std::sync::Arc<std::sync::Mutex<onepaint_formats::ChunkCache>>,
     /// Panel coverage kept between frames' plans (spec 44).
     plan_cache: onepaint_compose::program::PlanCache,
+    /// Outline view (happypaint v0.252.12): path layers stay out of the
+    /// screen composite; the canvas draws their outlines. Never saved.
+    outline_view: bool,
     /// A happypaint recording's layer ids → onepaint's (spec 62 replay).
     happy_ids: std::collections::HashMap<String, NodeId>,
     prefs: Preferences,
@@ -701,6 +704,7 @@ impl Session {
             mixer_patch: None,
             mixer_patch_gen: 0,
             plan_cache: Default::default(),
+            outline_view: false,
             save_cache: Default::default(),
             happy_ids: Default::default(),
         };
@@ -829,6 +833,19 @@ impl Session {
     }
 
     // ── Rendering ──
+
+    /// Outline view (Ctrl+Shift+Y): on screen only, path layers are left out
+    /// of the composite. Exports, saves and thumbnails still draw them.
+    pub fn set_outline_view(&mut self, on: bool) {
+        if self.outline_view != on {
+            self.outline_view = on;
+            self.mark_all_dirty();
+        }
+    }
+
+    pub fn outline_view(&self) -> bool {
+        self.outline_view
+    }
 
     fn mark_all_dirty(&mut self) {
         self.dirty.extend(self.doc.bounds().tiles());
