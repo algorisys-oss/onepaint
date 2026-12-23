@@ -123,7 +123,7 @@ desktop or in wgpu.
    saves and thumbnails are unchanged, and the mode is not saved. Select
    Shape still picks by the shape's inside. In onepaint this is a
    view-only flag for `render_paths`, plus an overlay of outlines.
-3. [ ] **Image Trace ▸ Centre line (v0.252.13).** Distance transform,
+3. [x] **Image Trace ▸ Centre line (v0.252.13).** Distance transform,
    Zhang–Suen thinning with staircase clean-up, skeleton graph, spur
    pruning and joins at crossings. The fit is `fitOpen`. Strokes take the
    ink width as a width profile, the ink colour and round caps. Port
@@ -142,6 +142,10 @@ desktop or in wgpu.
    composite only (`display_doc`); `outline_view.rs` draws the lines
    (tokens `outline_ink`/`outline_halo`); View menu, Ctrl+Shift+Y, Help.
    `ONEPAINT_VIEW=outline` for screenshots.
+   Done: `vector::centerline_trace` (its 10 tests ported) and
+   `image_trace::fit_open`; `TraceMode::Centerline` with a "Centre line"
+   chip in the dialog. UI test
+   `image_trace_centre_line_turns_a_drawn_bar_into_one_stroke`.
 
 ## C. Already true, or does not apply
 

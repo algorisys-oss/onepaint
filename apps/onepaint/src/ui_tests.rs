@@ -2430,6 +2430,52 @@ fn image_trace_previews_and_places_shapes_on_a_new_layer() {
 }
 
 #[test]
+fn image_trace_centre_line_turns_a_drawn_bar_into_one_stroke() {
+    use onepaint_engine::vector::image_trace::TraceMode;
+    // happypaint v0.252.13: Image Trace ▸ Centre line.
+    let mut h = harness();
+    h.run();
+    {
+        let s = &mut h.state_mut().session;
+        s.execute(Command::SetColor { rgba: onepaint_color::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } }).unwrap();
+        let c = vec![[200.0, 300.0], [800.0, 300.0], [800.0, 316.0], [200.0, 316.0]];
+        s.execute(Command::SelectShape { contours: vec![c], mode: onepaint_selection::Mode::Replace, antialias: false }).unwrap();
+        s.execute(Command::FillSelection).unwrap();
+        s.execute(Command::Deselect).unwrap();
+    }
+    crate::trace_ui::open(h.state_mut(), 0.0);
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Centre line").click();
+    let wait = |h: &mut Harness<'_, App>, done: &dyn Fn(&App) -> bool| {
+        for _ in 0..500 {
+            h.step();
+            if done(h.state()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("timed out");
+    };
+    wait(&mut h, &|a| a.trace.as_ref().is_some_and(|d| d.opts.mode == TraceMode::Centerline && d.stats.is_some() && !d.busy()));
+    assert_eq!(h.state().trace.as_ref().and_then(|d| d.stats).map(|s| s.0), Some(1), "one line in the preview");
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Trace").click();
+    wait(&mut h, &|a| a.trace.is_none());
+    let s = &h.state().session;
+    let specs = s.paths(s.active());
+    assert_eq!(specs.len(), 1);
+    let st = specs[0].stroke.as_ref().unwrap();
+    assert!(specs[0].fill.is_none() && !specs[0].subpaths[0].closed);
+    assert!((14.0..=18.0).contains(&st.size), "as wide as the bar: {}", st.size);
+    let a = &specs[0].subpaths[0].anchors;
+    assert!(a.iter().all(|p| (p.y - 308.0).abs() < 1.5), "along its middle");
+}
+
+#[test]
 fn the_appearance_panel_stacks_paints_and_effects() {
     use onepaint_stroke::bezier::{AppearanceEntry, PathAnchor, PathFill, PathSpec, PathStroke, StrokeKind, Subpath};
     use onepaint_stroke::effects::ShapeEffect;

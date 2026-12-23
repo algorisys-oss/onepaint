@@ -1,5 +1,5 @@
 //! Layer ▸ Image Trace… (happypaint v0.249.0): a paint layer's pixels
-//! become filled shapes on a new vector layer just above it, in one undo
+//! become filled shapes (or, in Centre line mode, strokes) on a new vector layer just above it, in one undo
 //! step; the paint layer is left as it was. The dialog previews at a small
 //! working size; tracing runs on a background thread, so the window never
 //! waits on it.
@@ -184,10 +184,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_width(360.0);
             ui.label(RichText::new("Image Trace").font(theme::semibold(15.0)).color(t.fg));
             ui.add_space(4.0);
+            let lines = d.opts.mode == TraceMode::Centerline;
             ui.label(
                 RichText::new(format!(
-                    "“{}” becomes filled shapes on a new vector layer above it. The layer itself is not changed.",
-                    d.name
+                    "“{}” becomes {} on a new vector layer above it. The layer itself is not changed.",
+                    d.name,
+                    if lines { "strokes" } else { "filled shapes" }
                 ))
                 .color(t.fg_muted),
             );
@@ -213,7 +215,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     "Tracing…".to_string()
                 } else if let Some((s, a)) = d.stats {
                     let p = if s == 1 { "" } else { "s" };
-                    format!("{s} shape{p} · {a} points")
+                    format!("{s} {}{p} · {a} points", if lines { "line" } else { "shape" })
                 } else {
                     "Previewing…".to_string()
                 };
@@ -230,7 +232,22 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if inline::chip(ui, "Black and white", o.mode == TraceMode::Bw).clicked() {
                     o.mode = TraceMode::Bw;
                 }
+                if inline::chip(ui, "Centre line", o.mode == TraceMode::Centerline)
+                    .on_hover_text("Ink lines to strokes along their middles")
+                    .clicked()
+                {
+                    o.mode = TraceMode::Centerline;
+                }
             });
+            if o.mode == TraceMode::Centerline {
+                ui.label(
+                    RichText::new(
+                        "For line art: each inked line becomes one stroke along its middle, as wide as the line, with its taper as a width profile.",
+                    )
+                    .font(theme::medium(12.0))
+                    .color(t.fg_muted),
+                );
+            }
             let slide =
                 |ui: &mut egui::Ui, label: &str, v: &mut f64, r: std::ops::RangeInclusive<f32>, step: f64, unit: &str, tip: &str| {
                     let mut f = *v as f32;
@@ -245,7 +262,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 widgets::toggle(ui, &mut o.ignore_white, "Ignore white (leave the paper empty)");
             } else {
                 let mut th = f64::from(o.threshold);
-                slide(ui, "Threshold", &mut th, 1.0..=254.0, 1.0, "", "Pixels darker than this become black shapes");
+                let tip = if o.mode == TraceMode::Centerline {
+                    "Pixels darker than this are ink"
+                } else {
+                    "Pixels darker than this become black shapes"
+                };
+                slide(ui, "Threshold", &mut th, 1.0..=254.0, 1.0, "", tip);
                 o.threshold = th as u8;
             }
             slide(

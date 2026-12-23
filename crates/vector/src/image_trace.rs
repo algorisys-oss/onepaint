@@ -32,6 +32,8 @@ pub enum TraceMode {
     #[default]
     Colour,
     Bw,
+    /// Ink lines to open strokes along their middles (happypaint v0.252.13).
+    Centerline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -464,6 +466,49 @@ fn fit_run(pts: &[Pt], t1: Pt, t2: Pt, tol: f64, out: &mut Vec<Cubic>, depth: us
     fit_run(&pts[split..], mul(tm, -1.0), t2, tol, out, depth + 1);
 }
 
+/// Fit an open run of points (happypaint `fitOpen`): its ends and its
+/// sharpest turns are corners; `window` points either side measure a turn.
+pub fn fit_open(pts: &[Pt], tolerance: f64, corner_deg: f64, window: usize) -> TracedLoop {
+    let n = pts.len();
+    if n < 2 {
+        return TracedLoop::default();
+    }
+    if n == 2 {
+        let (a, b) = (pts[0], pts[1]);
+        let d = sub(b, a);
+        let piece = [a, add(a, mul(d, 1.0 / 3.0)), add(a, mul(d, 2.0 / 3.0)), b];
+        return TracedLoop { pieces: vec![piece], corner: vec![true] };
+    }
+    // Corners: the sharpest turns, away from the ends.
+    let mut turn = vec![0.0; n];
+    for i in window..n.saturating_sub(window) {
+        let a = unit(sub(pts[i], pts[i - window]));
+        let b = unit(sub(pts[i + window], pts[i]));
+        turn[i] = dot(a, b).clamp(-1.0, 1.0).acos().to_degrees();
+    }
+    let mut cuts = vec![0];
+    for i in window..n.saturating_sub(window) {
+        if turn[i] >= corner_deg && (1..=window).all(|k| !(turn[i + k] > turn[i] || turn[i - k] >= turn[i])) {
+            cuts.push(i);
+        }
+    }
+    cuts.push(n - 1);
+    let k = window.min(n - 1);
+    let ahead = |i: usize| unit(sub(pts[(i + k).min(n - 1)], pts[i]));
+    let behind = |i: usize| unit(sub(pts[i.saturating_sub(k)], pts[i]));
+    let mut out = TracedLoop::default();
+    for c in cuts.windows(2) {
+        let (a, b) = (c[0], c[1]);
+        if b <= a {
+            continue;
+        }
+        let before = out.pieces.len();
+        fit_run(&pts[a..=b], ahead(a), behind(b), tolerance, &mut out.pieces, 0);
+        out.corner.extend((before..out.pieces.len()).map(|j| j == before));
+    }
+    out
+}
+
 /// Tangent leaving `lp[i]` forward (one-sided at a corner, centred otherwise).
 fn tangent_at(lp: &[Pt], i: usize, corner: bool, forward: bool) -> Pt {
     const K: usize = 3;
@@ -574,7 +619,7 @@ pub fn trace_image(rgba: &[u8], w: usize, h: usize, opts: &TraceOptions, max_pix
     let (data, sw, sh, factor) = downsample_rgba(rgba, w, h, max_pixels);
     let n = sw * sh;
     let mut specs = Vec::new();
-    if opts.mode == TraceMode::Bw {
+    if matches!(opts.mode, TraceMode::Bw | TraceMode::Centerline) {
         // Darkness over white: 255 − lightness of the pixel on white.
         let field: Vec<u8> = data[..n * 4]
             .as_chunks::<4>()
@@ -586,9 +631,13 @@ pub fn trace_image(rgba: &[u8], w: usize, h: usize, opts: &TraceOptions, max_pix
             })
             .collect();
         let t = 255.0 - f64::from(opts.threshold.clamp(1, 254)) + 0.5;
-        let sub = outline(&field, sw, sh, t, opts, factor);
-        if !sub.is_empty() {
-            specs.push(filled(sub, [0, 0, 0]));
+        if opts.mode == TraceMode::Centerline {
+            specs.extend(crate::centerline_trace::trace_centerlines(&field, sw, sh, t, &data, opts, factor as f64));
+        } else {
+            let sub = outline(&field, sw, sh, t, opts, factor);
+            if !sub.is_empty() {
+                specs.push(filled(sub, [0, 0, 0]));
+            }
         }
     } else {
         let (palette, labels) = quantize(&data, sw, sh, opts.colours);
