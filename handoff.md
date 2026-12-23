@@ -1,6 +1,14 @@
 # Handoff
 
-Last updated 2026-12-19. Read this first when picking the work back up.
+Last updated 2026-12-23. Read this first when picking the work back up.
+
+Current run (2026-12-23, user: "review happypaint changes up to latest
+commit, including iPad fixes"): reviewed v0.252.8 → v0.253.11 (19
+commits). The list is in `docs/parity-delta-2026-12-23.md` (not committed
+yet). Nothing is implemented. Next: wait for the user to choose. The
+suggested order is section A (impasto cover, panel border placement and
+legacy adoption, grain Fill and Pencil Tooth, `stroke.pressure`), then the
+autosave/gallery fixes, then B1–B4.
 
 Current run (2026-12-19, unattended, happypaint v0.241.36 → v0.252.7): the
 list is in `docs/parity-delta-2026-12-19.md`. Done and committed (not
