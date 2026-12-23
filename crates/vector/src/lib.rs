@@ -2,6 +2,7 @@
 //! `engine/vector/`): the shape tree, gradients and the Canvas-2D-equivalent
 //! renderer, Pathfinder, offsets and the curve refit. No egui, no wgpu.
 
+pub mod blob_brush;
 pub mod centerline_trace;
 pub mod compound;
 pub mod cut;

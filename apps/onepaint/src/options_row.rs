@@ -220,10 +220,10 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         }
         Tool::Shape => {
             use onepaint_stroke::shape::ShapeKind as K;
-            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Pencil];
+            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Pencil, K::Blob];
             let o = &mut app.canvas.options;
             let cur = kinds.iter().position(|k| *k == o.shape_kind).unwrap_or(0);
-            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Pencil"], cur) {
+            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Pencil", "Blob"], cur) {
                 o.shape_kind = kinds[i];
             }
             if matches!(o.shape_kind, K::Polygon | K::Star) {
@@ -240,7 +240,7 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
                     o.shape_inner = onepaint_stroke::shape::clamp_inner(pct as f64 / 100.0);
                 }
             }
-            if o.shape_kind == K::Pencil {
+            if o.shape_kind.is_freehand() {
                 // How far (screen px) the path may stray from the stroke.
                 use onepaint_engine::vector::pencil::{MAX_PENCIL_SMOOTH, MIN_PENCIL_SMOOTH, clamp_pencil_smooth};
                 let mut v = o.pencil_smooth as f32;
@@ -248,7 +248,11 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
                     o.pencil_smooth = clamp_pencil_smooth(f64::from(v));
                 }
             }
-            if o.shape_kind != K::Line && chip(ui, "Fill", o.shape_fill).clicked() {
+            if o.shape_kind.is_freehand() && chip(ui, "Pressure", o.pencil_pressure).on_hover_text(PRESSURE_TIP).clicked() {
+                o.pencil_pressure = !o.pencil_pressure;
+            }
+            // A blob is always a filled shape: Fill does not apply.
+            if !matches!(o.shape_kind, K::Line | K::Blob) && chip(ui, "Fill", o.shape_fill).clicked() {
                 o.shape_fill = !o.shape_fill;
             }
             // On a vector layer the shape stays editable, in the vector style.
@@ -458,3 +462,6 @@ fn select(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         let _ = app.session.execute(Command::SetFeather { radius: feather as f32 });
     }
 }
+
+/// The Pencil and Blob Brush's Pressure toggle (happypaint v0.252.15).
+pub(crate) const PRESSURE_TIP: &str = "A pen's pressure shapes the line: a Plain stroke or a blob gets thinner and wider (light is thin, hard is up to twice the size); a Brush stroke keeps the pressure for its brush. A mouse draws evenly";

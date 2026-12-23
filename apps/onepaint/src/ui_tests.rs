@@ -2099,6 +2099,56 @@ fn the_pencil_fits_a_freehand_stroke() {
     assert_eq!(h.state().canvas.vector.sel, [0]);
 }
 
+/// happypaint v0.252.15: the Blob Brush paints filled shapes, and a second
+/// stroke over the first in the same colour merges into it, one undo step
+/// each; a mouse stroke takes no pressure profile.
+#[test]
+fn the_blob_brush_paints_filled_shapes_that_merge() {
+    use onepaint_stroke::shape::ShapeKind;
+    let mut h = harness();
+    h.run();
+    key(&mut h, egui::Key::N, egui::Modifiers::SHIFT);
+    h.state_mut().canvas.options.shape_kind = ShapeKind::Blob;
+    h.run();
+    assert!(h.get_all_by_label("Pressure").next().is_some(), "the Pressure toggle shows");
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    let c = h.state().canvas.screen_rect.center();
+    let stroke = |h: &mut Harness<'_, App>, a: Pos2, b: Pos2| {
+        h.event(Event::PointerMoved(a));
+        h.step();
+        press(h, a, true, Default::default());
+        for i in 1..=30 {
+            h.event(Event::PointerMoved(a + (b - a) * (i as f32 / 30.0)));
+            h.step();
+        }
+        press(h, b, false, Default::default());
+        h.run();
+    };
+    let n = h.state().session.history_len();
+    stroke(&mut h, c - vec2(150.0, 0.0), c + vec2(150.0, 0.0));
+    let p = h.state().session.paths(&id);
+    assert_eq!(p.len(), 1);
+    assert!(p[0].stroke.is_none() && p[0].fill.is_some(), "a filled shape, no stroke");
+    assert!(p[0].subpaths[0].closed);
+    assert_eq!(h.state().session.history_len(), n + 1, "one undo step");
+    let w0 = onepaint_engine::vector::pathfinder::area(&onepaint_engine::vector::pathfinder::spec_area(&p[0]));
+    // Across it: merged into the one shape.
+    stroke(&mut h, c - vec2(0.0, 120.0), c + vec2(0.0, 120.0));
+    let p = h.state().session.paths(&id);
+    assert_eq!(p.len(), 1, "the second blob merged into the first");
+    let w1 = onepaint_engine::vector::pathfinder::area(&onepaint_engine::vector::pathfinder::spec_area(&p[0]));
+    assert!(w1 > w0 * 1.3, "{w0} → {w1}");
+    assert_eq!(h.state().session.history_len(), n + 2);
+    // The Pencil with a mouse: even, no width profile or pressure.
+    h.state_mut().canvas.options.shape_kind = ShapeKind::Pencil;
+    stroke(&mut h, c + vec2(-150.0, 200.0), c + vec2(150.0, 220.0));
+    let p = h.state().session.paths(&id);
+    assert_eq!(p.len(), 2);
+    let st = p[1].stroke.as_ref().unwrap();
+    assert!(st.pressure.is_none() && st.widths.is_none());
+}
+
 #[test]
 fn global_swatches_link_recolour_and_delete() {
     use onepaint_engine::LayerProps;

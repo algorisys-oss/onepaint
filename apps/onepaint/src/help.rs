@@ -144,6 +144,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Select Same",
                 "Path ▾ ▸ Select Same: every shape on the layer with the same fill colour, stroke colour, stroke weight, fill and stroke, appearance or symbol as the selection",
             ),
+            (
+                "Blob Brush",
+                "Shape tool ▸ Blob Brush (vector layer): paint filled shapes at the brush size; a stroke over a shape of the same colour merges into it. Pressure tapers it",
+            ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
                 "Path ▾",

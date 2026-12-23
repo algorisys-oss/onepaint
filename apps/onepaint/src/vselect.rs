@@ -120,6 +120,8 @@ pub struct VectorState {
     pub again: Option<AgainStep>,
     /// The map the move, scale or turn under way shows now.
     drag_map: Option<Affine>,
+    /// The pen's pressure at the latest pointer move (0.5 for a mouse).
+    pub pen_pressure: f64,
 }
 
 impl VectorState {
@@ -283,6 +285,12 @@ pub enum VDrag {
     /// drawing; release fits it (`smooth` screen px at `scale`).
     Pencil {
         pts: Vec<Pt>,
+        /// Pen pressure at each of `pts` (0.5 for a mouse).
+        press: Vec<f64>,
+        /// The Pressure toggle.
+        pressure: bool,
+        /// The Blob Brush: what it paints.
+        blob: Option<onepaint_engine::vector::blob_brush::BlobPaint>,
         base: Vec<PathSpec>,
         scale: f64,
         smooth: f64,
@@ -620,19 +628,29 @@ pub fn drag(
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
         VDrag::Width { index, base, t, on, live } => crate::vwidth::drag(session, *index, base, *t, *on, d, live),
         VDrag::Say(_) => {}
-        VDrag::Pencil { pts, base, scale, live, .. } => {
+        VDrag::Pencil { pts, press, blob, base, scale, live, .. } => {
             // Half a screen pixel between kept points.
             if pts.last().is_some_and(|q| (d[0] - q[0]).hypot(d[1] - q[1]) * *scale < 0.5) {
                 return;
             }
             pts.push(d);
+            press.push(vs.pen_pressure);
             let Some(mk) = vs.maker.as_ref() else { return };
             let raw = onepaint_stroke::bezier::Subpath {
                 anchors: pts.iter().map(|p| onepaint_stroke::bezier::PathAnchor::corner(p[0], p[1])).collect(),
                 closed: false,
             };
             *live = true;
-            commit(session, &id, base.iter().cloned().chain([mk.path_spec(raw, false)]).collect(), true);
+            let mut spec = mk.path_spec(raw, false);
+            // The Blob Brush previews its fill colour at its width, unfilled.
+            if let (Some(bp), Some(st)) = (blob.as_ref(), spec.stroke.as_mut()) {
+                use onepaint_stroke::bezier::{LineCap, LineJoin, StrokeKind};
+                st.kind = Some(StrokeKind::Plain);
+                (st.size, st.color, st.opacity) = (bp.size, bp.color, bp.opacity);
+                (st.cap, st.join) = (Some(LineCap::Round), Some(LineJoin::Round));
+                spec.fill = None;
+            }
+            commit(session, &id, base.iter().cloned().chain([spec]).collect(), true);
         }
         VDrag::NewShape { start, base, live, has } => {
             match new_shape(*start, crate::vsnap::snap_point(vs, session, d, (true, true), &[])) {
@@ -720,14 +738,60 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                 vs.nodes = true;
             }
         }
-        VDrag::Pencil { pts, base, scale, smooth, live } => {
+        VDrag::Pencil { pts, press, pressure, blob, base, scale, smooth, live } => {
+            use onepaint_engine::vector::blob_brush::{blob_merge, blob_shape, brush_pressure, pressure_mul, pressure_profile};
+            use onepaint_stroke::bezier::{StrokeKind, WidthPoint};
             // Fit to within the smoothing (screen px → doc); ends within 10
-            // screen px close it.
-            let fitted = onepaint_engine::vector::pencil::fit_freehand(&pts, smooth / scale, 10.0 / scale);
+            // screen px close it. A blob is a swept line: it never closes.
+            let close = if blob.is_some() { 0.0 } else { 10.0 / scale };
+            let fitted = onepaint_engine::vector::pencil::fit_freehand(&pts, smooth / scale, close);
+            // Pen pressure → a profile; none when it was flat (a mouse).
+            let prof = fitted.as_ref().filter(|_| pressure).and_then(|sp| pressure_profile(&pts, &press, sp));
+            let widths: Option<Vec<WidthPoint>> =
+                prof.as_ref().map(|p| p.iter().map(|q| WidthPoint { t: q.t, w: (pressure_mul(q.p) * 1000.0).round() / 1000.0 }).collect());
+            let blob_specs = match (&fitted, &blob) {
+                (Some(sp), Some(bp)) => blob_shape(sp, bp, widths.clone()).map(|shape| {
+                    // Merged with the same-colour shapes it overlaps, at the
+                    // topmost one's place; else added on top.
+                    let tree = session.vector_tree(&id);
+                    match blob_merge(&base, tree.as_deref(), &shape) {
+                        Some(m) => select::replace_objects(&base, &m.indices, &[m.spec], true),
+                        None => {
+                            let n = base.len();
+                            (base.iter().cloned().chain([shape]).collect(), vec![n])
+                        }
+                    }
+                }),
+                _ => None,
+            };
+            if blob.is_some() {
+                match blob_specs {
+                    Some((specs, added)) => {
+                        commit(session, &id, specs, true);
+                        let _ = session.execute(Command::SealHistory);
+                        vs.select(&id, added);
+                    }
+                    None if live => {
+                        let _ = session.execute(Command::Undo);
+                    }
+                    None => {}
+                }
+                return None;
+            }
             match (fitted, vs.maker.as_ref()) {
                 (Some(sp), Some(mk)) => {
                     let closed = sp.closed;
-                    commit(session, &id, base.into_iter().chain([mk.path_spec(sp, closed)]).collect(), true);
+                    let mut spec = mk.path_spec(sp, closed);
+                    // A Plain stroke gets a width profile; a Brush stroke
+                    // keeps the pressure itself (happypaint v0.253.0).
+                    if let Some(st) = spec.stroke.as_mut() {
+                        if st.kind == Some(StrokeKind::Plain) {
+                            st.widths = widths.or(st.widths.take());
+                        } else if let Some(p) = &prof {
+                            st.pressure = Some(brush_pressure(p));
+                        }
+                    }
+                    commit(session, &id, base.into_iter().chain([spec]).collect(), true);
                     let _ = session.execute(Command::SealHistory);
                     let n = session.paths(&id).len();
                     if n > 0 {

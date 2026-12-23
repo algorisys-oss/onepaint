@@ -18,6 +18,16 @@ pub enum ShapeKind {
     /// Freehand (v0.244.0): no drag geometry here; the canvas collects the
     /// pointer's path and fits it (`vector::pencil`).
     Pencil,
+    /// The Blob Brush (happypaint v0.252.15): a freehand stroke painted as a
+    /// filled shape at the brush size, merged with same-colour shapes.
+    Blob,
+}
+
+impl ShapeKind {
+    /// Drawn freehand (the Pencil and the Blob Brush): no drag geometry.
+    pub fn is_freehand(self) -> bool {
+        matches!(self, ShapeKind::Pencil | ShapeKind::Blob)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +106,7 @@ pub fn drag_shape(kind: ShapeKind, a: Pt, b: Pt, o: DragOpts) -> Option<Shape> {
         return None;
     }
     Some(match kind {
-        ShapeKind::Pencil => return None,
+        ShapeKind::Pencil | ShapeKind::Blob => return None,
         ShapeKind::Line => {
             let from = if o.from_center { [a[0] - dx, a[1] - dy] } else { a };
             Shape::Line { a: from, b: if o.constrain { snap45(from, b) } else { b } }

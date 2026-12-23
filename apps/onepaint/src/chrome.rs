@@ -1740,9 +1740,9 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     crate::dock::fit_width(ui, 300.0);
     widgets::section_label(ui, "Shape");
-    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star, K::Pencil];
+    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star, K::Pencil, K::Blob];
     let cur = kinds.iter().position(|k| *k == app.canvas.options.shape_kind).unwrap_or(0);
-    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon", "Star", "Pencil"], cur) {
+    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon", "Star", "Pencil", "Blob"], cur) {
         app.canvas.options.shape_kind = kinds[i];
     }
     if matches!(app.canvas.options.shape_kind, K::Polygon | K::Star) {
@@ -1758,7 +1758,7 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
             app.canvas.options.shape_inner = onepaint_stroke::shape::clamp_inner(pct as f64 / 100.0);
         }
     }
-    if app.canvas.options.shape_kind == K::Pencil {
+    if app.canvas.options.shape_kind.is_freehand() {
         use onepaint_engine::vector::pencil::{MAX_PENCIL_SMOOTH, MIN_PENCIL_SMOOTH, clamp_pencil_smooth};
         let mut v = app.canvas.options.pencil_smooth as f32;
         if widgets::slider_row(ui, "Smooth", &mut v, MIN_PENCIL_SMOOTH as f32..=MAX_PENCIL_SMOOTH as f32, |v| format!("{v:.1} px"))
@@ -1767,7 +1767,11 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
             app.canvas.options.pencil_smooth = clamp_pencil_smooth(f64::from(v));
         }
     }
-    if app.canvas.options.shape_kind != K::Line {
+    if app.canvas.options.shape_kind.is_freehand() {
+        widgets::toggle(ui, &mut app.canvas.options.pencil_pressure, "Pressure").on_hover_text(crate::options_row::PRESSURE_TIP);
+    }
+    // A blob is always a filled shape: Fill does not apply.
+    if !matches!(app.canvas.options.shape_kind, K::Line | K::Blob) {
         widgets::toggle(ui, &mut app.canvas.options.shape_fill, "Fill");
     }
     ui.label(

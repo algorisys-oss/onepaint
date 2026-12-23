@@ -231,6 +231,8 @@ pub struct ToolOptions {
     pub shape_inner: f64,
     /// Pencil smoothing, screen px (happypaint v0.244.0).
     pub pencil_smooth: f64,
+    /// A pen's pressure shapes Pencil and Blob Brush strokes (v0.252.15).
+    pub pencil_pressure: bool,
     pub shape_fill: bool,
     pub background: onepaint_color::Rgba,
     /// Pen: closed paths get a fill in the current colour.
@@ -261,6 +263,7 @@ impl Default for ToolOptions {
             shape_sides: 6,
             shape_inner: onepaint_stroke::shape::DEFAULT_INNER,
             pencil_smooth: onepaint_engine::vector::pencil::DEFAULT_PENCIL_SMOOTH,
+            pencil_pressure: true,
             shape_fill: false,
             background: onepaint_color::Rgba::WHITE,
             pen_fill: false,
@@ -883,6 +886,12 @@ impl Canvas {
         StrokePoint { x: d[0], y: d[1], pressure, tilt_x: tx as f64, tilt_y: ty as f64, twist: twist as f64, t: Some(t) }
     }
 
+    /// A pen's raw pressure at a canvas-local position, for the vector
+    /// Pencil (`penPressure`): 0.5 for a mouse or a finger.
+    fn pen_pressure_at(&mut self, pos: Pos2) -> f64 {
+        self.pen_sample_at(pos).and_then(|s| s.pressure).map_or(0.5, f64::from)
+    }
+
     /// The queued tablet sample for a canvas-local position; it and older
     /// samples leave the queue. A position no sample has keeps the queue.
     fn pen_sample_at(&mut self, pos: Pos2) -> Option<onepaint_input::tablet::PenSample> {
@@ -1143,19 +1152,30 @@ impl Canvas {
                 let seed = (time_ms as u64 % 0x7fff_ffff) as u32;
                 self.vector.maker = Some(crate::vselect::NewShapeStyle::of(session, self.vector.style, o.shape_fill, o.background, seed));
                 let base = session.paths(session.active());
-                if o.shape_kind == ShapeKind::Pencil {
+                if o.shape_kind.is_freehand() {
                     let (scale, smooth) = (self.view.scale, o.pencil_smooth);
-                    Drag::Vector(crate::vselect::VDrag::Pencil { pts: vec![d], base, scale, smooth, live: false })
+                    // The Blob Brush paints at the brush's size and opacity,
+                    // in the colour, baked at press.
+                    let blob = (o.shape_kind == ShapeKind::Blob).then(|| {
+                        let (b, c) = (session.current_brush(), session.color());
+                        onepaint_engine::vector::blob_brush::BlobPaint { size: b.size, color: [c.r, c.g, c.b], opacity: b.opacity as f32 }
+                    });
+                    let press = vec![self.pen_pressure_at(p)];
+                    let pressure = o.pencil_pressure;
+                    Drag::Vector(crate::vselect::VDrag::Pencil { pts: vec![d], press, pressure, blob, base, scale, smooth, live: false })
                 } else {
                     Drag::Vector(crate::vselect::VDrag::NewShape { start: d, base, live: false, has: false })
                 }
             }
-            Tool::Shape if self.options.shape_kind == ShapeKind::Pencil => {
+            Tool::Shape if self.options.shape_kind.is_freehand() => {
                 // The Pencil makes editable paths; a paint layer has the Brush.
-                self.notice = Some(
-                    "The Pencil draws editable paths on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here"
-                        .into(),
-                );
+                let what = if self.options.shape_kind == ShapeKind::Blob {
+                    "The Blob Brush paints filled shapes"
+                } else {
+                    "The Pencil draws editable paths"
+                };
+                self.notice =
+                    Some(format!("{what} on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here"));
                 Drag::None
             }
             Tool::Shape => Drag::ShapeTool { start: d, shape: None },
@@ -1434,6 +1454,9 @@ impl Canvas {
                 Event::PointerMoved(pos) => {
                     let p = local(*pos);
                     let d = self.doc_pt(p);
+                    if matches!(self.drag, Drag::Vector(crate::vselect::VDrag::Pencil { .. })) {
+                        self.vector.pen_pressure = self.pen_pressure_at(p);
+                    }
                     match &mut self.drag {
                         Drag::Paint => {
                             if self.hold.fired {

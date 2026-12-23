@@ -137,7 +137,7 @@ desktop or in wgpu.
    `image_trace::fit_open`; `TraceMode::Centerline` with a "Centre line"
    chip in the dialog. UI test
    `image_trace_centre_line_turns_a_drawn_bar_into_one_stroke`.
-4. [ ] **Blob Brush, and pen pressure on the vector Pencil (v0.253.0).**
+4. [x] **Blob Brush, and pen pressure on the vector Pencil (v0.253.0).**
    Blob Brush: filled round-capped shapes at the brush size, tapered by
    pressure. A blob merges with a flat fill of the same colour and opacity
    (no stroke, no effects, not in a group). A shape of another colour on
@@ -146,6 +146,13 @@ desktop or in wgpu.
    stroke stores `stroke.pressure` (see A). There is a Pressure toggle, and
    a mouse always draws even. Port `blob-brush.ts` and its 17 tests. The
    merge uses the existing `pathfinder` union.
+   Done: `vector::blob_brush` (its 17 tests ported; 4 of them cover A's
+   `clean_pressure`/`pressure_at`); `ShapeKind::Blob`; the Pencil drag
+   records pressure from the tablet sample at each point (0.5 for a mouse)
+   and a Pressure toggle (`CanvasOptions::pencil_pressure`). Blobs merge via
+   `select::replace_objects(.., front)`. UI test
+   `the_blob_brush_paints_filled_shapes_that_merge`. The Pressure toggle
+   is not saved in settings (happypaint keeps it in tool state).
 
 ## C. Already true, or does not apply
 
