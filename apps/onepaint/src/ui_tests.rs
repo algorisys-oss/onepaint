@@ -1356,12 +1356,14 @@ fn symbols_make_copy_edit_place_and_break() {
     for _ in 0..45 {
         h.step();
     }
-    let target = at(&h, [340.0, 200.0]);
+    // Inside the square, clear of the selection's corner and edge handles
+    // (their hit area in doc px grows as the view zooms out).
+    let target = at(&h, [300.0, 150.0]);
     double_click(&mut h, target);
     let iso = h.state().canvas.vector.isolation.clone();
     assert!(iso.as_ref().is_some_and(|i| i.symbol.is_some()), "editing a copy: {iso:?}");
     assert_eq!(h.state().canvas.vector.sel, [3], "one part inside the copy");
-    let to = at(&h, [340.0, 240.0]);
+    let to = at(&h, [300.0, 190.0]);
     drag(&mut h, target, to);
     key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
     h.run();
@@ -2627,4 +2629,59 @@ fn transform_each_scales_each_shape_about_its_own_centre() {
     assert_eq!(h.state().canvas.vector.sel, vec![2, 3]);
     let ids: std::collections::HashSet<_> = specs.iter().filter_map(|s| s.id.clone()).collect();
     assert!(ids.len() == 4 || specs.iter().all(|s| s.id.is_none()), "copies get their own ids: {ids:?}");
+}
+
+#[test]
+fn a_narrow_dock_is_drawn_wide_enough_for_its_panels() {
+    // happypaint v0.253.8: at the 190 px minimum the Brushes panel lost its
+    // Export button off the dock's edge. The dock is drawn as wide as its
+    // content needs; the stored width stays the user's.
+    let mut h = harness_sized(1400.0, 900.0);
+    h.run();
+    let l = &mut h.state_mut().layout;
+    l.set_placement(PanelId::Brush, Placement::Dock { side: DockSide::Left }, None);
+    l.set_open(PanelId::Brush, true);
+    l.width = [crate::layout::DOCK_MIN_W; 2];
+    h.run();
+    let export = h.get_by_label("Export brush…").rect();
+    let shown = dock::rendered_width(h.state(), DockSide::Left);
+    assert!(shown > crate::layout::DOCK_MIN_W, "drawn wider: {shown}");
+    assert_eq!(h.state().layout.width[0], crate::layout::DOCK_MIN_W, "the stored width is kept");
+    let edge = h.state().canvas.stage.left();
+    assert!(export.right() <= edge, "Export brush… {export:?} inside the dock (edge {edge})");
+    // Without the wide panel the dock goes back to the user's width.
+    h.state_mut().layout.set_open(PanelId::Brush, false);
+    h.run();
+    assert_eq!(dock::rendered_width(h.state(), DockSide::Left), crate::layout::DOCK_MIN_W);
+}
+
+#[test]
+fn dock_fits_every_panel() {
+    // Each panel docked alone in a dock stored at the narrowest width: drawn
+    // at its `dock_min_width`, nothing runs past the edge. Fails when a
+    // panel gains a control; raise its entry in `PanelId::dock_min_width`.
+    for id in PanelId::ALL {
+        for layers in [false, true] {
+            let mut h = harness_sized(1400.0, 900.0);
+            h.run();
+            if layers {
+                let s = &mut h.state_mut().session;
+                s.execute(Command::AddGroup).unwrap();
+                s.execute(Command::AddLayer).unwrap();
+                s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+            }
+            for other in PanelId::ALL {
+                dock::set_panel_open(h.state_mut(), other, false);
+            }
+            let l = &mut h.state_mut().layout;
+            l.set_placement(id, Placement::Dock { side: DockSide::Right }, None);
+            l.width = [crate::layout::DOCK_MIN_W; 2];
+            dock::set_panel_open(h.state_mut(), id, true);
+            for _ in 0..10 {
+                h.step();
+            }
+            assert_eq!(dock::rendered_width(h.state(), DockSide::Right), id.dock_min_width());
+            assert_eq!(h.state().dock.need_of(id), None, "{id:?} (layers: {layers}) runs past a {} px dock", id.dock_min_width());
+        }
+    }
 }

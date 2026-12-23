@@ -25,6 +25,7 @@
 //! - `ONEPAINT_WET=1` paints live watercolour (blue, then yellow into it) and leaves it wet.
 //! - `ONEPAINT_DOCK=1` docks Layers and Properties right and Brushes left, floats Align
 //!   with two layers picked, and docks the tool bar as a left rail;
+//!   `ONEPAINT_DOCK=narrow` does that with both docks at their minimum width;
 //!   `ONEPAINT_DOCK=float` floats a vertical tool bar and groups Colour with Align instead.
 //! - `ONEPAINT_PANELS=1` lays out a 2×2 manga page, cuts a panel, inks across a frame, and shows the Panel tool.
 //! - `ONEPAINT_VIEW=gray|proof|warn` turns on a present-only view mode (spec 48).
@@ -604,6 +605,10 @@ fn dock_demo(app: &mut App, mode: &str) {
     l.set_placement(PanelId::Align, Placement::Float { x: 520.0, y: 120.0 }, None);
     for id in [PanelId::Layers, PanelId::Properties, PanelId::Brush, PanelId::Align] {
         l.set_open(id, true);
+    }
+    if mode == "narrow" {
+        // Both docks at their narrowest: nothing in them may be cut off.
+        l.width = [crate::layout::DOCK_MIN_W; 2];
     }
 }
 

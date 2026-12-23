@@ -15,6 +15,8 @@ pub struct Gallery {
     pub recent: Vec<PathBuf>,
     store: Option<PathBuf>,
     thumbs: HashMap<PathBuf, Option<TextureHandle>>,
+    /// Thumbnails whose read failed: how many times, and when last.
+    failed: HashMap<PathBuf, (u8, f64)>,
     /// Files here never join the gallery (the autosave folder: a recovered
     /// autosave is deleted once the work is saved).
     skip: Option<PathBuf>,
@@ -32,7 +34,7 @@ impl Gallery {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<Vec<PathBuf>>(&b).ok())
             .unwrap_or_default();
-        let mut g = Self { recent, store, thumbs: HashMap::new(), skip };
+        let mut g = Self { recent, store, thumbs: HashMap::new(), failed: HashMap::new(), skip };
         g.prune();
         g
     }
@@ -72,6 +74,7 @@ impl Gallery {
         self.recent.insert(0, p.clone());
         self.recent.truncate(MAX_RECENT);
         self.thumbs.remove(&p);
+        self.failed.remove(&p);
         self.save();
     }
 
@@ -81,30 +84,53 @@ impl Gallery {
     }
 
     fn thumb(&mut self, ctx: &egui::Context, p: &Path) -> Option<TextureHandle> {
-        self.thumbs
-            .entry(p.to_path_buf())
-            .or_insert_with(|| {
-                let bytes = std::fs::read(p).ok()?;
-                let is_doc = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("happypaint"));
-                let jpeg = if is_doc { onepaint_formats::read_thumbnail(&bytes).ok().flatten() } else { None };
-                let img = onepaint_formats::decode_image(jpeg.as_deref().unwrap_or(&bytes)).ok()?;
-                let step = (img.width.max(img.height) / 256).max(1);
-                let (w, h) = (img.width.div_ceil(step), img.height.div_ceil(step));
-                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                for y in (0..img.height).step_by(step as usize) {
-                    for x in (0..img.width).step_by(step as usize) {
-                        let i = ((y * img.width + x) * 4) as usize;
-                        rgba.extend_from_slice(&img.rgba[i..i + 4]);
-                    }
-                }
-                Some(ctx.load_texture(
-                    p.display().to_string(),
-                    ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba),
-                    TextureOptions::LINEAR,
-                ))
-            })
-            .clone()
+        if let Some(t) = self.thumbs.get(p) {
+            return t.clone();
+        }
+        // A read that fails (the file being replaced by a save just then) is
+        // tried again twice before the card gives up (happypaint v0.253.7).
+        let now = ctx.input(|i| i.time);
+        let (tries, at) = self.failed.get(p).copied().unwrap_or((0, f64::NEG_INFINITY));
+        if now < at + THUMB_RETRY_S {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(THUMB_RETRY_S));
+            return None;
+        }
+        let made = load_thumb(ctx, p);
+        if made.is_some() || tries + 1 >= THUMB_TRIES {
+            self.failed.remove(p);
+            self.thumbs.insert(p.to_path_buf(), made.clone());
+        } else {
+            self.failed.insert(p.to_path_buf(), (tries + 1, now));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(THUMB_RETRY_S));
+        }
+        made
     }
+}
+
+/// How often a gallery card reads its thumbnail before it shows none.
+const THUMB_TRIES: u8 = 3;
+/// The wait between those reads.
+const THUMB_RETRY_S: f64 = 0.5;
+
+fn load_thumb(ctx: &egui::Context, p: &Path) -> Option<TextureHandle> {
+    let bytes = std::fs::read(p).ok()?;
+    let is_doc = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("happypaint"));
+    let jpeg = if is_doc { onepaint_formats::read_thumbnail(&bytes).ok().flatten() } else { None };
+    let img = onepaint_formats::decode_image(jpeg.as_deref().unwrap_or(&bytes)).ok()?;
+    let step = (img.width.max(img.height) / 256).max(1);
+    let (w, h) = (img.width.div_ceil(step), img.height.div_ceil(step));
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in (0..img.height).step_by(step as usize) {
+        for x in (0..img.width).step_by(step as usize) {
+            let i = ((y * img.width + x) * 4) as usize;
+            rgba.extend_from_slice(&img.rgba[i..i + 4]);
+        }
+    }
+    Some(ctx.load_texture(
+        p.display().to_string(),
+        ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba),
+        TextureOptions::LINEAR,
+    ))
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {

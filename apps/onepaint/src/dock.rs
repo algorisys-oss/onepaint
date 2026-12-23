@@ -70,6 +70,44 @@ pub struct DockUi {
     pub preview: Option<Drop>,
     /// Where floating windows were drawn, for drop and resize maths.
     windows: Vec<(FloatTarget, Rect)>,
+    /// Tests only: how wide each docked panel's content was seen to need,
+    /// where it ran past the dock's edge. `dock_fits_every_panel` checks
+    /// [`PanelId::dock_min_width`] against it.
+    #[cfg(test)]
+    need: std::collections::HashMap<PanelId, f32>,
+}
+
+#[cfg(test)]
+impl DockUi {
+    pub fn need_of(&self, id: PanelId) -> Option<f32> {
+        self.need.get(&id).copied()
+    }
+}
+
+/// The width `side`'s dock is drawn at: the user's width, raised to the
+/// widest open panel's [`PanelId::dock_min_width`] (happypaint v0.253.8
+/// `renderedDockWidth`). The stored width is left alone, so it comes back
+/// when a wide panel leaves the dock, and a layout saved too narrow draws
+/// right without a migration. Fixed per panel, never measured live: a dock
+/// that widened as content grew moved the canvas under the pointer.
+pub fn rendered_width(app: &App, side: DockSide) -> f32 {
+    app.layout.width[side.i()].max(hosted_min_width(app, side))
+}
+
+/// The narrowest `side`'s dock may be drawn.
+fn hosted_min_width(app: &App, side: DockSide) -> f32 {
+    open_docked(app, side).iter().map(|id| id.dock_min_width()).fold(0.0_f32, f32::max)
+}
+
+/// Note that `id`'s content was `over` px wider than a dock `width` wide.
+#[cfg(test)]
+fn note_overflow(app: &mut App, id: PanelId, width: f32, over: f32) {
+    if over > 0.5 {
+        let need = (width + over).ceil();
+        if app.dock.need.get(&id).is_none_or(|n| need > *n) {
+            app.dock.need.insert(id, need);
+        }
+    }
 }
 
 /// Window-edge space the docks and the tool rail take, in px.
@@ -198,7 +236,7 @@ pub fn reserved(app: &App, view: Rect) -> Reserved {
     let mut r = Reserved::default();
     for side in [DockSide::Left, DockSide::Right] {
         if !open_docked(app, side).is_empty() {
-            r.dock[side.i()] = app.layout.width[side.i()];
+            r.dock[side.i()] = rendered_width(app, side);
         }
     }
     let rail = app.layout.tools_dock.map(|_| crate::toolbar::rail_width(app) + 2.0).unwrap_or(0.0);
@@ -391,18 +429,28 @@ fn section_body(app: &mut App, ui: &mut Ui, id: PanelId, body: Rect) {
     let mut child =
         ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(vec2(10.0, 6.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     child.set_clip_rect(body);
-    if scrolls_itself(id) {
+    let avail = child.max_rect().width();
+    // How far the content runs past the dock's edge, if at all.
+    let over = if scrolls_itself(id) {
         child.spacing_mut().item_spacing = vec2(8.0, 6.0);
         host_body(app, &mut child, id);
-        return;
-    }
-    egui::ScrollArea::vertical().id_salt(("dock-body", id)).auto_shrink([false, false]).max_height(body.height() - 12.0).show(
-        &mut child,
-        |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            host_body(app, ui, id);
-        },
-    );
+        // Not `max_rect()`: egui widens it along with content that overflows.
+        child.min_rect().width() - avail
+    } else {
+        let out = egui::ScrollArea::vertical()
+            .id_salt(("dock-body", id))
+            .auto_shrink([false, false])
+            .max_height(body.height() - 12.0)
+            .show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                host_body(app, ui, id);
+            });
+        out.content_size.x - avail
+    };
+    #[cfg(test)]
+    note_overflow(app, id, body.width(), over);
+    #[cfg(not(test))]
+    let _ = over;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -507,8 +555,11 @@ fn width_splitter(app: &mut App, ui: &mut Ui, side: DockSide, rect: Rect) {
     let strip = Rect::from_min_size(pos2(x, rect.top()), vec2(EDGE_W, rect.height()));
     let r = ui.interact(strip, Id::new(("dock-width", side)), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
     if r.dragged() {
+        // From the width on screen, and never under what the panels need,
+        // so pulling past it and back has no dead zone.
         let dx = r.drag_delta().x;
-        let w = app.layout.width[side.i()] + if side == DockSide::Left { dx } else { -dx };
+        let shown = rendered_width(app, side);
+        let w = (shown + if side == DockSide::Left { dx } else { -dx }).max(hosted_min_width(app, side));
         app.layout.set_dock_width(side, w);
     }
     if r.drag_stopped() {

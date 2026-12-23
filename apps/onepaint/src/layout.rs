@@ -114,6 +114,28 @@ impl PanelId {
         FloatResize { min: vec2(w, h), height }
     }
 
+    /// The narrowest a dock holding this panel is drawn (happypaint
+    /// v0.253.8 `DOCK_PANEL_MIN_W`): its content's width at the narrowest
+    /// dock, plus a little slack for a long layer name or a nested row.
+    /// Measured by `dock_fits_every_panel`, which fails when a panel gains a
+    /// control that no longer fits.
+    pub fn dock_min_width(self) -> f32 {
+        match self {
+            PanelId::Layers => 296.0,
+            PanelId::Properties => 280.0,
+            PanelId::Brush => 304.0,
+            PanelId::Color => 284.0,
+            PanelId::Palettes => 272.0,
+            PanelId::Align => 224.0,
+            PanelId::Guides => 344.0,
+            PanelId::Navigator => 272.0,
+            PanelId::Swatches => 208.0,
+            PanelId::Reference | PanelId::ToolOptions | PanelId::Text | PanelId::History | PanelId::Symbols | PanelId::Appearance => {
+                DOCK_MIN_W
+            }
+        }
+    }
+
     /// Home is a popover under its toolbar button (else a floating window).
     pub fn home_is_popover(self) -> bool {
         matches!(self, PanelId::Layers | PanelId::Brush | PanelId::Color | PanelId::Guides | PanelId::ToolOptions)

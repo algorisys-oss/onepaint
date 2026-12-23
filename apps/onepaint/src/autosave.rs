@@ -171,6 +171,9 @@ impl Autosave {
             let mut cache = chunks.lock().unwrap_or_else(|e| e.into_inner());
             if let Err(e) = write_cached(&path, &doc, &mut cache) {
                 log::warn!("autosave failed: {e}");
+                // The next try encodes every tile fresh, so nothing from the
+                // failed write is reused (happypaint v0.253.6).
+                *cache = onepaint_formats::ChunkCache::default();
                 *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
             }
             busy.store(false, Ordering::Release);
