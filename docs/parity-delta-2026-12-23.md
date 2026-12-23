@@ -123,12 +123,20 @@ desktop or in wgpu.
    saves and thumbnails are unchanged, and the mode is not saved. Select
    Shape still picks by the shape's inside. In onepaint this is a
    view-only flag for `render_paths`, plus an overlay of outlines.
+   Done: `Session::set_outline_view` hides path layers in the screen
+   composite only (`display_doc`); `outline_view.rs` draws the lines
+   (tokens `outline_ink`/`outline_halo`); View menu, Ctrl+Shift+Y, Help.
+   `ONEPAINT_VIEW=outline` for screenshots.
 3. [x] **Image Trace ▸ Centre line (v0.252.13).** Distance transform,
    Zhang–Suen thinning with staircase clean-up, skeleton graph, spur
    pruning and joins at crossings. The fit is `fitOpen`. Strokes take the
    ink width as a width profile, the ink colour and round caps. Port
    `centerline-trace.ts` (554 lines) and its 10 tests into `crates/vector`,
    and add the mode to `trace_ui.rs`.
+   Done: `vector::centerline_trace` (its 10 tests ported) and
+   `image_trace::fit_open`; `TraceMode::Centerline` with a "Centre line"
+   chip in the dialog. UI test
+   `image_trace_centre_line_turns_a_drawn_bar_into_one_stroke`.
 4. [ ] **Blob Brush, and pen pressure on the vector Pencil (v0.253.0).**
    Blob Brush: filled round-capped shapes at the brush size, tapered by
    pressure. A blob merges with a flat fill of the same colour and opacity
@@ -138,14 +146,6 @@ desktop or in wgpu.
    stroke stores `stroke.pressure` (see A). There is a Pressure toggle, and
    a mouse always draws even. Port `blob-brush.ts` and its 17 tests. The
    merge uses the existing `pathfinder` union.
-   Done: `Session::set_outline_view` hides path layers in the screen
-   composite only (`display_doc`); `outline_view.rs` draws the lines
-   (tokens `outline_ink`/`outline_halo`); View menu, Ctrl+Shift+Y, Help.
-   `ONEPAINT_VIEW=outline` for screenshots.
-   Done: `vector::centerline_trace` (its 10 tests ported) and
-   `image_trace::fit_open`; `TraceMode::Centerline` with a "Centre line"
-   chip in the dialog. UI test
-   `image_trace_centre_line_turns_a_drawn_bar_into_one_stroke`.
 
 ## C. Already true, or does not apply
 
