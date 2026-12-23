@@ -9,7 +9,12 @@ Select Same), B2 (Outline view), B3 (Centre-line trace) and B4 (Blob
 Brush, Pencil pressure) done and committed. D1 (stall log) and D2 (merged log
 lines) done. Gates green (fmt, clippy, vector/stroke/ui-kit/engine/app
 tests); pushed to origin/dev. Sections A, B and D of the delta are done;
-nothing from it is left. Run the app tests with with_step_dt where a
+nothing from it is left.
+Release v0.1.3 (2026-12-23): tag and "Release v0.1.3" commit pushed on
+main; Linux and Windows built, but GitHub had no macOS runner (cancelled
+twice: "job was not acquired by Runner"), so no GitHub Release yet. To
+finish: `gh run rerun 51359317488 --failed`, watch it; the release job
+publishes on its own once macOS passes. Run the app tests with with_step_dt where a
 double-click matters; keep test shapes big (small ones put the press on
 a scale handle).
 
