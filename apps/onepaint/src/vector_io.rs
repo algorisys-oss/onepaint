@@ -69,7 +69,7 @@ pub fn import_file(app: &mut App, now: f64) {
     if !app.require(onepaint_licence::features::Feature::SvgImport) {
         return;
     }
-    let Some(path) = rfd::FileDialog::new().add_filter("SVG image", &["svg"]).pick_file() else { return };
+    let Some(path) = crate::stall::file_dialog().add_filter("SVG image", &["svg"]).pick_file() else { return };
     let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     match std::fs::read(&path) {
         Ok(bytes) => import_text(app, &String::from_utf8_lossy(&bytes), &name, now),
@@ -80,7 +80,7 @@ pub fn import_file(app: &mut App, now: f64) {
 /// The Export dialog's SVG.
 pub fn export_file(app: &mut App, now: f64) {
     let Some(path) =
-        rfd::FileDialog::new().add_filter("SVG image", &["svg"]).set_file_name(format!("{}.svg", app.session.doc().name)).save_file()
+        crate::stall::file_dialog().add_filter("SVG image", &["svg"]).set_file_name(format!("{}.svg", app.session.doc().name)).save_file()
     else {
         return;
     };
@@ -100,7 +100,7 @@ pub fn export_artboards(app: &mut App, now: f64) {
     if app.session.artboards().is_empty() {
         return app.notify("No artboards to export", now);
     }
-    let Some(dir) = rfd::FileDialog::new().set_title("Export artboards to").pick_folder() else { return };
+    let Some(dir) = crate::stall::file_dialog().set_title("Export artboards to").pick_folder() else { return };
     match app.session.export_svg_artboards() {
         Ok(files) => {
             let names = crate::artboard_tool::file_names(&files.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>());
@@ -117,7 +117,9 @@ fn save(app: &mut App, bytes: Result<Vec<u8>, String>, ext: &str, label: &str, s
         Ok(b) => b,
         Err(e) => return app.notify(format!("Export failed: {e}"), now),
     };
-    let Some(path) = rfd::FileDialog::new().add_filter(label, &[ext]).set_file_name(format!("{stem}.{ext}")).save_file() else { return };
+    let Some(path) = crate::stall::file_dialog().add_filter(label, &[ext]).set_file_name(format!("{stem}.{ext}")).save_file() else {
+        return;
+    };
     match onepaint_formats::write_atomic(&path, &bytes) {
         Ok(()) => app.notify(format!("Exported {}", path.display()), now),
         Err(e) => app.notify(format!("Export failed: {e}"), now),

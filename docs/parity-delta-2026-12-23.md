@@ -185,15 +185,20 @@ desktop or in wgpu.
 
 ## D. Optional (diagnostics, desktop value only)
 
-- [ ] **v0.253.11: freezes in the diagnostic report.** A frame gap over
+- [x] **v0.253.11: freezes in the diagnostic report.** A frame gap over
   333 ms while the window is visible, logged with what was running (save,
   stroke begin/move/end) and the drawing's size, depth and layers, plus
   the session's count and longest. On desktop this would help with slow
   filters and big saves. It is cheap: time each `update()` and tag the
   busy sections.
-- [ ] **v0.253.1: merge repeated log lines.** `diagnostics::push` keeps the
+- [x] **v0.253.1: merge repeated log lines.** `diagnostics::push` keeps the
   newest 40. happypaint pins the first of a kind and merges repeats into
   one line with a count, so a burst of retries cannot push the cause out.
+  Done (both): `stall.rs` times each frame (divergence 117) and logs
+  `stall` lines with the drawing's size, bit depth and layer count; the
+  report has a "Stalls this session" line. `diagnostics::with_event`
+  merges repeats (×n, last …) and pins the first GPU loss. File dialogs
+  go through `stall::file_dialog()`.
 
 ## Suggested order
 

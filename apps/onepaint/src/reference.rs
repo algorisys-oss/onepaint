@@ -41,7 +41,8 @@ pub struct ReferenceState {
 }
 
 pub fn load_dialog(app: &mut App, now: f64) {
-    let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
+    let Some(path) =
+        crate::stall::file_dialog().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
     else {
         return;
     };

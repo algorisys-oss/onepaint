@@ -520,7 +520,7 @@ fn pattern_ui(ui: &mut Ui, p: &mut Params, colour: onepaint_color::Rgba) -> bool
     ui.horizontal(|ui| {
         if widgets::secondary_button(ui, "Import pattern…", 130.0).clicked()
             && let Some(path) =
-                rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
+                crate::stall::file_dialog().add_filter("Image", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
             && let Some(url) = import_pattern(&path)
         {
             p.pattern_image = Some(url);
@@ -553,7 +553,7 @@ fn lut_ui(ui: &mut Ui, p: &mut Params) -> bool {
         }
     }
     if widgets::secondary_button(ui, "Load LUT…", 110.0).clicked()
-        && let Some(path) = rfd::FileDialog::new().add_filter("3D LUT", &["cube", "3dl"]).pick_file()
+        && let Some(path) = crate::stall::file_dialog().add_filter("3D LUT", &["cube", "3dl"]).pick_file()
     {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         match load_lut(&path, &name) {

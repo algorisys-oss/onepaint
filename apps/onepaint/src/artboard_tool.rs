@@ -511,7 +511,7 @@ pub fn export(app: &mut crate::App, format: onepaint_formats::export::ExportForm
         app.notify("No artboards to export", now);
         return;
     }
-    let Some(dir) = rfd::FileDialog::new().set_title("Export artboards to").pick_folder() else { return };
+    let Some(dir) = crate::stall::file_dialog().set_title("Export artboards to").pick_folder() else { return };
     let ext = if format == ExportFormat::Jpeg { "jpg" } else { "png" };
     let k = app.canvas.boards.scale();
     let o = ExportOptions { format, scale: f64::from(k), ..Default::default() };

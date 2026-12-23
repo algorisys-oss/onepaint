@@ -344,7 +344,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         }
     });
     if widgets::secondary_button(ui, "Import Photoshop styles (.asl)…", 220.0).clicked()
-        && let Some(path) = rfd::FileDialog::new().add_filter("Photoshop styles", &["asl"]).pick_file()
+        && let Some(path) = crate::stall::file_dialog().add_filter("Photoshop styles", &["asl"]).pick_file()
     {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("styles").to_string();
         let now = ui.input(|i| i.time);

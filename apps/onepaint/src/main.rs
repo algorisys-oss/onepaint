@@ -60,6 +60,7 @@ mod reference;
 mod saving;
 mod settings;
 mod sharp_view;
+mod stall;
 mod status_bar;
 mod style_presets;
 mod styles_ui;
@@ -355,6 +356,8 @@ pub struct App {
     pub gpu_info: Option<(String, u32)>,
     /// Events that explain failures later (happypaint v0.241.13).
     pub health: diagnostics::Health,
+    /// Slow frames, for the health log and the report (happypaint v0.253.11).
+    pub stalls: stall::StallMonitor,
     /// Live wet media steps on the GPU when there is one (spec 35 B).
     wet_gpu: Option<onepaint_gpu::wet::SharedWetGpu>,
     /// The pen tablet (Wayland tablet protocol), when the platform has one.
@@ -522,6 +525,7 @@ impl App {
                 let desc = format!("{} ({:?}, {:?}, {} {})", i.name, i.backend, i.device_type, i.driver, i.driver_info);
                 (desc, rs.device.limits().max_texture_dimension_2d)
             }),
+            stalls: Default::default(),
             health: diagnostics::Health::load(if cfg!(test) || debug.scripted() { None } else { diagnostics::default_path() }),
             wet_gpu,
             tablet,
@@ -702,8 +706,10 @@ impl App {
 
     /// File ▸ Save drawings as book…: every open tab, in order.
     pub fn save_book(&mut self, now: f64) {
-        let Some(path) =
-            rfd::FileDialog::new().add_filter("happypaint book", &["happypaint-book"]).set_file_name("Chapter.happypaint-book").save_file()
+        let Some(path) = crate::stall::file_dialog()
+            .add_filter("happypaint book", &["happypaint-book"])
+            .set_file_name("Chapter.happypaint-book")
+            .save_file()
         else {
             return;
         };
@@ -944,7 +950,7 @@ impl App {
     }
 
     pub fn open_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
+        if let Some(p) = crate::stall::file_dialog()
             .add_filter(
                 "Images and documents",
                 &[
@@ -975,7 +981,7 @@ impl App {
 
     pub fn place_dialog(&mut self, ctx: &egui::Context) {
         if let Some(p) =
-            rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
+            crate::stall::file_dialog().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
         {
             clip::drop_file(self, ctx, Some(p), None);
         }
@@ -983,6 +989,34 @@ impl App {
 
     pub fn save(&mut self, as_new: bool, now: f64) {
         let _ = self.save_then(as_new, None, now);
+    }
+
+    /// The work that may hold a frame up, for the stall log.
+    fn busy_tags(&self) -> std::collections::BTreeSet<String> {
+        let mut t = std::collections::BTreeSet::new();
+        let mut tag = |on: bool, name: &str| {
+            if on {
+                t.insert(name.to_string());
+            }
+        };
+        tag(self.saving.is_some(), "save");
+        tag(self.canvas.painting(), "stroke");
+        tag(self.session.is_stroking(), "stroke");
+        tag(self.trace.is_some(), "trace");
+        t
+    }
+
+    /// Log the previous frame when it took 300 ms or more (happypaint
+    /// v0.253.11), with what was running and the drawing's size, depth and
+    /// layer count.
+    fn note_stall(&mut self, ctx: &egui::Context, cpu: Option<f32>) {
+        let visible = ctx.input(|i| i.viewport().minimized != Some(true));
+        let busy = self.busy_tags();
+        if let Some((ms, tags)) = self.stalls.frame(cpu.map(f64::from), busy, visible) {
+            let d = self.session.doc();
+            let context = format!("{}×{} · {}-bit · {} layers", d.width, d.height, d.depth.bit_depth(), d.layer_ids().len());
+            self.health.log(diagnostics::kind::STALL, Some(&stall::stall_detail(ms, &tags, Some(&context))));
+        }
     }
 
     /// Whether a save is running.
@@ -1000,7 +1034,7 @@ impl App {
         }
         let path = match (&self.path, as_new) {
             (Some(p), false) => Some(p.clone()),
-            _ => rfd::FileDialog::new()
+            _ => crate::stall::file_dialog()
                 .add_filter("happypaint", &["happypaint"])
                 .set_file_name(format!("{}.happypaint", self.session.doc().name))
                 .save_file(),
@@ -1061,7 +1095,7 @@ impl App {
             return;
         }
         let Some(rec) = self.session.stop_recording() else { return };
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::stall::file_dialog()
             .add_filter("onepaint recording", &["onepaint-rec"])
             .set_file_name(format!("{}.onepaint-rec", self.session.doc().name))
             .save_file()
@@ -1078,7 +1112,7 @@ impl App {
     /// which says which kinds of its commands onepaint skips.
     fn pick_replay(&mut self, now: f64) -> Option<onepaint_engine::recording::Replay> {
         use onepaint_engine::recording::{Recording, Replay};
-        let path = rfd::FileDialog::new()
+        let path = crate::stall::file_dialog()
             .add_filter("Recordings", &["onepaint-rec", "happypaint-rec"])
             .add_filter("onepaint recording", &["onepaint-rec"])
             .add_filter("happypaint recording", &["happypaint-rec"])
@@ -1119,7 +1153,7 @@ impl App {
 
     pub fn export_timelapse(&mut self, now: f64) {
         let Some(replay) = self.pick_replay(now) else { return };
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::stall::file_dialog()
             .add_filter("MP4 video", &["mp4"])
             .add_filter("Animated GIF", &["gif"])
             .set_file_name("timelapse.mp4")
@@ -1181,7 +1215,7 @@ impl App {
             AnimFormat::Mp4 => ("MP4 video", "mp4"),
             AnimFormat::PngZip => ("PNG sequence", "zip"),
         };
-        let Some(path) = rfd::FileDialog::new().add_filter(filter, &[ext]).set_file_name(format!("{name}.{ext}")).save_file() else {
+        let Some(path) = crate::stall::file_dialog().add_filter(filter, &[ext]).set_file_name(format!("{name}.{ext}")).save_file() else {
             return;
         };
         let bytes = match format {
@@ -1196,8 +1230,10 @@ impl App {
     }
 
     pub fn export_psd(&mut self, now: f64) {
-        let Some(path) =
-            rfd::FileDialog::new().add_filter("Photoshop", &["psd"]).set_file_name(format!("{}.psd", self.session.doc().name)).save_file()
+        let Some(path) = crate::stall::file_dialog()
+            .add_filter("Photoshop", &["psd"])
+            .set_file_name(format!("{}.psd", self.session.doc().name))
+            .save_file()
         else {
             return;
         };
@@ -1220,7 +1256,7 @@ impl App {
             return self.export_psd(now);
         }
         let ext = opts.format.extension();
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::stall::file_dialog()
             .add_filter(ext.to_uppercase(), &[ext])
             .set_file_name(format!("{}.{ext}", self.session.doc().name))
             .save_file()
@@ -1246,7 +1282,7 @@ impl App {
             press::forget(path.as_deref());
             self.notify("Press: Generic coated (built-in)", now);
         } else {
-            let Some(file) = rfd::FileDialog::new().add_filter("ICC profile", &["icc", "icm"]).pick_file() else { return };
+            let Some(file) = crate::stall::file_dialog().add_filter("ICC profile", &["icc", "icm"]).pick_file() else { return };
             match std::fs::read(&file).map_err(|e| e.to_string()).and_then(|b| press::load(&b, path.as_deref())) {
                 Ok(p) => {
                     self.notify(format!("Press profile loaded: {}", p.name), now);
@@ -1260,7 +1296,7 @@ impl App {
 
     pub fn export_png(&mut self, now: f64) {
         let Some(path) =
-            rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name(format!("{}.png", self.session.doc().name)).save_file()
+            crate::stall::file_dialog().add_filter("PNG", &["png"]).set_file_name(format!("{}.png", self.session.doc().name)).save_file()
         else {
             return;
         };
@@ -1808,8 +1844,9 @@ impl eframe::App for App {
         self.tablet = None;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.note_stall(&ctx, frame.info().cpu_usage);
         debug::tick(self, &ctx);
         // Settings ▸ Interface size (happypaint v0.228.4): egui's zoom, set
         // once the pointer is let go, so a slider drag doesn't chase itself.

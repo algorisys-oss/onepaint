@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// Entries kept.
 pub const MAX: usize = 40;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     /// UTC, ISO 8601.
     pub t: String,
@@ -26,6 +26,16 @@ pub struct Entry {
     pub detail: Option<String>,
     /// The app version it happened on.
     pub v: String,
+    /// Repeats merged into this entry (happypaint v0.253.1): how many in
+    /// all, and the time of the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
+    /// The first GPU loss of a run: kept when the log is trimmed, so a burst
+    /// of failures after it cannot push the cause out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first: bool,
 }
 
 /// The kinds of event logged.
@@ -35,6 +45,65 @@ pub mod kind {
     pub const AUTOSAVE_FAILED: &str = "autosave-failed";
     pub const MEMORY_OVER_BUDGET: &str = "memory-over-budget";
     pub const PANIC: &str = "panic";
+    /// A frame of 300 ms or more while the window showed (`crate::stall`).
+    pub const STALL: &str = "stall";
+}
+
+/// How far back a repeat is looked for (failures alternate kinds).
+const MERGE_BACK: usize = 4;
+/// Most pinned first-loss entries kept.
+const MAX_PINNED: usize = 3;
+
+/// The detail with its changing counters taken out, to spot a repeat
+/// (`sameKey`): the exact ms of a stall, a loss's trail of steps.
+fn same_key(e: &Entry) -> String {
+    let mut d = e.detail.clone().unwrap_or_default();
+    if let Some(i) = d.find(" · steps: ") {
+        d.truncate(i);
+    }
+    // "(123 ms)": the bucket before it says enough.
+    let mut out = String::with_capacity(d.len());
+    let mut rest = d.as_str();
+    while let Some(i) = rest.find('(') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        match tail.find(" ms)") {
+            Some(j) if j > 0 && tail[..j].bytes().all(|b| b.is_ascii_digit()) => rest = &tail[j + 4..],
+            _ => {
+                out.push('(');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    format!("{}|{}|{out}", e.v, e.kind)
+}
+
+/// Add `e` to `list` (`withEvent`, happypaint v0.253.1): a repeat of one of
+/// the last few entries bumps its count instead of adding a line; trimming
+/// to `max` keeps the pinned entries and the newest.
+pub fn with_event(list: &mut Vec<Entry>, e: Entry, max: usize) {
+    let key = same_key(&e);
+    let from = list.len().saturating_sub(MERGE_BACK);
+    if let Some(hit) = list[from..].iter_mut().rev().find(|x| !x.first && same_key(x) == key) {
+        hit.n = Some(hit.n.unwrap_or(1) + 1);
+        hit.last = Some(e.t);
+        return;
+    }
+    list.push(e);
+    if list.len() <= max {
+        return;
+    }
+    let pinned: Vec<usize> = list.iter().enumerate().filter(|(_, x)| x.first).map(|(i, _)| i).collect();
+    let pinned = &pinned[pinned.len().saturating_sub(MAX_PINNED)..];
+    let rest: Vec<usize> = list.iter().enumerate().filter(|(_, x)| !x.first).map(|(i, _)| i).collect();
+    let rest = &rest[rest.len().saturating_sub(max - pinned.len())..];
+    let mut i = 0;
+    list.retain(|_| {
+        let keep = pinned.contains(&i) || rest.contains(&i);
+        i += 1;
+        keep
+    });
 }
 
 pub fn default_path() -> Option<PathBuf> {
@@ -67,19 +136,28 @@ fn read(path: &Path) -> Vec<Entry> {
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Add `e` to `list`, keeping the newest [`MAX`]. Detail is cut to 300
-/// characters.
+/// Add `e` to `list`: repeats merge, the first GPU loss stays, and at most
+/// [`MAX`] lines are kept. Detail is cut to 300 characters.
 pub fn push(list: &mut Vec<Entry>, mut e: Entry) {
     if let Some(d) = &mut e.detail {
         *d = d.chars().take(300).collect();
     }
-    list.push(e);
-    let over = list.len().saturating_sub(MAX);
-    list.drain(..over);
+    with_event(list, e, MAX);
 }
 
+static LOSS_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn entry(kind: &str, detail: Option<&str>) -> Entry {
-    Entry { t: now_iso(), kind: kind.to_string(), detail: detail.map(str::to_string), v: env!("CARGO_PKG_VERSION").to_string() }
+    // The first GPU loss of a run is pinned (happypaint v0.253.1).
+    let first = kind == kind::GPU_LOST && !LOSS_SEEN.swap(true, std::sync::atomic::Ordering::Relaxed);
+    Entry {
+        t: now_iso(),
+        kind: kind.to_string(),
+        detail: detail.map(str::to_string),
+        v: env!("CARGO_PKG_VERSION").to_string(),
+        first,
+        ..Default::default()
+    }
 }
 
 /// Append to the log file at `path` (best-effort; the panic hook uses it).
@@ -159,7 +237,13 @@ pub struct System {
 }
 
 /// The plain-text report (no drawing content, no document names).
+#[cfg(test)]
 pub fn report(sys: &System, error: Option<&str>, log: &[Entry], now: &str) -> String {
+    report_with(sys, error, log, now, None)
+}
+
+/// [`report`] with the session's stalls.
+pub fn report_with(sys: &System, error: Option<&str>, log: &[Entry], now: &str, stalls: Option<&str>) -> String {
     let mut l = vec![
         format!("onepaint {} — diagnostic report {now}", env!("CARGO_PKG_VERSION")),
         format!("OS: {} {} ({})", std::env::consts::OS, std::env::consts::ARCH, std::env::consts::FAMILY),
@@ -179,11 +263,18 @@ pub fn report(sys: &System, error: Option<&str>, log: &[Entry], now: &str) -> St
         l.push(String::new());
         l.push(format!("Error: {e}"));
     }
+    if let Some(s) = stalls {
+        l.push(s.to_string());
+    }
     l.push(String::new());
     l.push(format!("Health log ({}):", log.len()));
     for h in log {
         let detail = h.detail.as_deref().map(|d| format!(" — {d}")).unwrap_or_default();
-        l.push(format!("  {} v{} {}{detail}", h.t, h.v, h.kind));
+        let times = match (h.n, &h.last) {
+            (Some(n), Some(last)) if n > 1 => format!(" (×{n}, last {last})"),
+            _ => String::new(),
+        };
+        l.push(format!("  {} v{} {}{detail}{times}", h.t, h.v, h.kind));
     }
     l.join("\n")
 }
@@ -198,7 +289,8 @@ pub fn app_report(app: &crate::App, ctx: &egui::Context) -> String {
         max_texture: app.gpu_info.as_ref().map(|g| g.1),
         compose_on_gpu: app.gpu_compose,
     };
-    report(&sys, None, &app.health.entries(), &now_iso())
+    let stalls = crate::stall::summary_line(&app.stalls.summary());
+    report_with(&sys, None, &app.health.entries(), &now_iso(), Some(&stalls))
 }
 
 #[cfg(test)]
@@ -224,6 +316,59 @@ mod tests {
         assert_eq!(e[0].detail.as_deref().map(|d| d.chars().count()), Some(300));
     }
 
+    // happypaint `diagnostics.test.ts` withEvent (v0.253.1).
+    fn ev(i: usize, kind: &str, detail: &str, first: bool) -> Entry {
+        Entry { t: format!("t{i}"), kind: kind.into(), v: "1".into(), detail: Some(detail.into()), first, ..Default::default() }
+    }
+
+    #[test]
+    fn a_repeat_of_a_recent_entry_bumps_its_count_alternating_kinds_too() {
+        let mut log = Vec::new();
+        for i in 0..20 {
+            with_event(&mut log, ev(2 * i, "graphics-unavailable", "GraphicsLostError", false), MAX);
+            with_event(&mut log, ev(2 * i + 1, kind::GPU_LOST, &format!("1600×1200 · steps: frame {i}"), false), MAX);
+        }
+        assert_eq!(log.len(), 2);
+        assert_eq!((log[0].n, log[1].n), (Some(20), Some(20)));
+        assert_eq!(log[1].last.as_deref(), Some("t39"));
+    }
+
+    #[test]
+    fn a_different_detail_is_a_new_line() {
+        let mut log = vec![ev(0, kind::GPU_LOST, "1600×1200", false)];
+        with_event(&mut log, ev(1, kind::GPU_LOST, "4000×3000", false), MAX);
+        assert_eq!(log.len(), 2);
+    }
+
+    #[test]
+    fn trimming_keeps_the_pinned_first_loss() {
+        let mut log = vec![ev(0, kind::GPU_LOST, "the cause", true)];
+        for i in 1..=60 {
+            with_event(&mut log, ev(i, kind::SAVE_FAILED, &format!("distinct {i}"), false), 40);
+        }
+        assert_eq!(log.len(), 40);
+        assert_eq!(log[0].detail.as_deref(), Some("the cause"));
+        assert_eq!(log[39].detail.as_deref(), Some("distinct 60"));
+    }
+
+    #[test]
+    fn the_first_loss_is_never_merged_into() {
+        let mut log = vec![ev(0, kind::GPU_LOST, "a", true)];
+        with_event(&mut log, ev(1, kind::GPU_LOST, "a", false), MAX);
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].n, None);
+    }
+
+    #[test]
+    fn a_merged_line_says_how_many_in_the_report() {
+        let mut log = Vec::new();
+        for i in 0..3 {
+            with_event(&mut log, ev(i, kind::AUTOSAVE_FAILED, "disk full", false), MAX);
+        }
+        let r = report(&System::default(), None, &log, "now");
+        assert!(r.contains("autosave-failed — disk full (×3, last t2)"), "{r}");
+    }
+
     #[test]
     fn the_report_names_the_machine_and_lists_the_log() {
         let sys = System {
@@ -233,8 +378,13 @@ mod tests {
             max_texture: Some(8192),
             compose_on_gpu: true,
         };
-        let log =
-            vec![Entry { t: "2026-12-12T01:02:03Z".into(), kind: kind::GPU_LOST.into(), detail: Some("Lost".into()), v: "1.2.3".into() }];
+        let log = vec![Entry {
+            t: "2026-12-12T01:02:03Z".into(),
+            kind: kind::GPU_LOST.into(),
+            detail: Some("Lost".into()),
+            v: "1.2.3".into(),
+            ..Default::default()
+        }];
         let r = report(&sys, Some("boom"), &log, "2026-12-12T02:00:00Z");
         assert!(r.starts_with(&format!("onepaint {} — diagnostic report 2026-12-12T02:00:00Z", env!("CARGO_PKG_VERSION"))));
         for want in [

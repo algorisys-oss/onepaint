@@ -695,7 +695,7 @@ fn brush_files(app: &mut App, ui: &mut Ui) {
     let half = ((ui.available_width() - 8.0) / 2.0).clamp(100.0, 160.0);
     ui.horizontal(|ui| {
         if widgets::secondary_button(ui, "Import brushes…", half).clicked()
-            && let Some(path) = rfd::FileDialog::new().add_filter("Brushes", &onepaint_formats::brushes::BRUSH_EXTENSIONS).pick_file()
+            && let Some(path) = crate::stall::file_dialog().add_filter("Brushes", &onepaint_formats::brushes::BRUSH_EXTENSIONS).pick_file()
         {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("brushes").to_string();
             match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| app.brush_library.import(&name, &b)) {
@@ -710,7 +710,7 @@ fn brush_files(app: &mut App, ui: &mut Ui) {
         }
         if widgets::secondary_button(ui, "Export brush…", half).clicked() {
             let b = app.session.current_brush().clone();
-            if let Some(path) = rfd::FileDialog::new()
+            if let Some(path) = crate::stall::file_dialog()
                 .add_filter("happypaint brush", &["happybrush"])
                 .set_file_name(format!("{}.happybrush", b.name))
                 .save_file()
@@ -859,7 +859,7 @@ fn palette_section(app: &mut App, ui: &mut Ui) {
             ui.separator();
             if ui.button("Import…  (.swatches .aco .ase .gpl)").clicked() {
                 ui.close();
-                if let Some(path) = rfd::FileDialog::new().add_filter("Palettes", &["swatches", "aco", "ase", "gpl"]).pick_file() {
+                if let Some(path) = crate::stall::file_dialog().add_filter("Palettes", &["swatches", "aco", "ase", "gpl"]).pick_file() {
                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("palette").to_string();
                     match std::fs::read(&path)
                         .map_err(|e| e.to_string())
@@ -875,7 +875,7 @@ fn palette_section(app: &mut App, ui: &mut Ui) {
             }
             if ui.button("Export as .swatches…").clicked() {
                 ui.close();
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::stall::file_dialog()
                     .add_filter("Procreate swatches", &["swatches"])
                     .set_file_name(format!("{}.swatches", active.name))
                     .save_file()
@@ -899,8 +899,9 @@ fn palette_section(app: &mut App, ui: &mut Ui) {
             }
             if ui.button("New palette from image…").clicked() {
                 ui.close();
-                if let Some(path) =
-                    rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]).pick_file()
+                if let Some(path) = crate::stall::file_dialog()
+                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"])
+                    .pick_file()
                 {
                     match std::fs::read(&path)
                         .map_err(|e| e.to_string())
