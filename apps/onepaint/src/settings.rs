@@ -66,6 +66,7 @@ pub struct Settings {
     pub quick_shape_mouse: bool,
     /// Dip ink (happypaint v0.256.0).
     pub dip_ink: crate::dip_ink_ui::Prefs,
+    pub drawing_sounds: crate::sound_ui::Prefs,
     /// Raw pen pressure → pressure, for every brush, before each brush's own
     /// curve (happypaint v0.212.0). Coerced into range on load.
     pub pen_curve: onepaint_input::PenCurve,
@@ -151,6 +152,7 @@ impl Default for Settings {
             quick_shape_mouse: true,
             pen_curve: Default::default(),
             dip_ink: Default::default(),
+            drawing_sounds: Default::default(),
             brush_cursor: CursorStyle::Ring,
             cursor_use_color: false,
             cursor_thickness: 1,
@@ -221,6 +223,7 @@ impl Settings {
         self.side_sliders_float = self.side_sliders_float.coerced();
         self.pen_curve = self.pen_curve.coerced();
         self.dip_ink = self.dip_ink.coerced();
+        self.drawing_sounds = self.drawing_sounds.coerced();
         self.quick_shape_hold_ms = if self.quick_shape_hold_ms.is_finite() {
             self.quick_shape_hold_ms.round().clamp(400.0, 2000.0)
         } else {
@@ -301,6 +304,10 @@ fn hold_label(ms: f64) -> String {
     format!("Hold {:.1} s{default}", ms / 1000.0)
 }
 
+const SOUNDS: (&str, &str) = (
+    "Drawing sounds",
+    "The sound of the real tool while you draw: a pencil's scratch, charcoal's rasp, a nib on paper, a felt marker, the airbrush's hiss. Louder and brighter as you draw faster or press harder. Other brushes stay silent.",
+);
 const SIDE: (&str, &str) =
     ("Size & opacity sliders", "Procreate's sidebar beside the canvas: brush size, opacity, undo and redo. Drag its grip to move it.");
 const PLACEMENT: (&str, &str) = (
@@ -349,11 +356,11 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
     ui.add(egui::TextEdit::singleline(&mut app.settings_query).desired_width(f32::INFINITY).hint_text("Search settings and shortcuts…"));
     let before = app.settings.clone();
     let q = app.settings_query.clone();
-    let hit = |row: (&str, &str)| matches(&q, row);
+    let hit = |row: (&str, &str)| matches(&q, row) && (row != SOUNDS || crate::sound_ui::AVAILABLE);
     let any = |rows: &[(&str, &str)]| rows.iter().any(|r| hit(*r));
     let s = &mut app.settings;
     let docs = [AUTOSAVE, PICTURE, TABS, MAX_TABS];
-    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, SIDE, PLACEMENT];
+    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, SIDE, PLACEMENT, SOUNDS];
     let cursor = [CURSOR, CURSOR_COLOR, SCROLLBARS, TITLE_BAR, TIP, THICKNESS];
     let interface = [UI_SIZE];
     let keys = shortcut_hits(&q, &s.keybindings);
@@ -457,6 +464,14 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
                         s.side_sliders_offset = 0.0;
                     }
                 });
+            }
+            if hit(SOUNDS) {
+                row(ui, SOUNDS.0, SOUNDS.1);
+                let p = &mut s.drawing_sounds;
+                widgets::toggle(ui, &mut p.on, "Play sounds");
+                if p.on {
+                    widgets::slider_row(ui, "Sound volume", &mut p.volume, 0.0..=1.0, |v| format!("{:.0} %", v * 100.0));
+                }
             }
 
             let ui = &mut cols[1];

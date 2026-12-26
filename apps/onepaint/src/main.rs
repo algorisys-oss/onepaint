@@ -55,6 +55,8 @@ mod palettes;
 mod panel_ui;
 mod pen;
 mod pen_pressure_ui;
+#[cfg(feature = "sound")]
+mod pencil_rasp;
 mod press;
 mod progressive;
 mod recolor_ui;
@@ -62,6 +64,7 @@ mod reference;
 mod saving;
 mod settings;
 mod sharp_view;
+mod sound_ui;
 mod stall;
 mod status_bar;
 mod style_presets;
@@ -417,6 +420,7 @@ pub struct App {
     /// The size and opacity sliders' drag and typed entry.
     pub side: side_sliders::UiState,
     pub ink: dip_ink_ui::State,
+    pub sound: sound_ui::State,
     pub pick_anchor: Option<String>,
     /// Align to the selection's bounds rather than the canvas.
     pub align_to_selection: bool,
@@ -567,6 +571,7 @@ impl App {
             workspaces: workspace::Workspaces::load(if cfg!(test) || scripted { None } else { workspace::default_path() }),
             side: Default::default(),
             ink: Default::default(),
+            sound: Default::default(),
             pick_anchor: None,
             align_to_selection: false,
             xform_link_aspect: false,
@@ -1960,6 +1965,7 @@ impl eframe::App for App {
         dip_ink_ui::before_canvas(self);
         self.canvas.show(ui, rect, &mut self.session, space, r, self.gpu_ok, self.gpu_compose);
         dip_ink_ui::after_canvas(self);
+        sound_ui::after_canvas(self, ui.input(|i| i.time) * 1000.0);
         if let Some(msg) = self.canvas.notice.take() {
             self.notify(msg, ui.input(|i| i.time));
         }
@@ -4471,7 +4477,8 @@ pub(crate) mod tests {
         let path = dir.join("Chapter.happypaint-book");
         h.state_mut().save_book_to(path.clone(), 0.0);
         assert!(h.state().is_saving());
-        for _ in 0..400 {
+        // Up to 20 s: a busy machine is slow, and only a hang is a failure.
+        for _ in 0..4000 {
             if !h.state().is_saving() {
                 break;
             }

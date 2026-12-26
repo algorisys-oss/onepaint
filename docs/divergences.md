@@ -123,3 +123,4 @@ short by fixing entries, not by growing it.
 | 122 | Connector label text | Outlined with onepaint's own text renderer, at once | The font file's glyphs, or a trace of the drawn text, once fonts load | One renderer for all text; fonts are always at hand |
 | 123 | Narrowest Brushes panel | 240 px; no longer name display for touch | 200 px; names stay to 140 px on touch, and a tap shows the name | The panel also holds the Size, Opacity, Flow and Angle sliders; onepaint has no touch layout yet |
 | 124 | Where the arrowhead controls sit | Folded behind Arrows ▾, after the older style controls | Always open in the bar, before the fill controls | onepaint's bar is one row: open, they pushed Colours… past a 1200 px window |
+| 125 | Drawing sound speed | Measured once per frame | Measured on every pointer event | One place follows the stroke, off the drawing path; the difference is a few milliseconds |

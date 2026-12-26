@@ -38,6 +38,8 @@ is the current, complete feature list.
   Tone, which fills with a screentone layer.
 - Arrowheads, and connectors that join two shapes and follow them.
 - Dip ink: an ink nib that runs dry until you dip it again.
+- Drawing sounds: a pencil's scratch, a nib, an airbrush's hiss, following
+  your speed and pressure. Off by default (Settings ▸ Brush).
 - The eyedropper tool, clear and fill selection.
 
 **Slice 3 (move and arrange) is complete.** It includes:
@@ -153,6 +155,10 @@ cargo build --release -p onepaint   # the app: target/release/onepaint (.exe on 
 ./dev-start.sh --watch              # rebuild and restart on source changes
 ./dev-start.sh -- file.happypaint   # open a file
 ```
+
+Drawing sounds are a build feature, because Linux needs ALSA's headers for
+them (`sudo apt install libasound2-dev`): add `--features sound` to the cargo
+commands. The release downloads have it on. Without it the setting is hidden.
 
 A release build is much faster to paint in than a debug one.
 

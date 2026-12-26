@@ -31,6 +31,7 @@ onepaint-text = { path = "crates/text" }
 onepaint-panel = { path = "crates/panel" }
 onepaint-vector = { path = "crates/vector" }
 onepaint-licence = { path = "crates/licence" }
+onepaint-sound = { path = "crates/sound" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }

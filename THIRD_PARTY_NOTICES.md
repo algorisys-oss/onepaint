@@ -38,6 +38,22 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Pencil on Paper (CC0)
+
+`apps/onepaint/assets/pencil-rasp.mp3`, the sound of the pencils when drawing
+sounds are on, is cut from "Pencil on Paper" by Sahand11
+(https://freesound.org/people/Sahand11/sounds/716975/), released under
+Creative Commons 0 (https://creativecommons.org/publicdomain/zero/1.0/). No
+attribution is required; we credit it with thanks. Changes: high-passed at
+200 Hz, the silences between strokes removed, loudness evened out, mono.
+
+## Symphonia (MPL-2.0)
+
+The pencil recording is decoded with
+[Symphonia](https://github.com/pdeljanov/Symphonia), used unmodified under the
+Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Its source is at
+that address.
+
 ## photocraft (MIT)
 
 `theme.rs`, `icons.rs` and `widgets.rs` in `crates/ui_kit/src/` are adapted

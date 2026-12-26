@@ -3043,3 +3043,57 @@ fn the_style_bar_sets_arrowheads() {
     let st = h.state().session.paths(&id)[0].stroke.clone().unwrap();
     assert!(st.start_head.is_none() && st.end_head.is_some());
 }
+
+/// happypaint v0.256.1: a pencil stroke sounds while it moves and ends on the
+/// lift; other brushes, other tools and the setting off are silent.
+#[test]
+fn drawing_sounds_follow_the_stroke() {
+    use crate::sound_ui::Event as E;
+    use onepaint_sound::Family;
+    let mut h = harness();
+    h.run();
+    let brush = |h: &mut Harness<'_, App>, id: &str| {
+        let preset = Box::new(onepaint_brush::preset(id).unwrap());
+        h.state_mut().session.execute(Command::SetBrushPreset { preset }).unwrap();
+        h.run();
+    };
+    brush(&mut h, "pencil");
+    let c = h.state().canvas.screen_rect.center();
+    let (a, b) = (c - vec2(150.0, 0.0), c + vec2(150.0, 0.0));
+    drag(&mut h, a, b);
+    assert!(h.state().sound.sent.is_empty(), "off by default");
+
+    h.state_mut().settings.drawing_sounds.on = true;
+    drag(&mut h, a, b);
+    let sent = std::mem::take(&mut h.state_mut().sound.sent);
+    assert!(matches!(sent[..2], [E::Volume(_), E::Begin(Family::Pencil, _)]), "{sent:?}");
+    assert!(sent.iter().any(|e| matches!(e, E::Move(p) if p.speed > 0.0)), "{sent:?}");
+    assert_eq!(sent.last(), Some(&E::End));
+    assert_eq!(sent.iter().filter(|e| **e == E::End).count(), 1);
+
+    brush(&mut h, "hard-round");
+    drag(&mut h, a, b);
+    brush(&mut h, "pencil");
+    h.state_mut().session.execute(Command::SetTool { tool: Tool::Eraser }).unwrap();
+    drag(&mut h, a, b);
+    assert!(h.state().sound.sent.is_empty(), "{:?}", h.state().sound.sent);
+}
+
+#[test]
+fn drawing_sounds_have_a_switch_and_a_volume_in_settings() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().popover = Some(Popover::Settings);
+    h.run();
+    h.state_mut().settings_query = "scratch".into();
+    h.run();
+    assert_eq!(h.query_all_by_label_contains("Sound volume").count(), 0);
+    let at = h.get_by_label("Play sounds").rect().center();
+    h.event(Event::PointerMoved(at));
+    h.step();
+    press(&mut h, at, true, Default::default());
+    press(&mut h, at, false, Default::default());
+    h.run();
+    assert!(h.state().settings.drawing_sounds.on);
+    assert!(h.query_all_by_label_contains("Sound volume").count() > 0);
+}

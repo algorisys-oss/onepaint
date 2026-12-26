@@ -90,6 +90,7 @@ crate**.
 | PSD | custom `formats::psd` | No Rust crate can write PSD. |
 | Video/GIF | `gif` and `color_quant`; an `mp4` muxer with `openh264` | Replaces gifenc, mp4-muxer and MediaRecorder. |
 | Tablet | per-OS backends behind one `PenEvent` type | `octotablet` covers Wayland and Windows Ink. Add native macOS and X11 backends as needed. This choice is **not final yet**. |
+| Drawing sounds | `sound` crate, `cpal` output, `symphonia` (MP3) | Behind the app's `sound` feature: Linux needs ALSA's headers. Release builds turn it on. |
 | Dialogs/clipboard | `rfd`, `arboard` | |
 | Settings/autosave | `directories` with a ron/json config; autosave in the app data dir | Replaces localStorage and IndexedDB. |
 | Serialization | `serde` | |
@@ -118,6 +119,7 @@ crates/
   formats/     .happypaint v9 (read and write), PSD, PNG/JPEG/TIFF, ABR, Procreate brushes, recording
   input/       PenEvent, pointer router, gestures, palm rejection, pressure synthesis
   engine/      Session facade: command API, tools, events. No UI imports.
+  sound/       drawing sounds: pure synthesis of each tool's scratch or hiss
   cloud/       provider trait; Google Drive via a loopback OAuth/PKCE flow
   licence/     licence key, offline grace, licence-server wire format and flows (pure)
   ui_kit/      design system: theme tokens, fonts, icons, motion, all widgets

@@ -9,6 +9,11 @@ description = "onepaint: a native raster painting app"
 [lints]
 workspace = true
 
+[features]
+# Drawing sounds. Off by default because Linux builds need ALSA's headers
+# (libasound2-dev); release builds turn it on.
+sound = ["dep:cpal", "dep:symphonia"]
+
 [dependencies]
 onepaint-engine = { workspace = true }
 onepaint-panel = { workspace = true }
@@ -20,6 +25,11 @@ onepaint-brush = { workspace = true }
 onepaint-stroke = { workspace = true }
 onepaint-input = { workspace = true }
 onepaint-raster = { workspace = true }
+onepaint-sound = { workspace = true }
+# Drawing sounds: audio output on every desktop, and an MP3 decoder in Rust
+# for the pencil's recording.
+cpal = { version = "0.18", optional = true }
+symphonia = { version = "0.6", default-features = false, features = ["mp3"], optional = true }
 sysinfo = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11"] }
 # Only to turn on winit's Adwaita window frame on Wayland: eframe builds winit

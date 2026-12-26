@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated 2026-12-26. Read this first when picking the work back up.
+Last updated 2026-12-27. Read this first when picking the work back up.
 
 Current run (2026-12-26; user: "check happypaint for latest changes", then
 "continue, your pick"): porting happypaint v0.253.11 → v0.258.3 from
@@ -19,9 +19,20 @@ are left out.
   settled in `engine::path_ops`, UI in `connector_ui.rs`), C6 dip ink
   (`brush::dip_ink`, `dip_ink_ui.rs`), C7 brush tiles (v0.258.4,
   `brush_library::Stage`). `ONEPAINT_VECTOR=connect` shows connectors.
-- Gates green 2026-12-26 (1847 tests, clippy, fmt, doc tests); committed and
-  being released as v0.1.5. Nothing is left from the delta but the optional
-  drawing sounds.
+- v0.1.5 is published (2026-12-26, all three platforms, signed update feed).
+- Drawing sounds (2026-12-27; user: "ok, keep going"), the last item of the
+  delta: done, on `dev`, NOT released (asked; the user went to bed without
+  answering, so wait for "ship it"). `crates/sound` (pure synth),
+  `apps/onepaint/src/{sound_ui,pencil_rasp}.rs`, `cpal` + `symphonia` behind
+  the app's `sound` feature. Linux needs `libasound2-dev` for it (not
+  installed here); `build.yml` installs it and turns the feature on for all
+  three systems. That workflow has not run with it yet: Windows was only
+  type-checked, macOS not at all. Nobody has listened to the sounds yet.
+- Browser build (user asked if it is possible): `engine` stops on `uuid`
+  needing its `js` feature on wasm; `compose`, `vector` and `gpu` timed out
+  before giving an answer. Not started; wait for the user.
+- User, 2026-12-27: happypaint will be sunset in favour of onepaint, which
+  may take its name later. No action now.
 - happypaint's latest is v0.258.4 (42b2555b), 2026-12-26.
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.

@@ -28,8 +28,10 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
+      - name: ALSA headers (drawing sounds)
+        run: sudo apt-get update -q && sudo apt-get install -y libasound2-dev
       - name: Build
-        run: cargo build --release --locked -p onepaint
+        run: cargo build --release --locked -p onepaint --features sound
       - name: Package
         run: |
           version=$(cargo pkgid -p onepaint | sed 's/.*[#@]//')
@@ -59,7 +61,7 @@ jobs:
         # redistributable installed.
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
-        run: cargo build --release --locked -p onepaint
+        run: cargo build --release --locked -p onepaint --features sound
       - name: Package
         shell: pwsh
         run: |
@@ -91,8 +93,8 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
-          cargo build --release --locked -p onepaint --target aarch64-apple-darwin
-          cargo build --release --locked -p onepaint --target x86_64-apple-darwin
+          cargo build --release --locked -p onepaint --features sound --target aarch64-apple-darwin
+          cargo build --release --locked -p onepaint --features sound --target x86_64-apple-darwin
       - name: Package
         run: |
           version=$(cargo pkgid -p onepaint | sed 's/.*[#@]//')

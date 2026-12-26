@@ -1,0 +1,10 @@
+[package]
+name = "onepaint-sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Drawing sounds: a pencil's scratch, a nib, an airbrush, synthesised"
+
+[lints]
+workspace = true

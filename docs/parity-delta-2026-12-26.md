@@ -117,9 +117,9 @@ Checked against onepaint on 2026-12-26 (24 happypaint commits,
 
 ## D. Optional
 
-- [ ] **v0.256.1, v0.256.2: drawing sounds.** Off by default in happypaint.
-  Needs an audio output dependency (such as `cpal`) and a synthesiser. The
-  pencil recording is CC0. Decide first whether onepaint wants this.
+- [x] **v0.256.1, v0.256.2: drawing sounds.** Off by default. The synthesiser
+  is `crates/sound`; the app plays it through `cpal` behind its `sound`
+  feature (`sound_ui.rs`). The pencil recording is CC0.
 
 ## E. Not applicable or already fine
 

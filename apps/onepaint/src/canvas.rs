@@ -971,6 +971,13 @@ impl Canvas {
         matches!(self.drag, Drag::Paint)
     }
 
+    /// Where a stroke that is still being drawn is on screen, and how hard it
+    /// presses; `None` once it snapped to a shape.
+    pub fn sounding_stroke(&self) -> Option<(Pos2, f32)> {
+        let drawing = self.painting() && !self.hold.fired;
+        self.last_pos.filter(|_| drawing).map(|p| (p, self.last_pen_force.unwrap_or(0.5)))
+    }
+
     fn stroke_point(&mut self, pos: Pos2, t: f64, force: Option<f32>) -> StrokePoint {
         let d = self.doc_pt(pos);
         // A tablet sample at this position carries its own pressure, tilt and twist.

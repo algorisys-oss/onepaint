@@ -27,6 +27,8 @@ Sources, all under `../happypaint/frontend/src/`:
   Close gaps for Fill, Tone, Wash and ColorDrop; happypaint v0.253.12)
 - [x] Fill ▸ Tone: a screentone layer masked to the area
 - [x] Dip ink: a nib that runs dry, ink bottle, ink well, Q (happypaint v0.256.0)
+- [x] Drawing sounds: pencil (a recording), charcoal, nibs, markers, airbrush;
+  off by default (happypaint v0.256.1, v0.256.2)
 - [x] Arrowheads on plain strokes, in SVG and PDF too (happypaint v0.253.13)
 - [x] Connectors: straight, elbow and curved, glue points, labels, line jumps
   (happypaint v0.254.0, v0.255.0)

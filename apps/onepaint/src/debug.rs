@@ -6,6 +6,7 @@
 //! - `ONEPAINT_DEMO=1` paints a small demo scene first.
 //! - `ONEPAINT_POPOVER=layers|brushes|color|mix|menu|new|studio|palette|settings|export|licence|…` opens a popover (`mix`: Colour on its Mix grid;
 //!   `update`: the update card offering a made-up version).
+//! - `ONEPAINT_SEARCH=sound` searches Settings for that, with `ONEPAINT_POPOVER=settings`.
 //! - `ONEPAINT_THEME=light` starts in the light theme.
 //! - `ONEPAINT_TRANSFORM=1` starts a rotated move on the active layer.
 //! - `ONEPAINT_TEXT=1` adds a text object and opens its editor.
@@ -543,6 +544,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     }
     if frame == 3 && app.debug.popover.is_some() {
         app.popover = app.debug.popover;
+        app.settings_query = std::env::var("ONEPAINT_SEARCH").unwrap_or_default();
         if app.popover == Some(Popover::GradientOptions) {
             app.set_tool(onepaint_engine::Tool::Gradient);
             // Something to look at: three stops, one with a midpoint.
