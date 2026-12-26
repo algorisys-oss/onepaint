@@ -22,6 +22,7 @@ mod happy_replay;
 mod height_ops;
 mod liquify_ops;
 mod mask_ops;
+mod merge_ops;
 mod paint_ops;
 mod panel_ops;
 mod paper_ops;
@@ -639,6 +640,7 @@ pub fn decode_image(bytes: &[u8], name: &str) -> Result<Document, EngineError> {
     let img = onepaint_formats::decode_image(bytes)?;
     let mut doc = Document::new(img.width, img.height, None);
     doc.name = name.to_string();
+    doc.set_pigment_model(onepaint_color::pigment::PigmentModel::CURRENT);
     if let Some(l) = doc.root.first_mut().and_then(Node::as_layer_mut) {
         l.name = name.to_string();
         l.pixels = onepaint_formats::image_to_surface(&img, 0, 0);
@@ -710,6 +712,7 @@ impl Session {
         };
         s.load_saved_selections();
         s.adopt_legacy_border_layer();
+        s.convert_shared_borders();
         s.quantize_document();
         s.load_anim();
         s.guides = s.doc.extra.get("guides").and_then(|v| serde_json::from_value::<Guides>(v.clone()).ok()).unwrap_or_default().sanitized();
@@ -1123,7 +1126,7 @@ impl Session {
         let to_mask = self.mask_target();
         let noop = erase && layer.alpha_lock && !to_mask;
         // The brush's own blend mode (add, multiply, pigment…) applies to layer strokes.
-        let bm = self.current_brush().blend_mode();
+        let bm = self.current_brush().blend_mode().for_pigment(self.doc.pigment_model());
         let mode = match (to_mask, erase, layer.alpha_lock) {
             // Masks keep alpha 1: paint coverage with alpha locked (PE:798-801).
             (true, _, _) => StrokeMode::AlphaLock(BlendMode::Normal),
@@ -1401,6 +1404,13 @@ impl Session {
         if st.noop {
             return;
         }
+        // A soft Normal stroke is rounded to 8 bits once, here: dithered, so its
+        // fine steps don't band. Not a settled one (happypaint v0.255.3).
+        let dither = (self.eight_bit()
+            && !st.mask
+            && matches!(st.mode, StrokeMode::Paint(BlendMode::Normal) | StrokeMode::AlphaLock(BlendMode::Normal))
+            && st.engine.brush().settle().is_none())
+        .then_some(self.seed);
         // Watercolour settle: rim and granulation, on paint going on (PE:977).
         if !st.mask
             && st.mode != StrokeMode::Erase
@@ -1446,15 +1456,19 @@ impl Session {
                     continue;
                 }
                 let p = (i / 4) as i32;
-                let o = apply_stroke_px_at(
+                let (x, y) = (tx * TILE + p % TILE, ty * TILE + p / TILE);
+                let mut o = apply_stroke_px_at(
                     space,
                     [dst[i], dst[i + 1], dst[i + 2], dst[i + 3]],
                     [s[i], s[i + 1], s[i + 2], s[i + 3]],
                     st.opacity,
                     st.mode,
-                    tx * TILE + p % TILE,
-                    ty * TILE + p / TILE,
+                    x,
+                    y,
                 );
+                if let Some(seed) = dither {
+                    o = depth_ops::dither(o, x, y, seed);
+                }
                 dst[i..i + 4].copy_from_slice(&o);
             }
             let t = Tile::from_f32(&dst);
@@ -1518,6 +1532,7 @@ impl Session {
                     | Command::SetLiquify { .. }
                     | Command::SetWetTilt { .. }
                     | Command::SetPaper { .. }
+                    | Command::SetPigmentModel { .. }
                     | Command::WashFill { .. }
             )
         {
@@ -1707,6 +1722,10 @@ impl Session {
             }
             Command::SetPaper { paper } => {
                 self.set_paper(paper);
+                Ok(())
+            }
+            Command::SetPigmentModel { model } => {
+                self.set_pigment_model(model);
                 Ok(())
             }
             Command::SetWetTilt { x, y } => {
@@ -2138,6 +2157,17 @@ impl Session {
         if below.adjustment.is_some() {
             return Err(EngineError::NothingBelow);
         }
+        // A panel's border is derived from its frame: art merged into it
+        // would go at the next redraw.
+        if onepaint_panel::is_border(&below) || upper.as_layer().is_some_and(onepaint_panel::is_border) {
+            return Err(EngineError::Invalid("a panel's border can't be merged".into()));
+        }
+        // Two plain vector layers merge as shapes (happypaint v0.255.2).
+        if let Node::Layer(u) = &upper
+            && merge_ops::can_merge_as_vectors(u, &below)
+        {
+            return self.merge_vector_layers(&u.clone(), &below);
+        }
         // The upper layer goes onto the lower one's raw pixels: its opacity,
         // blend mode and mask stay on the layer, not baked (PE:7665).
         let mut base = below.clone();
@@ -2171,6 +2201,7 @@ impl Session {
         unlit(&mut upper);
         // In the document's depth, so 8-bit documents merge in gamma space.
         let mut tmp = Document::new_in(self.doc.width, self.doc.height, None, self.doc.depth);
+        tmp.set_pigment_model(self.doc.pigment_model());
         tmp.root = vec![Node::Layer(base), upper];
         let mut keys: BTreeSet<(i32, i32)> = below.pixels.tile_keys().into_iter().collect();
         fn collect(n: &Node, out: &mut BTreeSet<(i32, i32)>) {
@@ -2196,6 +2227,11 @@ impl Session {
                 }
                 l.height = height;
                 l.set_styles(None);
+                // The result is pixels: leftover shapes or text would redraw
+                // the layer without the merged art at their next edit.
+                for k in ["paths", "vectorTree", "texts", "text"] {
+                    l.extra.remove(k);
+                }
             }
             s.doc.remove(id);
             s.active = below_id;

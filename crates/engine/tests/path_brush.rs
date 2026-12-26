@@ -124,7 +124,13 @@ fn a_brush_path_draws_with_its_recorded_pressure() {
             stroke: Some(st),
             ..Default::default()
         };
-        onepaint_engine::path_ops::render_paths(&[spec], None, 64, 64, onepaint_color::Space::Linear)
+        onepaint_engine::path_ops::render_paths(
+            &[spec],
+            None,
+            64,
+            64,
+            onepaint_engine::path_ops::Mix { space: onepaint_color::Space::Linear, pigment: Default::default() },
+        )
     };
     let even = draw(st.clone());
     st.pressure = Some(vec![PressurePoint { t: 0.0, p: 0.2 }, PressurePoint { t: 1.0, p: 1.0 }]);

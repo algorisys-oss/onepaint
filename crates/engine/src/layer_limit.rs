@@ -33,15 +33,15 @@ impl Session {
             Command::AddLayer
             | Command::AddAdjustmentLayer { .. }
             | Command::LayerViaCopy { .. }
-            | Command::CreatePanel { .. }
-            | Command::SplitPanel { .. }
             | Command::CreateVectorLayer { .. }
             | Command::CreatePathLayer { .. }
             | Command::ImportVectorLayer { .. } => 1,
             Command::AddText { .. } => usize::from(!self.is_text_layer(&self.active)),
             Command::CreateOutlines { indices, .. } => usize::from(indices.is_some()),
             Command::DuplicateLayer { id } => self.doc.find(id).map_or(0, |n| layer_count(std::slice::from_ref(n))),
-            Command::CreatePanelGrid { rows, cols, border, .. } => (*rows * *cols) as usize + usize::from(*border > 0.0),
+            Command::CreatePanel { border, .. } => self.layers_per_panel(*border),
+            Command::SplitPanel { id, .. } => self.layers_per_panel(self.panel(id).map_or(0.0, |p| p.border())),
+            Command::CreatePanelGrid { rows, cols, border, .. } => (*rows * *cols) as usize * self.layers_per_panel(*border),
             _ => 0,
         }
     }

@@ -1,8 +1,24 @@
 # Handoff
 
-Last updated 2026-12-23. Read this first when picking the work back up.
+Last updated 2026-12-26. Read this first when picking the work back up.
 
-Current run (2026-12-23, part 2; user: "complete section B and D,
+Current run (2026-12-26; user: "check happypaint for latest changes", then
+"continue, your pick"): porting happypaint v0.253.11 → v0.258.3 from
+`docs/parity-delta-2026-12-26.md`, in its order. Drawing sounds (section D)
+are left out.
+- Done: A1-A10, B1 (spectral pigment, model 2), C3-C5. The user asked to
+  ship them (2026-12-26): committed with all gates green and released as
+  v0.1.4 (check `gh release list`; v0.1.3 never published, no macOS runner).
+- B1 in short: `Document::pigment_model()` (`extra.pigmentModel`, absent =
+  classic) → `BlendMode::for_pigment` for glazes, `Smudge::set_pigment_model`,
+  `FluidSim.pigment`, `path_ops::Mix` for shapes; `Command::SetPigmentModel`.
+- Next: C1, C2, B2, B3 (the largest), C6.
+- happypaint has no commits past v0.258.3 (20255ca1) as of 2026-12-26 19:30.
+- Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
+  generated in Rust, so don't copy its PNG.
+- `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.
+
+Previous run (2026-12-23, part 2; user: "complete section B and D,
 commit/push"): working through `docs/parity-delta-2026-12-23.md`.
 Section A was committed earlier (c748ec5..76e1e9a). B1 (Transform Again,
 Select Same), B2 (Outline view), B3 (Centre-line trace) and B4 (Blob

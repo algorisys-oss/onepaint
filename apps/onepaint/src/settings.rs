@@ -58,6 +58,12 @@ pub struct Settings {
     /// Rejoin a pen stroke across a brief tip dip (`onepaint_input::dip`).
     /// Off by default (happypaint v0.211.7): a lift ends the stroke at once.
     pub pen_dip_recovery: bool,
+    /// Draw and hold to snap a stroke to a shape (happypaint v0.258.1).
+    pub quick_shape: bool,
+    /// How long the pen stays still before it snaps, ms.
+    pub quick_shape_hold_ms: f64,
+    /// Also for mouse and trackpad strokes.
+    pub quick_shape_mouse: bool,
     /// Raw pen pressure → pressure, for every brush, before each brush's own
     /// curve (happypaint v0.212.0). Coerced into range on load.
     pub pen_curve: onepaint_input::PenCurve,
@@ -136,6 +142,9 @@ impl Default for Settings {
             force_size_pressure: false,
             force_opacity_pressure: false,
             pen_dip_recovery: false,
+            quick_shape: true,
+            quick_shape_hold_ms: DEFAULT_QUICKSHAPE_HOLD_MS,
+            quick_shape_mouse: true,
             pen_curve: Default::default(),
             brush_cursor: CursorStyle::Ring,
             cursor_use_color: false,
@@ -172,6 +181,9 @@ impl Default for Settings {
     }
 }
 
+/// QuickShape's hold time unless changed in Settings.
+pub const DEFAULT_QUICKSHAPE_HOLD_MS: f64 = 600.0;
+
 pub fn default_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("art", "onepaint", "onepaint").map(|d| d.config_dir().join("settings.json"))
 }
@@ -202,6 +214,11 @@ impl Settings {
         self.mix = std::mem::take(&mut self.mix).sanitized();
         self.side_sliders_float = self.side_sliders_float.coerced();
         self.pen_curve = self.pen_curve.coerced();
+        self.quick_shape_hold_ms = if self.quick_shape_hold_ms.is_finite() {
+            self.quick_shape_hold_ms.round().clamp(400.0, 2000.0)
+        } else {
+            DEFAULT_QUICKSHAPE_HOLD_MS
+        };
         if !self.side_sliders_offset.is_finite() {
             self.side_sliders_offset = 0.0;
         }
@@ -265,6 +282,18 @@ const DIP: (&str, &str) = (
     "Rejoin broken pen strokes",
     "For pens that drop contact mid-stroke on a light touch. On, a brief lift followed by a nearby re-contact continues the same stroke; close, quick marks may then join into one.",
 );
+const QUICKSHAPE: (&str, &str) = (
+    "QuickShape",
+    "Hold the pen still at the end of a stroke and it snaps into a line, circle, ellipse, rectangle or polygon you can adjust. If strokes snap when you only paused, give it a longer hold or turn it off. On a trackpad, lifting your finger mid-drag counts as a hold.",
+);
+/// The hold times offered (ms).
+const QUICKSHAPE_HOLDS: [f64; 6] = [400.0, 600.0, 800.0, 1000.0, 1500.0, 2000.0];
+
+fn hold_label(ms: f64) -> String {
+    let default = if ms == DEFAULT_QUICKSHAPE_HOLD_MS { " (default)" } else { "" };
+    format!("Hold {:.1} s{default}", ms / 1000.0)
+}
+
 const SIDE: (&str, &str) =
     ("Size & opacity sliders", "Procreate's sidebar beside the canvas: brush size, opacity, undo and redo. Drag its grip to move it.");
 const PLACEMENT: (&str, &str) = (
@@ -317,7 +346,7 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
     let any = |rows: &[(&str, &str)]| rows.iter().any(|r| hit(*r));
     let s = &mut app.settings;
     let docs = [AUTOSAVE, PICTURE, TABS, MAX_TABS];
-    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, SIDE, PLACEMENT];
+    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, SIDE, PLACEMENT];
     let cursor = [CURSOR, CURSOR_COLOR, SCROLLBARS, TITLE_BAR, TIP, THICKNESS];
     let interface = [UI_SIZE];
     let keys = shortcut_hits(&q, &s.keybindings);
@@ -388,6 +417,19 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
                 row(ui, DIP.0, DIP.1);
                 let label = if s.pen_dip_recovery { "On" } else { "Off" };
                 widgets::toggle(ui, &mut s.pen_dip_recovery, label);
+            }
+            if hit(QUICKSHAPE) {
+                row(ui, QUICKSHAPE.0, QUICKSHAPE.1);
+                widgets::toggle(ui, &mut s.quick_shape, "Snap to a shape when you hold");
+                ui.add_enabled_ui(s.quick_shape, |ui| {
+                    widgets::toggle(ui, &mut s.quick_shape_mouse, "Also with a mouse or trackpad");
+                    let now = hold_label(s.quick_shape_hold_ms);
+                    egui::ComboBox::from_id_salt("quickshape-hold").selected_text(now).width(180.0).show_ui(ui, |ui| {
+                        for ms in QUICKSHAPE_HOLDS {
+                            ui.selectable_value(&mut s.quick_shape_hold_ms, ms, hold_label(ms));
+                        }
+                    });
+                });
             }
             if hit(SIDE) {
                 row(ui, SIDE.0, SIDE.1);
@@ -626,6 +668,10 @@ mod tests {
         s.clamp();
         assert_eq!(s.pen_curve, onepaint_input::PenCurve { gamma: 3.0, full: 0.2 });
         assert!(!s.pen_dip_recovery);
+        assert!(s.quick_shape && s.quick_shape_mouse && s.quick_shape_hold_ms == 600.0);
+        let mut q: Settings = serde_json::from_str(r#"{"quickShapeHoldMs": 90}"#).unwrap();
+        q.clamp();
+        assert_eq!(q.quick_shape_hold_ms, 400.0);
         let s: Settings = serde_json::from_str(r#"{"penDipRecovery": true}"#).unwrap();
         assert!(s.pen_dip_recovery);
         assert_eq!(s.pen_curve, onepaint_input::PenCurve::default());

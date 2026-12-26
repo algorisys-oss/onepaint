@@ -7,7 +7,7 @@
 use crate::recording::{RecEvent, Replay};
 use crate::{Command, EngineError, LayerProps, Session, Tool, WashFillOptions};
 use onepaint_brush::BrushPreset;
-use onepaint_color::Rgba;
+use onepaint_color::{Rgba, pigment::PigmentModel};
 use onepaint_filters::gradient::{GradStop, Shape};
 use onepaint_stroke::StrokePoint;
 use serde_json::Value;
@@ -571,6 +571,10 @@ impl Session {
             "redo" => self.run(Command::Redo),
             // A no-op since v0.199.1.
             "wetModel" => {}
+            "pigmentModel" => {
+                let model = PigmentModel::from_number(num(a, "model").filter(|m| *m == 2.0).map(|_| 2));
+                self.run(Command::SetPigmentModel { model });
+            }
             _ => return false,
         }
         true
@@ -661,6 +665,7 @@ const HANDLED: &[&str] = &[
     "undo",
     "redo",
     "wetModel",
+    "pigmentModel",
     "createTextLayer",
     "addTextObject",
     "updateTextObject",

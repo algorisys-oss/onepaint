@@ -208,3 +208,22 @@ fn merge_down_adds_relief_and_files_keep_it() {
     let got = t.doc().root.iter().filter_map(|n| n.as_layer()).find_map(|l| l.height.as_ref().map(|h| h.get(100, 60)[0])).unwrap();
     assert!((got - (lower + upper)).abs() < 0.02, "saved and reopened: {got}");
 }
+
+/// happypaint v0.256.5: a wet brush that builds no relief of its own
+/// flattens the ridges under the colour it lays, in the same undo step.
+#[test]
+fn a_wet_brush_flattens_the_relief_it_covers() {
+    let mut s = session();
+    brush(&mut s, "thick-paint", 30.0);
+    drag(&mut s, 30.0, 170.0, 60.0);
+    let ridge = height(&s, 100, 60);
+    assert!(ridge > 0.0);
+    brush(&mut s, "gouache", 40.0);
+    let n = s.history_len();
+    drag(&mut s, 60.0, 140.0, 60.0);
+    assert!(height(&s, 100, 60) < ridge * 0.5, "{} of {ridge}", height(&s, 100, 60));
+    assert!((height(&s, 40, 60) - height(&s, 34, 60)).abs() < ridge, "outside the stroke stays");
+    assert_eq!(s.history_len(), n + 1);
+    s.execute(Command::Undo).unwrap();
+    assert_eq!(height(&s, 100, 60), ridge);
+}

@@ -1,7 +1,8 @@
 //! The colour panel's Mix grid (happypaint `engine/color/mix-grid.ts`,
 //! v0.203.0 and v0.204.7): 2–6 colours from six fixed wells form a top and
 //! a bottom edge; each edge ramps through its stops and every column blends
-//! from the top edge to the bottom one, in OKLab or straight sRGB.
+//! from the top edge to the bottom one, in OKLab,
+//! straight sRGB, or mixed like paint (v0.257.0).
 
 /// The six wells: top-left, top-middle, top-right, bottom-left, -middle, -right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -58,6 +59,8 @@ pub enum MixSpace {
     #[default]
     Oklab,
     Rgb,
+    /// Mixed like paint, by the spectral model (happypaint v0.257.0).
+    Pigment,
 }
 
 fn srgb_to_linear(c: f64) -> f64 {
@@ -143,11 +146,15 @@ pub fn mix_grid(top: &[String], bottom: &[String], rows: f64, cols: f64, space: 
     let nc = clamp_int(cols, MIX_COLS.0.max(top.len() as u32).max(bottom.len() as u32), MIX_COLS.1) as usize;
     let enc = |h: &str| match space {
         MixSpace::Oklab => hex_to_oklab(h),
-        MixSpace::Rgb => hex_to_rgb01(h),
+        MixSpace::Rgb | MixSpace::Pigment => hex_to_rgb01(h),
     };
     let dec = |v: [f64; 3]| match space {
         MixSpace::Oklab => oklab_to_hex(v),
-        MixSpace::Rgb => bytes_to_hex(v[0] * 255.0, v[1] * 255.0, v[2] * 255.0),
+        MixSpace::Rgb | MixSpace::Pigment => bytes_to_hex(v[0] * 255.0, v[1] * 255.0, v[2] * 255.0),
+    };
+    let mix3 = |a: [f64; 3], b: [f64; 3], t: f64| match space {
+        MixSpace::Pigment => crate::pigment::spectral::mix64(a, b, t),
+        MixSpace::Oklab | MixSpace::Rgb => lerp3(a, b, t),
     };
     let edge = |stops: &[String]| -> Edge {
         let v: Vec<[f64; 3]> = stops.iter().map(|h| enc(h)).collect();
@@ -162,7 +169,7 @@ pub fn mix_grid(top: &[String], bottom: &[String], rows: f64, cols: f64, space: 
             while j < at.len() - 2 && c > at[j + 1] {
                 j += 1;
             }
-            mix.push(lerp3(v[j], v[j + 1], (c - at[j]) as f64 / (at[j + 1] - at[j]) as f64));
+            mix.push(mix3(v[j], v[j + 1], (c - at[j]) as f64 / (at[j + 1] - at[j]) as f64));
         }
         let mut exact = vec![None; nc];
         for (i, h) in stops.iter().enumerate() {
@@ -185,7 +192,7 @@ pub fn mix_grid(top: &[String], bottom: &[String], rows: f64, cols: f64, space: 
                     } else {
                         None
                     };
-                    exact.unwrap_or_else(|| dec(lerp3(upper.mix[c], lower.mix[c], v)))
+                    exact.unwrap_or_else(|| dec(mix3(upper.mix[c], lower.mix[c], v)))
                 })
                 .collect()
         })
@@ -255,6 +262,15 @@ mod tests {
             assert_eq!(oklab_to_hex(hex_to_oklab(h)), h);
         }
         assert_eq!(oklab_to_hex([1.2, 0.4, -0.4]).len(), 7);
+    }
+
+    #[test]
+    fn the_pigment_space_mixes_like_paint_and_keeps_its_stops() {
+        let g = mix_grid(&s(&["#1f3fbf", "#ffd400"]), &s(&["#101010", "#ffffff"]), 3.0, 3.0, MixSpace::Pigment);
+        assert_eq!((g[0][0].as_str(), g[0][2].as_str()), ("#1f3fbf", "#ffd400"));
+        assert_eq!((g[2][0].as_str(), g[2][2].as_str()), ("#101010", "#ffffff"));
+        let c = hex_to_rgb01(&g[0][1]);
+        assert!(c[1] > c[0] && c[1] > c[2], "blue and yellow make a green: {}", g[0][1]);
     }
 
     #[test]

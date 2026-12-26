@@ -47,6 +47,7 @@ pub static TIPS: &[(&str, u32, &[u8])] = &[
     ("pctip-port-05", 128, include_bytes!("../assets/tips/pctip-port-05.png")),
     ("spatter", 128, include_bytes!("../assets/tips/spatter.png")),
     ("star", 128, include_bytes!("../assets/tips/star.png")),
+    ("wedge", 128, include_bytes!("../assets/tips/wedge.png")),
 ];
 
 /// Colour tips: straight sRGB pixels and their coverage-weighted luma.

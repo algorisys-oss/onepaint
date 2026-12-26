@@ -133,6 +133,21 @@ fn vector_shapes_redraw_as_happypaint_drew_them() {
     assert!(d.mean < 0.25 && d.share < 0.002, "mean diff {:.3}, {:.3} % of values off by > 3, max {}", d.mean, d.share * 100.0, d.max);
 }
 
+/// Pages happypaint v0.256.2 saved with the shared border layer. The clean
+/// one opens with a Border per panel and must not look different. The other
+/// two keep the shared layer: a layer lies between the panels (legacy), and
+/// v0.256.2 saved a split panel's outline wrong, so the frames don't match it.
+#[test]
+fn manga_pages_render_as_happypaint_did() {
+    for (name, shared) in [("manga-panels", false), ("manga-split", true), ("manga-panels-legacy", true)] {
+        check(name);
+        let mut s = Session::new(8, 8, None);
+        s.open_happypaint(&std::fs::read(Path::new(DIR).join(format!("{name}.happypaint"))).unwrap()).unwrap();
+        let still = s.doc().root.iter().any(|n| n.name() == onepaint_panel::BORDER_LAYER);
+        assert_eq!(still, shared, "{name}");
+    }
+}
+
 /// happypaint v0.241.33: a one-page book's page renders as happypaint showed it.
 #[test]
 fn a_book_page_renders_as_happypaint_did() {

@@ -214,7 +214,7 @@ impl BrushPreset {
 /// Wet media (`wet`, `brush-presets.ts:153-196`): a brush with `wetness > 0`
 /// paints through the mixer path, picking up and dragging canvas paint.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct WetMedia {
     pub wetness: f64,
     /// Paint in the reservoir ("Pigment" for body paint).
@@ -227,15 +227,49 @@ pub struct WetMedia {
     pub tip: bool,
     /// Levels relief instead of building it (blender).
     pub blend: f64,
+    /// Dab spacing as a fraction of the size, each dab scaled to its share of
+    /// a classic 0.25 one (watercolours, v0.256.3); absent = 0.25.
+    pub dab_spacing: Option<f64>,
 }
 
 impl Default for WetMedia {
     fn default() -> Self {
-        Self { wetness: 0.0, load: 1.0, mix: 0.5, pigment: false, tip: false, blend: 0.0 }
+        Self { wetness: 0.0, load: 1.0, mix: 0.5, pigment: false, tip: false, blend: 0.0, dab_spacing: None }
+    }
+}
+
+/// Side-of-lead shading: how a leaned-over pencil widens and lightens
+/// (`tiltShade`, happypaint v0.255.6).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TiltShade {
+    /// The tilt (0 upright … 1 flat) it starts at.
+    pub from: f64,
+    /// Size and flow multipliers with the pen flat.
+    pub size: f64,
+    pub flow: f64,
+}
+
+impl TiltShade {
+    /// The size and flow multipliers at `tilt`: 1 up to `from`, then a
+    /// smoothstep to the flat ones.
+    pub fn factors(&self, tilt: f64) -> (f64, f64) {
+        if tilt <= self.from {
+            return (1.0, 1.0);
+        }
+        let u = ((tilt - self.from) / (1.0 - self.from).max(1e-6)).min(1.0);
+        let k = u * u * (3.0 - 2.0 * u);
+        (1.0 + (self.size - 1.0) * k, 1.0 + (self.flow - 1.0) * k)
     }
 }
 
 impl BrushPreset {
+    /// The tilt shading, clamped to sane values: it can come from a brush file.
+    pub fn tilt_shade(&self) -> Option<TiltShade> {
+        let v = self.extra.get("tiltShade")?;
+        let n = |k: &str| v.get(k)?.as_f64().filter(|n| n.is_finite());
+        Some(TiltShade { from: n("from")?.clamp(0.0, 0.95), size: n("size")?.clamp(1.0, 6.0), flow: n("flow")?.clamp(0.05, 1.0) })
+    }
+
     /// The wet settings, when the brush paints wet (`wetness > 0`).
     pub fn wet(&self) -> Option<WetMedia> {
         let w: WetMedia = serde_json::from_value(self.extra.get("wet")?.clone()).ok()?;

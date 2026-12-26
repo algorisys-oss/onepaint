@@ -118,7 +118,7 @@ fn alpha_lock_adds_no_coverage_outside() {
 
 #[test]
 fn mixer_paints_its_reservoir_on_transparent() {
-    let wet = WetParams { mix: 0.0, load: 1.0, wetness: 0.5, pigment: false };
+    let wet = WetParams { mix: 0.0, load: 1.0, wetness: 0.5, pigment: false, dab_spacing: None };
     let mut s = Surface::new();
     let mut sm = Smudge::new(params(0.9, Some(wet)), Some([0.0, 1.0, 0.0]), None, Vec::new(), DOC, false, pt(20.0, 50.0));
     drag(&mut sm, &mut s, 20.0, 60.0, 50.0);
@@ -128,7 +128,7 @@ fn mixer_paints_its_reservoir_on_transparent() {
 
 #[test]
 fn mixer_runs_out_of_paint() {
-    let wet = WetParams { mix: 0.3, load: 0.05, wetness: 0.0, pigment: false };
+    let wet = WetParams { mix: 0.3, load: 0.05, wetness: 0.0, pigment: false, dab_spacing: None };
     let mut s = Surface::new();
     let mut sm = Smudge::new(params(0.9, Some(wet)), Some([1.0, 0.0, 0.0]), None, Vec::new(), DOC, false, pt(10.0, 50.0));
     drag(&mut sm, &mut s, 10.0, 190.0, 50.0);
@@ -137,7 +137,7 @@ fn mixer_runs_out_of_paint() {
 
 #[test]
 fn pigment_mixer_turns_yellow_on_blue_green() {
-    let wet = WetParams { mix: 0.5, load: 1.0, wetness: 1.0, pigment: true };
+    let wet = WetParams { mix: 0.5, load: 1.0, wetness: 1.0, pigment: true, dab_spacing: None };
     let mut s = Surface::new();
     let r = Rect::new(0, 0, 200, 100);
     s.write_rect(r, &[0.0, 0.0, 1.0, 1.0].repeat((r.w * r.h) as usize));
@@ -153,7 +153,7 @@ fn radial_smudge_smears_every_copy() {
     let r = Rect::new(0, 0, 200, 100);
     s.write_rect(r, &[1.0, 1.0, 1.0, 1.0].repeat((r.w * r.h) as usize));
     let tf = Symmetry { mode: SymmetryMode::Radial, radial_count: 2, ..Default::default() }.transforms(200, 100);
-    let wet = WetParams { mix: 0.0, load: 1.0, wetness: 0.0, pigment: false };
+    let wet = WetParams { mix: 0.0, load: 1.0, wetness: 0.0, pigment: false, dab_spacing: None };
     let mut sm = Smudge::new(params(0.9, Some(wet)), Some([0.0, 0.0, 0.0]), None, tf, DOC, false, pt(20.0, 50.0));
     drag(&mut sm, &mut s, 20.0, 50.0, 50.0);
     assert!(s.get(35, 50)[0] < 0.5 && s.get(164, 49)[0] < 0.5, "both copies darkened");
@@ -169,7 +169,7 @@ fn a_loaded_patch_paints_its_layout() {
         }
     }
     let patch = onepaint_brush::smudge::Reservoir::from_canvas(&src, Rect::new(0, 0, 40, 40), 20.0, 20.0, 20.0).unwrap();
-    let wet = WetParams { mix: 0.0, load: 1.0, wetness: 0.0, pigment: true };
+    let wet = WetParams { mix: 0.0, load: 1.0, wetness: 0.0, pigment: true, dab_spacing: None };
     let mut s = Surface::new();
     let mut sm = Smudge::new(params(0.9, Some(wet)), Some([0.0, 1.0, 0.0]), Some(patch), Vec::new(), DOC, false, pt(105.0, 30.0));
     for y in 0..20 {
@@ -195,4 +195,48 @@ fn a_loaded_patch_paints_its_layout() {
     }
     assert!(s.get(100, 50)[3] > 0.5);
     assert!(s.get(110, 50)[3] < 1e-3, "no paint where the patch is empty: {:?}", s.get(110, 50));
+}
+
+// ── happypaint v0.256.3 and v0.256.5 ──
+
+/// Alpha along the middle of a wet stroke, and the whole stroke's alpha.
+fn wet_line(dab_spacing: Option<f64>) -> (Vec<f32>, f32) {
+    let wet = WetParams { mix: 0.65, load: 1.0, wetness: 0.75, pigment: false, dab_spacing };
+    let mut p = params(0.7, Some(wet));
+    p.size = 40.0;
+    let mut s = Surface::new();
+    let mut sm = Smudge::new(p, Some([0.0, 0.0, 1.0]), None, Vec::new(), DOC, false, pt(30.0, 50.0));
+    drag(&mut sm, &mut s, 30.0, 170.0, 50.0);
+    let a = |r: Rect| s.read_rect(r).chunks(4).map(|p| p[3]).collect::<Vec<_>>();
+    (a(Rect::new(60, 36, 60, 1)), a(DOC).iter().sum())
+}
+
+#[test]
+fn dense_watercolour_dabs_leave_no_beads_and_paint_as_much() {
+    let ripple = |v: &[f32]| v.iter().cloned().fold(f32::MIN, f32::max) - v.iter().cloned().fold(f32::MAX, f32::min);
+    let ((classic, ca), (dense, da)) = (wet_line(None), wet_line(Some(0.1)));
+    assert!(ripple(&dense) < ripple(&classic) * 0.5, "{} vs {}", ripple(&dense), ripple(&classic));
+    assert!((da / ca - 1.0).abs() < 0.15, "same paint per distance: {da} vs {ca}");
+    for id in ["watercolor", "wet-wash", "watercolor-wet"] {
+        assert_eq!(onepaint_brush::preset(id).unwrap().wet().unwrap().dab_spacing, Some(0.1), "{id}");
+    }
+    assert_eq!(onepaint_brush::preset("gouache").and_then(|b| b.wet()).and_then(|w| w.dab_spacing), None);
+}
+
+#[test]
+fn a_wet_brush_without_body_levels_the_relief_it_covers() {
+    let levels = |mix: f64, impasto: f64| {
+        let wet = WetParams { mix, load: 1.0, wetness: 0.5, pigment: false, dab_spacing: None };
+        let p = SmudgeParams { impasto, ..params(1.0, Some(wet)) };
+        let mut sm = Smudge::new(p, Some([1.0, 0.0, 0.0]), None, Vec::new(), DOC, false, pt(30.0, 50.0));
+        drag(&mut sm, &mut Surface::new(), 30.0, 60.0, 50.0);
+        let flatten = sm.blend_flatten();
+        let (build, level) = sm.take_height();
+        (build.len(), level.first().map(|d| d.amount), flatten)
+    };
+    assert_eq!(levels(0.0, 0.0), (0, Some(1.0), 1.0), "opaque paint levels it fully");
+    let (_, glaze, _) = levels(0.75, 0.0);
+    assert!((glaze.unwrap() - 0.25).abs() < 1e-9, "a glaze keeps most of it");
+    let (built, level, _) = levels(0.0, 0.5);
+    assert!(built > 0 && level.is_none(), "body paint builds instead");
 }

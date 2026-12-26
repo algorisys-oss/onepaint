@@ -5,6 +5,45 @@
 
 use std::sync::OnceLock;
 
+pub mod spectral;
+
+/// How a drawing mixes pigment (happypaint `pigmentModel`). Drawings saved
+/// before v0.257.0 carry no field and stay Classic, bit for bit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PigmentModel {
+    /// The 9-band basis of this file (model 1).
+    #[default]
+    Classic,
+    /// [`spectral`] (model 2): what new drawings use.
+    Spectral,
+}
+
+impl PigmentModel {
+    /// What new drawings are made with.
+    pub const CURRENT: Self = Self::Spectral;
+
+    /// A file's `pigmentModel`; anything but 2 is Classic.
+    pub fn from_number(v: Option<u64>) -> Self {
+        if v == Some(2) { Self::Spectral } else { Self::Classic }
+    }
+
+    pub fn number(self) -> u32 {
+        match self {
+            Self::Classic => 1,
+            Self::Spectral => 2,
+        }
+    }
+
+    /// Subtractive mix of two straight sRGB colours; `t` is `b`'s weight.
+    pub fn mix(self, a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+        match self {
+            Self::Classic => pigment_mix(a, b, t),
+            Self::Spectral => spectral::mix64(a.map(f64::from), b.map(f64::from), f64::from(t)).map(|v| v as f32),
+        }
+    }
+}
+
 const BINS: usize = 9;
 const CENTERS: [f64; 3] = [8.2, 3.4, 2.0];
 const SIGMA: [f64; 3] = [1.0, 0.9, 1.7];
@@ -93,7 +132,7 @@ fn scattering(s: &[f64; BINS]) -> f64 {
     (min * min).max(SCATTER_MIN)
 }
 
-/// Subtractive mix of two straight sRGB colours; `t` is `b`'s weight.
+/// Classic mix of two straight sRGB colours; `t` is `b`'s weight.
 pub fn pigment_mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     let (a, b, t) = (a.map(f64::from), b.map(f64::from), t as f64);
     let o = mix64(a, b, t);

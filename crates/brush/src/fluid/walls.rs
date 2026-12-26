@@ -6,7 +6,6 @@
 use super::dab::WATER_MAX;
 use super::wash::WashField;
 use super::{FluidSim, next_generation, same_color, smoothstep};
-use onepaint_color::pigment::pigment_mix;
 use onepaint_raster::Rect;
 
 /// Px either side of a wall boundary that take the careful path.
@@ -137,7 +136,7 @@ impl FluidSim {
                     let uc = [un[0] / un[3], un[1] / un[3], un[2] / un[3]].map(|v| sp.to_work(v));
                     let m = (un[3] / (un[3] + p * 2.0)).clamp(0.0, 0.9);
                     if !same_color(uc, bw) {
-                        brush = pigment_mix(bw, uc, m).map(|v| sp.from_work(v));
+                        brush = self.pigment.mix(bw, uc, m).map(|v| sp.from_work(v));
                     }
                 }
                 (x0, y0, x1, y1) = (x0.min(lx), y0.min(ly), x1.max(lx + 1), y1.max(ly + 1));

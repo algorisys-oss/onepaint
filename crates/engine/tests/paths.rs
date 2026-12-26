@@ -377,3 +377,44 @@ fn outline_view_leaves_path_layers_out_of_the_screen_only() {
     s.set_outline_view(false);
     assert!(blue(&shown(&s))[2] > 0.99 && blue(&shown(&s))[0] < 0.01);
 }
+
+// ── Merge Down (happypaint v0.255.2) ──
+
+fn two_vector_layers() -> Session {
+    let mut s = Session::new(120, 100, Some(Rgba::WHITE));
+    s.execute(Command::CreatePathLayer { spec: Box::new(square(10.0, 10.0, 40.0, 40.0, false, true)) }).unwrap();
+    s.execute(Command::CreatePathLayer { spec: Box::new(square(60.0, 60.0, 90.0, 90.0, false, true)) }).unwrap();
+    s
+}
+
+#[test]
+fn merging_two_vector_layers_keeps_every_shape() {
+    let mut s = two_vector_layers();
+    let (before, up) = (s.flatten(), s.active().to_string());
+    assert_eq!(s.merge_note(&up), Some("Merged: the shapes stay editable"));
+    s.execute(Command::MergeDown { id: up }).unwrap();
+    let id = s.active().to_string();
+    assert_eq!(s.paths(&id).len(), 2);
+    assert_eq!(s.flatten(), before, "the page looks the same");
+    // Editing one shape keeps the other (it used to vanish).
+    let spec = s.paths(&id)[0].clone();
+    s.execute(Command::UpdatePathObject { id: id.clone(), index: 0, spec: Some(Box::new(spec)) }).unwrap();
+    assert!(px(&s, &id, 75, 75)[2] > 0.9);
+    s.execute(Command::Undo).unwrap();
+    s.execute(Command::Undo).unwrap();
+    assert_eq!(s.flatten(), before);
+    assert_eq!(s.paths(s.active()).len(), 1);
+}
+
+#[test]
+fn any_other_merge_onto_a_vector_layer_makes_pixels() {
+    let mut s = two_vector_layers();
+    let up = s.active().to_string();
+    let half = LayerProps { opacity: Some(0.5), ..Default::default() };
+    s.execute(Command::SetLayerProps { id: up.clone(), props: half }).unwrap();
+    assert_eq!(s.merge_note(&up), Some("Vector layer rasterized on merge"));
+    s.execute(Command::MergeDown { id: up }).unwrap();
+    let id = s.active().to_string();
+    assert!(!s.is_path_layer(&id), "no shapes left to redraw it without the merged art");
+    assert!(px(&s, &id, 75, 75)[3] > 0.4 && px(&s, &id, 20, 20)[3] > 0.9);
+}

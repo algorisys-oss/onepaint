@@ -643,7 +643,7 @@ pub fn run(app: &mut App, picked: Picked, ctx: &Context) {
         Cmd::Delete => exec(app, Command::DeleteLayer { id: active }),
         Cmd::Group => exec(app, Command::GroupLayer { id: active }),
         Cmd::Ungroup => exec(app, Command::Ungroup { id: active }),
-        Cmd::MergeDown => exec(app, Command::MergeDown { id: active }),
+        Cmd::MergeDown => merge_down(app, active, now),
         Cmd::Clip => layer_props(app, |l, p| p.clipped = Some(!l.clipped)),
         Cmd::AlphaLock => layer_props(app, |l, p| p.alpha_lock = Some(!l.alpha_lock)),
         Cmd::Lock => layer_props(app, |l, p| p.locked = Some(!l.locked)),
@@ -696,4 +696,18 @@ pub fn toggle_smart_guides(app: &mut App, now: f64) {
     app.settings.smart_guides = !app.settings.smart_guides;
     app.settings.save();
     app.notify(if app.settings.smart_guides { "Smart guides on — shapes snap to each other" } else { "Smart guides off" }, now);
+}
+
+/// Merge a layer down, and say when text, shapes or an adjustment became
+/// pixels, or the shapes were kept (happypaint v0.255.2).
+pub fn merge_down(app: &mut App, id: String, now: f64) {
+    let note = app.session.merge_note(&id);
+    match app.session.execute(Command::MergeDown { id }) {
+        Ok(_) => {
+            if let Some(n) = note {
+                app.notify(n, now);
+            }
+        }
+        Err(e) => app.notify(e.to_string(), now),
+    }
 }

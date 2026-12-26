@@ -17,8 +17,8 @@ struct Params {
     gamma: f32,           // 1: colours are sRGB values (8-bit documents, spec 50)
     wall_on: u32,         // 1: the session has a wash (spec 58 C)
     wall_base: u32,       // where the walls start in `live_blocks`
+    spectral: u32,        // 1: mix with the spectral pigment model
     _p1: u32,
-    _p2: u32,
 }
 
 fn to_work3(c: vec3<f32>) -> vec3<f32> {
@@ -62,6 +62,7 @@ fn is_active(x: u32, y: u32) -> bool {
 struct Km {
     b: array<vec4<f32>, 9>,
     t: array<vec4<f32>, 9>,
+    s: array<vec4<f32>, 48>,
 }
 @group(0) @binding(8) var<uniform> km: Km;
 
@@ -291,7 +292,12 @@ fn update(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (mass <= 0.0005) {
                 c = nc;
             } else if (inc > 0.0 && !same_color(nc, c)) {
-                c = pigment_mix(c, nc, clamp(inc / (mass + inc), 0.0, 1.0));
+                let share = clamp(inc / (mass + inc), 0.0, 1.0);
+                if (p.spectral != 0u) {
+                    c = spectral_mix(c, nc, share);
+                } else {
+                    c = pigment_mix(c, nc, share);
+                }
             }
             mass += inc;
         }

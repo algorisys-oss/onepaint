@@ -62,6 +62,7 @@ struct Op {
 struct Km {
     b: array<vec4<f32>, 9>,
     t: array<vec4<f32>, 9>,
+    s: array<vec4<f32>, 48>,
 }
 
 @group(0) @binding(0) var<uniform> prm: Params;

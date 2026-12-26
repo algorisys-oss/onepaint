@@ -4,6 +4,7 @@
 //! Normal and add composite in linear; every other mode is computed on
 //! premultiplied sRGB and converted back, exactly as happypaint's shader does.
 
+use onepaint_color::pigment::PigmentModel;
 use onepaint_color::{Px, Space, prem_lin_to_srgb, prem_srgb_to_lin};
 use onepaint_doc::{BlendIf, BlendMode, BlendRange};
 
@@ -140,7 +141,8 @@ pub fn blend_color(m: BlendMode, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
         Color => set_lum(s, lum(b)),
         Luminosity => set_lum(b, lum(s)),
         // Subtractive glaze: Kubelka–Munk 50/50 of backdrop and source (compositor.ts:376).
-        Pigment => onepaint_color::pigment::pigment_mix(b, s, 0.5),
+        Pigment => PigmentModel::Classic.mix(b, s, 0.5),
+        PigmentSpectral => PigmentModel::Spectral.mix(b, s, 0.5),
         // The whole colour with the lower (higher) luminosity.
         DarkerColor => {
             if lum(s) < lum(b) {

@@ -141,3 +141,45 @@ fn partial_panel_clips_plan_and_match_the_tree_compositor() {
         }
     }
 }
+
+/// A panel with its own border (happypaint v0.256.4): a black bar across the
+/// frame line at x = 100, flagged `panelBorder`, below half-covering red art.
+fn bordered(at_top: bool) -> Group {
+    let mut g = panel_group(Pt::new(100.0, 50.0), Pt::new(500.0, 250.0), 0.0, [0.6, 0.0, 0.0, 0.6]);
+    let mut b = Layer::new("Border");
+    fill(&mut b.pixels, Rect::new(96, 50, 8, 200), [0.0, 0.0, 0.0, 1.0]);
+    b.extra.insert(onepaint_panel::PANEL_BORDER_KEY.into(), true.into());
+    b.locked = true;
+    let i = if at_top { 1 } else { 0 };
+    g.children.insert(i, Node::Layer(b));
+    g
+}
+
+#[test]
+fn a_panels_own_border_is_under_the_art_and_outside_the_clip() {
+    for at_top in [false, true] {
+        let d = doc(vec![Node::Group(bordered(at_top))]);
+        assert_eq!(composite_px(&d, 97, 150), [0.0, 0.0, 0.0, 1.0], "the outer half is not cut away");
+        let inner = composite_px(&d, 102, 150);
+        // The worked pixel in happypaint's docs/graphics/01: red over the line.
+        assert!((inner[0] - 0.6).abs() < 1e-3 && (inner[3] - 1.0).abs() < 1e-3, "{inner:?}");
+        assert_eq!(composite_px(&d, 90, 150), [0.0; 4]);
+        assert!((composite_px(&d, 300, 150)[3] - 0.6).abs() < 1e-3, "art alone inside");
+    }
+}
+
+#[test]
+fn a_border_shows_where_the_frame_leaves_nothing() {
+    // The line reaches a tile the frame does not touch.
+    let mut g = panel_group(Pt::new(256.0, 0.0), Pt::new(500.0, 250.0), 0.0, RED);
+    let mut b = Layer::new("Border");
+    fill(&mut b.pixels, Rect::new(250, 0, 12, 250), GREEN);
+    b.extra.insert(onepaint_panel::PANEL_BORDER_KEY.into(), true.into());
+    g.children.insert(0, Node::Layer(b));
+    let mut d = doc(vec![Node::Group(g)]);
+    assert_eq!(composite_px(&d, 252, 100), GREEN);
+    if let Node::Group(g) = &mut d.root[0] {
+        g.children[0].set_visible(false);
+    }
+    assert_eq!(composite_px(&d, 252, 100), [0.0; 4], "a hidden border draws nothing");
+}

@@ -62,7 +62,9 @@ struct Params {
     wall_on: u32,
     /// Where the walls start in the active-blocks buffer.
     wall_base: u32,
-    _pad: [u32; 2],
+    /// 1 to mix with the spectral pigment model.
+    spectral: u32,
+    _pad: u32,
 }
 
 /// Buffers for one allocation size.
@@ -90,6 +92,20 @@ pub struct WetGpu {
     blank_paper: wgpu::Buffer,
     /// The state generation the buffers hold, and which ping-pong half.
     resident: Option<(u64, usize)>,
+}
+
+/// The shaders' `Km` uniform: the classic model's basis and pseudo-inverse,
+/// then the spectral model's base paints and matching functions per band.
+pub(crate) fn km_uniform() -> Vec<f32> {
+    use onepaint_color::pigment::{basis_matrices, spectral};
+    let (b, t) = basis_matrices();
+    let mut km: Vec<f32> = b.iter().flat_map(|r| [r[0] as f32, r[1] as f32, r[2] as f32, 0.0]).collect();
+    km.extend((0..9).flat_map(|k| [t[0][k] as f32, t[1][k] as f32, t[2][k] as f32, 0.0]));
+    let (p, c) = (&spectral::BASE, &spectral::CMF);
+    km.extend((0..spectral::BANDS).flat_map(|i| {
+        [p[0][i], p[1][i], p[2][i], p[3][i], p[4][i], p[5][i], p[6][i], 0.0, c[0][i], c[1][i], c[2][i], 0.0].map(|v| v as f32)
+    }));
+    km
 }
 
 fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -142,9 +158,7 @@ impl WetGpu {
                 cache: None,
             })
         };
-        let (b, t) = onepaint_color::pigment::basis_matrices();
-        let mut km: Vec<f32> = b.iter().flat_map(|r| [r[0] as f32, r[1] as f32, r[2] as f32, 0.0]).collect();
-        km.extend((0..9).flat_map(|k| [t[0][k] as f32, t[1][k] as f32, t[2][k] as f32, 0.0]));
+        let km = km_uniform();
         let init = |label: &str, contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
         };
@@ -224,7 +238,8 @@ impl StepBackend for WetGpu {
             gamma: if job.space == onepaint_color::Space::Gamma { 1.0 } else { 0.0 },
             wall_on: u32::from(job.walls.is_some()),
             wall_base: 0,
-            _pad: [0; 2],
+            spectral: u32::from(job.pigment == onepaint_color::pigment::PigmentModel::Spectral),
+            _pad: 0,
         };
         let active = active_blocks(&job, BLOCK);
         // The wash walls ride behind the blocks (one buffer: the stage's

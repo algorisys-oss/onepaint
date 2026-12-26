@@ -228,7 +228,7 @@ exe is not code-signed.
 
 AGPL-3.0, matching happypaint. Code adapted from
 [photocraft](https://github.com/storytold/photocraft) (MIT/Apache-2.0) is
-marked in each file's header.
+marked in each file's header; see `THIRD_PARTY_NOTICES.md` for the notices.
 
 Bundled assets:
 

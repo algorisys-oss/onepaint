@@ -10,6 +10,7 @@ pub mod edit;
 pub mod gradient;
 pub mod image_trace;
 pub mod join;
+pub mod merge;
 pub mod offset;
 pub mod pathfinder;
 pub mod pencil;

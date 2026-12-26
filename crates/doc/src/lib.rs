@@ -16,6 +16,8 @@ pub use look::{BlendIf, BlendRange, ChannelRanges, FULL_RANGE, mask_k};
 pub use paper::{PAPER_PRESETS, Paper, PaperPreset, paper_preset_id, pickable_papers};
 pub use vector_mask::{FillRule, VectorKnot, VectorMask, VectorOp, VectorPath};
 
+use onepaint_color::pigment::PigmentModel;
+
 pub type NodeId = String;
 pub type Extra = serde_json::Map<String, serde_json::Value>;
 
@@ -63,12 +65,20 @@ pub enum BlendMode {
     /// Groups only: the children composite straight onto what is below.
     /// Anywhere else it reads as Normal.
     PassThrough,
+    /// Pigment in a drawing that mixes with the spectral model. Only the
+    /// compositors see it ([`BlendMode::for_pigment`]): no layer or brush
+    /// holds it, and it isn't in [`BlendMode::ALL`].
+    #[serde(skip)]
+    PigmentSpectral,
 }
 
 /// A blend mode a file names that onepaint doesn't know is kept under this
 /// key in the node's `extra`, so the file saves it back; it composites as
 /// Normal meanwhile. Setting a mode clears it.
 pub const RAW_BLEND_KEY: &str = "blendMode";
+
+/// The document's `extra` key for its pigment model.
+const PIGMENT_MODEL_KEY: &str = "pigmentModel";
 
 impl BlendMode {
     /// Every mode, in code order.
@@ -172,6 +182,12 @@ impl BlendMode {
         if self == BlendMode::PassThrough { BlendMode::Normal } else { self }
     }
 
+    /// The mode as a drawing that mixes with `model` blends it.
+    #[inline]
+    pub fn for_pigment(self, model: PigmentModel) -> Self {
+        if self == BlendMode::Pigment && model == PigmentModel::Spectral { BlendMode::PigmentSpectral } else { self }
+    }
+
     pub fn as_str(self) -> &'static str {
         use BlendMode::*;
         match self {
@@ -194,7 +210,7 @@ impl BlendMode {
             Saturation => "saturation",
             Color => "color",
             Luminosity => "luminosity",
-            Pigment => "pigment",
+            Pigment | PigmentSpectral => "pigment",
             VividLight => "vivid-light",
             LinearLight => "linear-light",
             PinLight => "pin-light",
@@ -230,7 +246,7 @@ impl BlendMode {
             Saturation => "Saturation",
             Color => "Color",
             Luminosity => "Luminosity",
-            Pigment => "Pigment Glaze",
+            Pigment | PigmentSpectral => "Pigment Glaze",
             VividLight => "Vivid Light",
             LinearLight => "Linear Light",
             PinLight => "Pin Light",
@@ -551,7 +567,8 @@ impl Document {
         }
     }
 
-    /// A copy of everything but the layer tree (which is left empty).
+    /// A copy of the document's settings, its pigment model included, with an
+    /// empty layer tree and no other `extra` keys.
     pub fn clone_shallow(&self) -> Self {
         Self {
             id: self.id.clone(),
@@ -564,9 +581,24 @@ impl Document {
             created_at: self.created_at,
             updated_at: self.updated_at,
             root: Vec::new(),
-            extra: Extra::new(),
+            extra: self.extra.get_key_value(PIGMENT_MODEL_KEY).map(|(k, v)| (k.clone(), v.clone())).into_iter().collect(),
             source: self.source.clone(),
         }
+    }
+
+    /// How this drawing's wet paint, mixer brushes and Pigment Glaze mix
+    /// (happypaint `pigmentModel`, v0.257.0); drawings without the key keep
+    /// the classic model.
+    pub fn pigment_model(&self) -> PigmentModel {
+        PigmentModel::from_number(self.extra.get(PIGMENT_MODEL_KEY).and_then(serde_json::Value::as_f64).filter(|v| *v == 2.0).map(|_| 2))
+    }
+
+    /// Classic is stored as no key, as happypaint does.
+    pub fn set_pigment_model(&mut self, model: PigmentModel) {
+        match model {
+            PigmentModel::Classic => self.extra.remove(PIGMENT_MODEL_KEY),
+            PigmentModel::Spectral => self.extra.insert(PIGMENT_MODEL_KEY.into(), model.number().into()),
+        };
     }
 
     /// What the pixel values mean: 8-bit documents hold sRGB values and

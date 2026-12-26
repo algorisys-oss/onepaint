@@ -37,7 +37,7 @@ jobs:
           mkdir -p "dist/$name"
           cp target/release/onepaint "dist/$name/"
           cp README.md "dist/$name/"
-          [ -f LICENSE ] && cp LICENSE "dist/$name/" || true
+          cp LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           echo "ASSET=dist/$name.tar.gz" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v6
@@ -68,7 +68,7 @@ jobs:
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
           Copy-Item target/release/onepaint.exe "dist/$name/"
           Copy-Item README.md "dist/$name/"
-          if (Test-Path LICENSE) { Copy-Item LICENSE "dist/$name/" }
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           "ASSET=dist/$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
       - uses: actions/upload-artifact@v6
@@ -98,7 +98,8 @@ jobs:
           version=$(cargo pkgid -p onepaint | sed 's/.*[#@]//')
           name="onepaint-${version}-macos-universal"
           app="dist/onepaint.app"
-          mkdir -p "$app/Contents/MacOS"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
           lipo -create -output "$app/Contents/MacOS/onepaint" \
             target/aarch64-apple-darwin/release/onepaint \
             target/x86_64-apple-darwin/release/onepaint

@@ -97,6 +97,10 @@ pub enum Command {
     SetPaper {
         paper: Option<onepaint_doc::Paper>,
     },
+    /// How the drawing mixes pigment (Document properties ▸ Pigment mixing).
+    SetPigmentModel {
+        model: onepaint_color::pigment::PigmentModel,
+    },
     /// Canvas tilt for wet paint (direction × strength, each -1..1).
     SetWetTilt {
         x: f32,

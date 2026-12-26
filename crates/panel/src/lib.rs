@@ -2,14 +2,16 @@
 //!
 //! A panel is a layer group carrying a [`PanelSpec`] in its `extra["panel"]`.
 //! The group's composite is clipped to the frame inset by half the gutter, and
-//! the frame's border ink lives in one path layer above the panels. Only the
-//! recipe is stored; the mask is derived ([`coverage`]).
+//! the frame's border ink lives in the panel's own locked "Border" path layer,
+//! drawn under the clipped art and outside the clip (happypaint v0.256.4), or
+//! on older pages in one shared layer below the panels. Only the recipe is
+//! stored; the mask is derived ([`coverage`]).
 
 pub mod coverage;
 pub mod geometry;
 
 use geometry::Pt;
-use onepaint_doc::Group;
+use onepaint_doc::{Group, Layer};
 use serde::{Deserialize, Serialize};
 
 /// Every panel field a group carries, in serialization order (panel-meta.ts:50).
@@ -23,6 +25,13 @@ pub const DEFAULT_BORDER_COLOR: &str = "#000000";
 
 /// The name of the top-level path layer holding every panel's border.
 pub const BORDER_LAYER: &str = "Panel borders";
+
+/// The name of a panel's own border layer, inside its group.
+pub const PANEL_BORDER_CHILD: &str = "Border";
+
+/// Marks a panel group's child path layer as that panel's border
+/// (happypaint `panelBorder`).
+pub const PANEL_BORDER_KEY: &str = "panelBorder";
 
 /// The brush borders are stroked with: uniform, no taper (manga-spec.md P1/P6).
 pub const BORDER_BRUSH: &str = "manga-millipen";
@@ -80,6 +89,20 @@ pub fn set_panel(g: &mut Group, spec: Option<PanelSpec>) {
             g.extra.remove("panel");
         }
     }
+}
+
+/// Whether layer `l` is flagged as a panel's own border.
+pub fn is_border(l: &Layer) -> bool {
+    l.extra.get(PANEL_BORDER_KEY).and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// Where a panel group's own border layer sits among its children
+/// (`panelBorderChild`): `None` for a plain group or one without it.
+pub fn border_index(g: &Group) -> Option<usize> {
+    if !g.extra.contains_key("panel") {
+        return None;
+    }
+    g.children.iter().position(|n| n.as_layer().is_some_and(is_border))
 }
 
 /// `#rrggbb` to straight RGB 0..1; anything unreadable is black.

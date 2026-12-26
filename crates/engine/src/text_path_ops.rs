@@ -85,13 +85,14 @@ impl Session {
         let count = specs.len();
         let whole = targets.len() == texts.len();
         let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let mix = crate::path_ops::Mix::of(&self.doc);
         let source = self.doc.layer(id).cloned().ok_or_else(|| EngineError::NoSuchLayer(id.into()))?;
         let name = if whole { source.name.clone() } else { format!("{} outlines", outline_name(&texts[targets[0]])) };
         let mut l = Layer::new(&name);
         if whole {
             (l.visible, l.opacity, l.blend_mode) = (source.visible, source.opacity, source.blend_mode);
         }
-        write_paths_tree(&mut l, &specs, grouped.then_some(tree.as_slice()), w, h, space);
+        write_paths_tree(&mut l, &specs, grouped.then_some(tree.as_slice()), w, h, mix);
         let new_id = l.id.clone();
         let index = *self.doc.path_of(id).and_then(|p| p.last().copied()).as_ref().unwrap_or(&0);
         self.tree_edit(None, |s| {
@@ -121,7 +122,8 @@ impl Session {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let (w, h, space) = (doc.width, doc.height, doc.space());
+        let (w, h) = (doc.width, doc.height);
+        let mix = crate::path_ops::Mix::of(doc);
         let Some(l) = doc.layer_mut(&src.layer).filter(|l| !l.locked) else { return };
         let mut shapes = read_paths(l);
         let Some(shape) = shapes.iter_mut().find(|p| p.id.as_deref() == Some(src.shape.as_str())) else { return };
@@ -129,6 +131,6 @@ impl Session {
             return;
         }
         *shape = onepaint_stroke::bezier::affine(shape, &onepaint_stroke::bezier::Affine { e: dx, f: dy, ..Default::default() });
-        write_paths(l, &shapes, w, h, space);
+        write_paths(l, &shapes, w, h, mix);
     }
 }

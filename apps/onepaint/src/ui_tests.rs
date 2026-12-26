@@ -2855,3 +2855,22 @@ fn transform_again_repeats_an_alt_drag_copy_and_select_same_finds_the_fills() {
     key(&mut h, egui::Key::D, egui::Modifiers::COMMAND);
     assert_eq!(left(&h).len(), 5);
 }
+
+/// Document properties ▸ Pigment mixing (happypaint v0.257.0): new drawings
+/// mix by the spectral model, and any drawing switches between the two.
+#[test]
+fn document_properties_switch_the_pigment_model() {
+    use onepaint_color::pigment::PigmentModel;
+    let mut h = harness();
+    h.run();
+    assert_eq!(h.state().session.doc().pigment_model(), PigmentModel::Spectral, "the first drawing");
+    h.state_mut().new_document(64, 64);
+    assert_eq!(h.state().session.doc().pigment_model(), PigmentModel::Spectral, "a new one");
+    h.state_mut().popover = Some(Popover::Paper);
+    h.run();
+    for (label, model) in [("Classic", PigmentModel::Classic), ("Spectral", PigmentModel::Spectral)] {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(h.state().session.doc().pigment_model(), model);
+    }
+}

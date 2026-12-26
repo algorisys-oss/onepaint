@@ -160,7 +160,7 @@ struct Work<'a> {
 
 /// Whether any blend in the ops is Pigment (the pipeline needs the KM code).
 fn uses_pigment(ops: &[&Op]) -> bool {
-    let pig = |m: BlendMode| m == BlendMode::Pigment;
+    let pig = |m: BlendMode| matches!(m, BlendMode::Pigment | BlendMode::PigmentSpectral);
     let stroke = |s: &Option<StrokeSrc>| s.as_ref().is_some_and(|s| pig(stroke_code(s.mode).1));
     ops.iter().any(|op| match op {
         Op::Layer { content, mode, .. } => pig(*mode) || stroke(&content.stroke) || stroke(&content.mask_stroke),
@@ -476,9 +476,7 @@ impl GpuCompositor {
         };
         let simple = pipeline(false, false);
         let pipelines = [pipeline(true, false), pipeline(true, true)];
-        let (b, t) = onepaint_color::pigment::basis_matrices();
-        let mut km: Vec<f32> = b.iter().flat_map(|r| [r[0] as f32, r[1] as f32, r[2] as f32, 0.0]).collect();
-        km.extend((0..9).flat_map(|k| [t[0][k] as f32, t[1][k] as f32, t[2][k] as f32, 0.0]));
+        let km = crate::wet::km_uniform();
         let km = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("compose km"),
             contents: bytemuck::cast_slice(&km),

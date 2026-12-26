@@ -416,7 +416,28 @@ fn move_slop(pen: bool) -> f32 {
 }
 
 /// QuickShape fires after the pen has been this still (happypaint `HOLD_MS`).
-const QUICK_SHAPE_HOLD_MS: f64 = 600.0;
+/// The smallest brush ring drawn (screen px): a 1–2 px ring under a pen tip
+/// is invisible.
+const CURSOR_MIN_D: f64 = 6.0;
+/// How much one stroke moves the usual pen pressure; the rest is the past.
+const USUAL_PRESSURE_WEIGHT: f64 = 0.25;
+
+/// QuickShape settings, copied from the app settings each frame (happypaint
+/// v0.258.1).
+#[derive(Clone, Copy, Debug)]
+pub struct QuickShapePrefs {
+    pub on: bool,
+    /// How long the pen stays still before the stroke snaps.
+    pub hold_ms: f64,
+    /// Also for a mouse or trackpad, whose drags pause to reposition.
+    pub mouse: bool,
+}
+
+impl Default for QuickShapePrefs {
+    fn default() -> Self {
+        Self { on: true, hold_ms: crate::settings::DEFAULT_QUICKSHAPE_HOLD_MS, mouse: true }
+    }
+}
 
 /// Raw points of the brush stroke in progress, for quick-shape.
 #[derive(Default)]
@@ -477,6 +498,8 @@ pub struct Canvas {
     /// The pressure this artist's pen strokes usually run at: the median of
     /// the last pen stroke's samples, after the pen curve (happypaint
     /// v0.241.12). The hover ring is sized at it, not at full pressure.
+    pub quick_shape: QuickShapePrefs,
+    /// The pen's usual pressure, averaged over recent strokes.
     typical_pen_pressure: f64,
     stroke_pen_pressures: Vec<f64>,
     /// A pen stroke's end held back across a tip dip (`tablet::translate`).
@@ -517,6 +540,8 @@ pub struct Canvas {
     view_modes: onepaint_color::cmyk::ViewModes,
     press: Option<std::sync::Arc<onepaint_color::cmyk::Press>>,
     pub text_edit: Option<TextEdit>,
+    /// The text object last edited: what Delete removes with the Text tool.
+    pub last_text: Option<(String, usize)>,
     /// Style for new text objects (happypaint's text-store style).
     pub text_style: onepaint_text::TextSpec,
     /// Freehand stroke snapping (H/V, grid, guides, soft perspective).
@@ -581,6 +606,7 @@ impl Canvas {
             pen_down: false,
             pen_at: Pos2::ZERO,
             pen_hover: false,
+            quick_shape: QuickShapePrefs::default(),
             typical_pen_pressure: 0.5,
             stroke_pen_pressures: Vec::new(),
             dip: Default::default(),
@@ -605,6 +631,7 @@ impl Canvas {
             press: None,
             cursor: Default::default(),
             text_edit: None,
+            last_text: None,
             text_style: onepaint_text::TextSpec::default(),
             snapper: None,
             persp_editing: false,
@@ -1119,8 +1146,9 @@ impl Canvas {
                     (sp.x, sp.y) = (o[0], o[1]);
                 }
                 session.stroke_begin(sp);
-                let enabled = matches!(tool, Tool::Brush | Tool::Eraser);
-                let mut idle = onepaint_input::idle_hold::IdleHold::new(QUICK_SHAPE_HOLD_MS);
+                let q = self.quick_shape;
+                let enabled = matches!(tool, Tool::Brush | Tool::Eraser) && q.on && (q.mouse || kind == PointerKind::Pen);
+                let mut idle = onepaint_input::idle_hold::IdleHold::new(q.hold_ms);
                 idle.arm(time_ms);
                 let mut profile = PressureProfile::new();
                 profile.add(sp.x, sp.y, sp.pressure);
@@ -2544,14 +2572,14 @@ impl Canvas {
         if matches!(session.tool(), Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Liquify) {
             let tool = session.tool();
             let eb = session.preferences().stroke_brush(session.current_brush());
-            // A hovering pen: the dab at its usual pressure, by the dab
-            // loop's own size paths; a mouse has no pressure to go by, so
-            // full size (happypaint v0.241.12).
-            let size = if self.pen_hover && !matches!(tool, Tool::Smudge | Tool::Mixer) {
-                onepaint_brush::dab_diameter_at(&eb, self.typical_pen_pressure)
-            } else {
-                eb.size
-            };
+            // The ring is the brush's full size. A hovering pen adds a faint
+            // inner ring at its usual pressure, by the dab loop's own size
+            // paths, when that is clearly smaller (happypaint v0.258.3).
+            let min = CURSOR_MIN_D / self.view.scale;
+            let size = eb.size.max(min);
+            let usual = (self.pen_hover && !matches!(tool, Tool::Smudge | Tool::Mixer))
+                .then(|| onepaint_brush::dab_diameter_at(&eb, self.typical_pen_pressure))
+                .filter(|u| *u < size * 0.85 && *u >= min);
             let b = session.current_brush();
             let tip_cursor = !matches!(tool, Tool::Smudge | Tool::Mixer | Tool::Liquify);
             let traced = (tip_cursor && self.cursor.tip_shape).then(|| onepaint_brush::tip_outline::tip_outline(&b.tip_id)).flatten();
@@ -2562,25 +2590,36 @@ impl Canvas {
                 // The shape the brush stamps, in the dab's own frame (tip angle and roundness).
                 let loops = traced.map(|t| (*t).clone()).unwrap_or_else(|| vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]]);
                 let k = b.tip_roundness.unwrap_or(1.0).clamp(0.05, 1.0);
-                let r = size / 2.0 * k.sqrt();
-                let (ax, ay) = (r / k.sqrt(), r * k.sqrt());
+                let (ax, ay) = (size / 2.0, size / 2.0 * k);
                 let rot = -b.tip_angle_deg.unwrap_or(0.0).to_radians();
                 let (c, sn) = (rot.cos(), rot.sin());
                 let at = self.doc_pt(pos2(hp.x - rect.left(), hp.y - rect.top()));
-                let screen: Vec<Vec<Pos2>> = loops
-                    .iter()
-                    .map(|l| {
-                        l.iter()
-                            .map(|p| {
-                                let (lx, ly) = ((p[0] * 2.0 - 1.0) * ax, (p[1] * 2.0 - 1.0) * ay);
-                                self.to_screen(rect, [at[0] + lx * c - ly * sn, at[1] + lx * sn + ly * c])
-                            })
-                            .collect()
-                    })
-                    .collect();
-                self.shape_cursor(ui, hp, &screen, session);
+                let outline = |f: f64| -> Vec<Vec<Pos2>> {
+                    loops
+                        .iter()
+                        .map(|l| {
+                            l.iter()
+                                .map(|p| {
+                                    let (lx, ly) = ((p[0] * 2.0 - 1.0) * ax * f, (p[1] * 2.0 - 1.0) * ay * f);
+                                    self.to_screen(rect, [at[0] + lx * c - ly * sn, at[1] + lx * sn + ly * c])
+                                })
+                                .collect()
+                        })
+                        .collect()
+                };
+                self.shape_cursor(ui, hp, &outline(1.0), session);
+                if let Some(u) = usual {
+                    self.usual_ring(ui, &outline(u / size));
+                }
             } else {
                 self.brush_cursor(ui, hp, (size / 2.0 * self.view.scale) as f32, session);
+                if let Some(u) =
+                    usual.filter(|_| matches!(self.cursor.style, crate::settings::CursorStyle::Ring | crate::settings::CursorStyle::Both))
+                {
+                    let r = (u / 2.0 * self.view.scale) as f32;
+                    let ring = (0..48).map(|i| hp + r * egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 48.0)).collect();
+                    self.usual_ring(ui, &[ring]);
+                }
             }
         }
         if self.size_flash > 0.0 {
@@ -2592,20 +2631,40 @@ impl Canvas {
         }
     }
 
-    /// A stroke ended: its pen pressures (four or more) set the typical
-    /// pressure the hover ring is drawn at.
+    /// A stroke ended: its median pen pressure (of four or more) moves the
+    /// usual pressure the inner hover ring is drawn at. Averaged, so one
+    /// light or hard stroke doesn't jump it (happypaint v0.258.3).
     fn settle_pen_pressure(&mut self) {
         let mut ps = std::mem::take(&mut self.stroke_pen_pressures);
         if ps.len() < 4 {
             return;
         }
         ps.sort_by(f64::total_cmp);
-        self.typical_pen_pressure = ps[ps.len() / 2].clamp(0.05, 1.0);
+        let median = ps[ps.len() / 2].clamp(0.05, 1.0);
+        self.typical_pen_pressure += (median - self.typical_pen_pressure) * USUAL_PRESSURE_WEIGHT;
     }
 
     fn angle_to(&self, p: Pos2) -> f64 {
         let c = [self.view.view_size[0] / 2.0, self.view.view_size[1] / 2.0];
         (p.y as f64 - c[1]).atan2(p.x as f64 - c[0])
+    }
+
+    /// The stroke in progress (or the last one) snapped to a shape.
+    #[cfg(test)]
+    pub fn quick_shape_fired(&self) -> bool {
+        self.hold.fired
+    }
+
+    /// The faint dashed ring inside the brush's: the size the pen's usual
+    /// pressure paints.
+    fn usual_ring(&self, ui: &egui::Ui, loops: &[Vec<Pos2>]) {
+        for l in loops.iter().filter(|l| l.len() >= 3) {
+            let mut pts = l.clone();
+            pts.push(l[0]);
+            let w = self.cursor.thickness;
+            ui.painter().extend(egui::Shape::dashed_line(&pts, Stroke::new(w + 0.5, Color32::from_black_alpha(90)), 3.0, 3.0));
+            ui.painter().extend(egui::Shape::dashed_line(&pts, Stroke::new(w * 0.75, Color32::from_white_alpha(150)), 3.0, 3.0));
+        }
     }
 
     /// The traced tip (or square) cursor; Both adds the crosshair.

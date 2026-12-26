@@ -1311,7 +1311,8 @@ fn layers(app: &mut App, ui: &mut Ui) {
             let _ = app.session.execute(Command::DuplicateLayer { id: active.clone() });
         }
         if !node.is_group() && icons::button(ui, "blend", 28.0, false, "Merge down").clicked() {
-            let _ = app.session.execute(Command::MergeDown { id: active.clone() });
+            let now = ui.input(|i| i.time);
+            crate::menus::merge_down(app, active.clone(), now);
         }
         if !node.is_group() && icons::button(ui, "brush-cleaning", 28.0, false, "Clear layer").clicked() {
             let _ = app.session.execute(Command::ClearLayer { id: active.clone() });
@@ -2382,6 +2383,20 @@ fn paper_dialog(app: &mut App, ui: &mut Ui) {
             let _ = app.session.execute(Command::SetPaper { paper: Some(onepaint_doc::Paper { scale: Some(scale), ..p }) });
         }
     }
+    // Pigment mixing (happypaint v0.257.0): applies to paint mixed from now on.
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        use onepaint_color::pigment::PigmentModel;
+        const MODELS: [PigmentModel; 2] = [PigmentModel::Spectral, PigmentModel::Classic];
+        ui.label(RichText::new("Pigment mixing").font(theme::medium(12.5)).color(t.fg)).on_hover_text(
+            "How wet paint, the mixer brushes and Pigment Glaze mix colours in this drawing. \
+             Spectral mixes like real paint. Classic is the earlier model, which older drawings keep.",
+        );
+        let cur = usize::from(app.session.doc().pigment_model() == PigmentModel::Classic);
+        if let Some(i) = segmented(ui, &["Spectral", "Classic"], cur) {
+            let _ = app.session.execute(Command::SetPigmentModel { model: MODELS[i] });
+        }
+    });
     // Memory (happypaint's Document Properties row, v0.208.1).
     ui.add_space(8.0);
     let d = app.session.doc();
@@ -2581,9 +2596,10 @@ fn mix_section(app: &mut App, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         ui.label(RichText::new("Mixing").color(t.fg_muted));
-        let cur = usize::from(app.settings.mix.space == MixSpace::Rgb);
-        if let Some(i) = segmented(ui, &["Perceptual", "RGB"], cur) {
-            app.settings.mix.space = if i == 1 { MixSpace::Rgb } else { MixSpace::Oklab };
+        const SPACES: [MixSpace; 3] = [MixSpace::Oklab, MixSpace::Rgb, MixSpace::Pigment];
+        let cur = SPACES.iter().position(|s| *s == app.settings.mix.space).unwrap_or(0);
+        if let Some(i) = segmented(ui, &["Perceptual", "RGB", "Pigment"], cur) {
+            app.settings.mix.space = SPACES[i];
             changed = true;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

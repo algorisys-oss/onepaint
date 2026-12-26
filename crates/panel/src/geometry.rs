@@ -266,3 +266,28 @@ pub const LAYOUT_PRESETS: [LayoutPreset; 6] = [
     LayoutPreset { rows: 3, cols: 2, tip: "Six panels" },
     LayoutPreset { rows: 4, cols: 2, tip: "Eight panels" },
 ];
+
+/// Shortest distance between segments ab and cd (0 when they cross).
+fn segment_distance(a: Pt, b: Pt, c: Pt, d: Pt) -> f64 {
+    let cross = |o: Pt, p: Pt, q: Pt| (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+    let opposite = |u: f64, v: f64| (u > 0.0 && v < 0.0) || (u < 0.0 && v > 0.0);
+    if opposite(cross(c, d, a), cross(c, d, b)) && opposite(cross(a, b, c), cross(a, b, d)) {
+        return 0.0;
+    }
+    distance_to_segment(a, c, d).min(distance_to_segment(b, c, d)).min(distance_to_segment(c, a, b)).min(distance_to_segment(d, a, b))
+}
+
+/// True when a closed `ring`, stroked `half_width` either side of its line,
+/// stays wholly outside the polygon `area` (`ringClearsPolygon`, v0.256.4).
+pub fn ring_clears_polygon(ring: &[Pt], area: &[Pt], half_width: f64) -> bool {
+    if ring.len() < 2 || area.len() < 3 {
+        return true;
+    }
+    if ring.iter().any(|p| point_in_polygon(*p, area)) || area.iter().any(|p| point_in_polygon(*p, ring)) {
+        return false;
+    }
+    (0..ring.len()).all(|i| {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        (0..area.len()).all(|j| segment_distance(a, b, area[j], area[(j + 1) % area.len()]) > half_width)
+    })
+}

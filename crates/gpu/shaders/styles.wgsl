@@ -63,7 +63,11 @@ struct Step {
 
 override PIGMENT: bool = false;
 
-// Effects never blend as Pigment; blend.wgsl only needs the name.
+// Effects never blend as Pigment; blend.wgsl only needs the names.
+fn spectral_mix(b: vec3<f32>, s: vec3<f32>, t: f32) -> vec3<f32> {
+    return s;
+}
+
 fn pigment_mix(b: vec3<f32>, s: vec3<f32>, t: f32) -> vec3<f32> {
     return s;
 }

@@ -102,6 +102,21 @@ impl Session {
         self.mark_all_dirty();
     }
 
+    /// Switch how the drawing mixes pigment (`setPigmentModel`): paint mixed
+    /// from now on, live wet paint included, and Pigment Glaze layers. No
+    /// undo step; pixels already painted keep their colours.
+    pub(crate) fn set_pigment_model(&mut self, model: onepaint_color::pigment::PigmentModel) {
+        if model == self.doc.pigment_model() {
+            return;
+        }
+        if let Some(s) = self.wet.as_mut() {
+            s.sim.pigment = model;
+        }
+        self.doc.set_pigment_model(model);
+        self.doc.touch();
+        self.mark_all_dirty();
+    }
+
     /// The wet preview as a live-stroke overlay on its layer (display only).
     pub(crate) fn wet_overlay(&self) -> Option<StrokeOverlay<'_>> {
         let s = self.wet.as_ref()?;
@@ -320,6 +335,7 @@ impl Session {
     fn open_wet_session(&mut self, seed: Rect, bounds: [f64; 4], oil: bool) {
         let mut sim = FluidSim::new(self.doc.bounds(), seed, oil);
         sim.space = self.doc.space();
+        sim.pigment = self.doc.pigment_model();
         sim.set_tilt(self.wet_tilt[0], self.wet_tilt[1]);
         sim.set_paper(self.doc.paper().as_ref(), self.doc.dpi);
         let before = self.doc.layer(&self.active).map(|l| l.pixels.clone()).unwrap_or_default();

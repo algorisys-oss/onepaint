@@ -4,7 +4,7 @@
 use crate::height::{HeightDab, WET_RATE};
 use crate::symmetry::SymTransform;
 use crate::tips::Tip;
-use onepaint_color::{Space, pigment::pigment_mix};
+use onepaint_color::{Space, pigment::PigmentModel};
 use onepaint_raster::{Rect, Surface, TILE};
 use onepaint_selection::Mask;
 use onepaint_stroke::{Sampler, Smoother, StrokePoint};
@@ -26,6 +26,9 @@ pub struct WetParams {
     pub load: f64,
     pub wetness: f64,
     pub pigment: bool,
+    /// Dense dabs (fraction of the size), each carrying its share of a
+    /// classic 0.25 one, so soft discs don't show as beads (v0.256.3).
+    pub dab_spacing: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +58,8 @@ pub struct Smudge {
     prev: StrokePoint,
     budget: f64,
     contam: f64,
+    /// Per-dab amounts relative to a classic 0.25-spacing dab.
+    dab_scale: f64,
     tip_angle: f64,
     transforms: Vec<SymTransform>,
     doc: Rect,
@@ -66,6 +71,7 @@ pub struct Smudge {
     blend_dabs: Vec<HeightDab>,
     /// The document's space: the pigment mix runs on sRGB values (spec 50).
     space: Space,
+    model: PigmentModel,
 }
 
 /// A hasher for the pigment memo's packed keys (SipHash per pixel was most
@@ -113,7 +119,8 @@ impl Smudge {
         alpha_lock: bool,
         first: StrokePoint,
     ) -> Self {
-        let frac = p.spacing.map_or(0.25, |s| s.clamp(0.02, 0.25));
+        let dense = p.wet.and_then(|w| w.dab_spacing).filter(|s| s.is_finite()).map(|s| s.clamp(0.04, 0.25));
+        let frac = dense.or(p.spacing.map(|s| s.clamp(0.02, 0.25))).unwrap_or(0.25);
         let gap = (p.size * frac).max(1.0);
         let mut smoother = Smoother::new(0.3);
         let mut sampler = Sampler::new();
@@ -133,6 +140,7 @@ impl Smudge {
             prev: first,
             budget,
             contam,
+            dab_scale: dense.map_or(1.0, |d| d / 0.25),
             tip_angle: 0.0,
             transforms,
             doc,
@@ -141,6 +149,7 @@ impl Smudge {
             height_dabs: Vec::new(),
             blend_dabs: Vec::new(),
             space: Space::Linear,
+            model: PigmentModel::Classic,
         }
     }
 
@@ -148,6 +157,11 @@ impl Smudge {
     /// pixel colour in that space.
     pub fn set_space(&mut self, space: Space) {
         self.space = space;
+    }
+
+    /// Mix pigment by the document's model.
+    pub fn set_pigment_model(&mut self, model: PigmentModel) {
+        self.model = model;
     }
 
     pub fn reservoir(&self) -> &Reservoir {
@@ -178,7 +192,7 @@ impl Smudge {
                 self.contaminate();
             }
             if let Some(w) = self.p.wet {
-                self.budget -= deposit * (1.0 - w.mix);
+                self.budget -= deposit * (1.0 - w.mix) * self.dab_scale;
             }
             self.prev = s;
         }
@@ -186,24 +200,34 @@ impl Smudge {
     }
 
     /// Impasto builds `impasto · 0.14 · deposit` per dab; a blender levels
-    /// instead, by the dab's strength (PE:3010-3031).
+    /// instead, by the dab's strength (PE:3010-3031). Any other wet brush
+    /// flattens the relief it covers by the share of colour it lays (v0.256.5).
     fn relief_dab(&mut self, at: (f64, f64), radius: f64, deposit: f64, strength: f64) {
         let d = HeightDab { x: at.0, y: at.1, radius, amount: 0.0 };
         if self.p.impasto > 0.0 && self.p.blend <= 0.0 {
             self.height_dabs.push(HeightDab { amount: self.p.impasto * WET_RATE * deposit, ..d });
         } else if self.p.blend > 0.0 {
             self.blend_dabs.push(HeightDab { amount: strength, ..d });
+        } else if let Some(w) = self.p.wet {
+            let amount = self.share((strength * (1.0 - w.mix) * deposit).clamp(0.0, 1.0));
+            self.blend_dabs.push(HeightDab { amount, ..d });
         }
     }
 
-    /// Relief dabs (to stamp) and blender dabs (to smooth) since the last call.
+    /// A dense dab's part of a classic dab's coverage `a`: as many of them as
+    /// overlap one classic dab cover what it did.
+    fn share(&self, a: f64) -> f64 {
+        if self.dab_scale < 0.999 { 1.0 - (1.0 - a).max(0.0).powf(self.dab_scale) } else { a }
+    }
+
+    /// Relief dabs (to stamp) and levelling dabs (to smooth) since the last call.
     pub fn take_height(&mut self) -> (Vec<HeightDab>, Vec<HeightDab>) {
         (std::mem::take(&mut self.height_dabs), std::mem::take(&mut self.blend_dabs))
     }
 
-    /// How much of the relief a blender dab takes off at full coverage.
+    /// How much of the relief a levelling dab takes off at full coverage.
     pub fn blend_flatten(&self) -> f64 {
-        self.p.blend * crate::height::BLEND_FLATTEN
+        if self.p.blend > 0.0 { self.p.blend * crate::height::BLEND_FLATTEN } else { 1.0 }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -255,6 +279,7 @@ impl Smudge {
         // Pigment mixes for 8-bit keys of (pickup, reservoir, weight).
         let mut memo: HashMap<u64, [f32; 3], std::hash::BuildHasherDefault<KeyHash>> = HashMap::default();
         let pigment = self.p.wet.is_some_and(|w| w.pigment);
+        let (model, dense) = (self.model, self.dab_scale as f32);
         let mut row = Vec::new();
         for (tx, ty) in bounds.tiles() {
             let Some(ix) = bounds.intersect(&Rect::from_tile(tx, ty)) else { continue };
@@ -306,14 +331,17 @@ impl Smudge {
                         let w = if pigment {
                             let q = |v: f32| u64::from((v.clamp(0.0, 1.0) * 255.0).round() as u8);
                             let key = pc_w.iter().chain(&rc_w).chain(&[res_w]).fold(0u64, |k, v| (k << 8) | q(*v));
-                            *memo.entry(key).or_insert_with(|| pigment_mix(pc_w, rc_w, res_w))
+                            *memo.entry(key).or_insert_with(|| model.mix(pc_w, rc_w, res_w))
                         } else {
                             mix3(pc_w, rc_w, res_w)
                         };
                         w.map(|v| sp.from_work(v))
                     };
                     let al = p[3] * wet as f32 + (1.0 - p[3] * wet as f32) * res_w;
-                    let k = al * cov;
+                    let mut k = al * cov;
+                    if dense < 0.999 {
+                        k = 1.0 - (1.0 - k).max(0.0).powf(dense);
+                    }
                     let src = [col[0] * k, col[1] * k, col[2] * k, k];
                     let at = (x - x0) as usize * 4;
                     let dst = [row[at], row[at + 1], row[at + 2], row[at + 3]];
@@ -345,11 +373,11 @@ impl Smudge {
                 }
             }
         }
-        let rate = self.contam.min(1.0) as f32;
-        let (sp, pigment) = (self.space, self.p.wet.is_some_and(|w| w.pigment));
+        let rate = self.share(self.contam.min(1.0)) as f32;
+        let (sp, model, pigment) = (self.space, self.model, self.p.wet.is_some_and(|w| w.pigment));
         let mixer = move |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
             let (a, b) = (a.map(|v| sp.to_work(v)), b.map(|v| sp.to_work(v)));
-            let m = if pigment && t > 0.0 { pigment_mix(a, b, t) } else { mix3(a, b, t) };
+            let m = if pigment && t > 0.0 { model.mix(a, b, t) } else { mix3(a, b, t) };
             m.map(|v| sp.from_work(v))
         };
         self.reservoir.contaminate(pa, rate, &mixer);

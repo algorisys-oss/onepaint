@@ -127,6 +127,10 @@ fn nodes(r: &mut Rng, id: &mut u32, depth: u32, w: u32, h: u32, pigment: bool) -
 pub fn random_doc(seed: u64, w: u32, h: u32, pigment: bool) -> Document {
     let mut r = Rng::new(seed);
     let mut d = Document::new(w, h, None);
+    // Every other seed mixes pigment by the spectral model.
+    if pigment && seed.is_multiple_of(2) {
+        d.set_pigment_model(onepaint_color::pigment::PigmentModel::Spectral);
+    }
     let mut id = 0;
     d.root = nodes(&mut r, &mut id, 0, w, h, pigment);
     // Their own stream, so the rest of the document is as it was.

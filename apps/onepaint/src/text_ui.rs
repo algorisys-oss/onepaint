@@ -49,12 +49,41 @@ pub fn apply(app: &mut App) {
 }
 
 pub fn finish(app: &mut App) {
-    if let Some(te) = app.canvas.text_edit.take()
-        && te.spec.text.trim().is_empty()
-        && let Some((id, i)) = te.target
-    {
-        let _ = app.session.execute(Command::DeleteText { id, index: i });
+    let Some(te) = app.canvas.text_edit.take() else { return };
+    let empty = te.spec.text.trim().is_empty();
+    match te.target {
+        Some((id, i)) if empty => delete_text(app, &id, i),
+        target => app.canvas.last_text = target.filter(|_| !empty),
     }
+}
+
+/// Remove one text object; its layer goes with the last one (happypaint
+/// v0.255.2). One undo brings it back.
+fn delete_text(app: &mut App, id: &str, index: usize) {
+    app.canvas.last_text = None;
+    let last = app.session.texts(id).len() == 1;
+    // The only layer of a drawing can't go: then just the text does.
+    if !last || app.session.execute(Command::DeleteLayer { id: id.to_string() }).is_err() {
+        let _ = app.session.execute(Command::DeleteText { id: id.to_string(), index });
+    }
+}
+
+/// Delete or Backspace with the Text tool, outside the editor: the text
+/// last edited goes. False when the active layer isn't a text layer, so the
+/// key keeps its usual meaning.
+pub fn delete_selected(app: &mut App, now: f64) -> bool {
+    let active = app.session.active().to_string();
+    if app.session.tool() != Tool::Text || app.session.texts(&active).is_empty() {
+        return false;
+    }
+    let picked = app.canvas.last_text.clone().filter(|(id, i)| *id == active && *i < app.session.texts(id).len());
+    let locked = app.session.doc().layer(&active).is_some_and(|l| l.locked);
+    match picked {
+        _ if locked => app.notify("Layer is locked", now),
+        Some((id, i)) => delete_text(app, &id, i),
+        None => app.notify("Click a text to select it, then delete it", now),
+    }
+    true
 }
 
 /// A toolbar command on the selection, or on the whole object when nothing is selected.
@@ -173,10 +202,12 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
 /// Act on what the editor did.
 fn settle(app: &mut App, (changed, done, action): Outcome, now: f64) {
     if let Some(cmd) = action {
-        if let Command::CreateOutlines { id, indices } = cmd {
-            crate::text_shapes::create_outlines(app, &id, indices, now);
-        } else {
-            let _ = app.session.execute(cmd);
+        match cmd {
+            Command::CreateOutlines { id, indices } => crate::text_shapes::create_outlines(app, &id, indices, now),
+            Command::DeleteText { id, index } => delete_text(app, &id, index),
+            cmd => {
+                let _ = app.session.execute(cmd);
+            }
         }
         app.canvas.text_edit = None;
         return;

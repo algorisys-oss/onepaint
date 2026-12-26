@@ -24,7 +24,7 @@ use onepaint_stroke::bezier::{Affine, PathSpec, affine};
 use rayon::prelude::*;
 
 use crate::Session;
-use crate::path_ops::{read_paths, render_paths};
+use crate::path_ops::{Mix, read_paths, render_paths};
 
 /// Device pixels per document pixel above which sharp layers are redrawn.
 pub const MIN_SCALE: f64 = 1.25;
@@ -203,7 +203,7 @@ impl SharpJob {
 
     pub fn run(self) -> Stage {
         let SharpJob { doc, start, x, y, scale, width, height, pad } = self;
-        let space = doc.space();
+        let (space, mix) = (doc.space(), Mix::of(&doc));
         let p = f64::from(pad) / scale;
         let place = Place { x: x - p, y: y - p, scale, width: width + 2 * pad, height: height + 2 * pad };
         // Below: composited at document resolution, enlarged.
@@ -230,10 +230,10 @@ impl SharpJob {
         let mut bl = Layer::new("backdrop");
         bl.pixels = backdrop;
         let mut root = vec![Node::Layer(bl)];
-        root.extend(doc.root[start..].iter().map(|n| place.node(n, space)));
+        root.extend(doc.root[start..].iter().map(|n| place.node(n, mix)));
         let paper = doc.paper();
         let dpi = doc.dpi;
-        let stage = Document { width: place.width, height: place.height, root, extra: Default::default(), ..doc };
+        let stage = Document { width: place.width, height: place.height, root, extra: doc.clone_shallow().extra, ..doc };
         let padded = onepaint_compose::flatten(&stage, None);
         let mut pixels = crop(&padded, place.width, pad, width, height);
         if let Some(paper) = paper
@@ -301,19 +301,19 @@ impl Place {
         Affine { a: self.scale, b: 0.0, c: 0.0, d: self.scale, e: -self.x * self.scale, f: -self.y * self.scale }
     }
 
-    fn node(&self, n: &Node, space: onepaint_color::Space) -> Node {
+    fn node(&self, n: &Node, mix: Mix) -> Node {
         let scale = |st: Option<LayerStyles>| st.filter(LayerStyles::is_active).map(|s| scaled_styles(&s, self.scale));
         match n {
             Node::Group(g) => {
                 let mut g = g.clone();
-                g.children = g.children.iter().map(|c| self.node(c, space)).collect();
+                g.children = g.children.iter().map(|c| self.node(c, mix)).collect();
                 if let Some(s) = scale(g.styles()) {
                     g.set_styles(Some(s));
                 }
                 Node::Group(g)
             }
             Node::Layer(l) => {
-                let mut l = self.layer(l, space);
+                let mut l = self.layer(l, mix);
                 if let Some(s) = scale(l.styles()) {
                     l.set_styles(Some(s));
                 }
@@ -322,12 +322,12 @@ impl Place {
         }
     }
 
-    fn layer(&self, l: &Layer, space: onepaint_color::Space) -> Layer {
+    fn layer(&self, l: &Layer, mix: Mix) -> Layer {
         let mut out = l.clone();
         if l.adjustment.is_some() || !l.visible {
             out.pixels = Surface::new();
         } else if is_sharp_layer(l) {
-            out.pixels = self.draw(l, space);
+            out.pixels = self.draw(l, mix);
         } else {
             out.pixels = self.enlarge_surface(&l.pixels);
         }
@@ -336,16 +336,16 @@ impl Place {
     }
 
     /// A sharp layer drawn at the stage's scale.
-    fn draw(&self, l: &Layer, space: onepaint_color::Space) -> Surface {
+    fn draw(&self, l: &Layer, mix: Mix) -> Surface {
         let m = self.affine();
         if l.extra.contains_key("texts") {
             let specs: Vec<PathSpec> =
                 crate::text_ops::read_texts(l).iter().flat_map(onepaint_text::outline::outline_specs).map(|s| affine(&s, &m)).collect();
-            return render_paths(&specs, None, self.width, self.height, space);
+            return render_paths(&specs, None, self.width, self.height, mix);
         }
         let specs: Vec<PathSpec> = read_paths(l).iter().map(|s| affine(s, &m)).collect();
         let tree = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
-        render_paths(&specs, tree.as_deref(), self.width, self.height, space)
+        render_paths(&specs, tree.as_deref(), self.width, self.height, mix)
     }
 
     fn enlarge_surface(&self, s: &Surface) -> Surface {

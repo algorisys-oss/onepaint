@@ -24,7 +24,7 @@ pub use dab::{
     ClockState, DabAmounts, Fluid, WetClock, WetTipForm, dab_amounts, dry_brush, dry_grain_threshold, reservoir, wet_dab_rotation,
 };
 
-use onepaint_color::pigment::pigment_mix;
+use onepaint_color::pigment::PigmentModel;
 use onepaint_raster::{Rect, Surface, TILE, Tile};
 
 /// Fixed simulation timestep (ms).
@@ -212,6 +212,8 @@ pub struct FluidSim {
     pub(crate) generation: u64,
     /// The document's space: pigment mixing runs on sRGB values (spec 50).
     pub space: onepaint_color::Space,
+    /// How the document mixes pigment.
+    pub pigment: PigmentModel,
     /// Wash walls per allocation pixel (id in the low byte, the guard band
     /// in bit 8), once the session has a wash (spec 58 C).
     pub(crate) walls: Option<Vec<u16>>,
@@ -246,6 +248,7 @@ impl FluidSim {
             paper: None,
             generation: next_generation(),
             space: onepaint_color::Space::Linear,
+            pigment: PigmentModel::Classic,
             walls: None,
             wall_next: 1,
         }
@@ -492,7 +495,7 @@ impl FluidSim {
             }
             let Some((x0, y0, x1, y1)) = self.quad(d.x, d.y, d.radius) else { continue };
             let (cx, cy) = local(d, self);
-            let sp = self.space;
+            let (sp, model) = (self.space, self.pigment);
             let bw = d.color.map(|v| sp.to_work(v));
             for y in y0..y1 {
                 for x in x0..x1 {
@@ -508,7 +511,7 @@ impl FluidSim {
                         let uc = [un[0] / un[3], un[1] / un[3], un[2] / un[3]].map(|v| sp.to_work(v));
                         let t = (un[3] / (un[3] + cov * 2.0)).clamp(0.0, 0.9);
                         if !same_color(uc, bw) {
-                            brush = pigment_mix(bw, uc, t).map(|v| sp.from_work(v));
+                            brush = model.mix(bw, uc, t).map(|v| sp.from_work(v));
                         }
                     }
                     let c = &mut self.col[i];

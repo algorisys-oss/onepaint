@@ -86,7 +86,10 @@ pub fn spacing_gap(b: &BrushPreset, p: &StrokePoint) -> f64 {
     let cp = curved_pressure(b, p.pressure);
     let state = SensorState { pressure: clamp01(p.pressure), angle: 0.5, random: 0.5, ..Default::default() };
     let r = if size_bindings(b).is_some() { base_radius(b, &state, cp) } else { radius_for(b, cp) };
-    b.spacing * 2.0 * r.max(0.5) * tip_roundness(b).sqrt()
+    // A leaned-over pencil's dab is bigger: space by that size, or the dabs
+    // crowd and the tone builds darker than `flow` says.
+    let shade = b.tilt_shade().map_or(1.0, |s| s.factors(p.tilt_x.hypot(p.tilt_y).min(1.0)).0);
+    b.spacing * 2.0 * r.max(0.5) * shade * tip_roundness(b).sqrt()
 }
 
 /// Opacity linearisation so dense spacing doesn't pile up (`brush-engine.ts:787-800`).
@@ -128,6 +131,10 @@ pub struct StrokeEngine {
     sampler: Sampler,
     prev_pos: Option<(f64, f64)>,
     dir: (f64, f64),
+    /// The stroke has shown a direction (`dir` is a guess until then).
+    dir_known: bool,
+    /// Stamps held back until it does ([`Self::seed_direction`]).
+    held_start: Vec<StrokePoint>,
     cum_dist: f64,
     speed_smooth: f64,
     last_t: Option<f64>,
@@ -208,6 +215,8 @@ impl StrokeEngine {
             sampler: Sampler::new(),
             prev_pos: None,
             dir: (1.0, 0.0),
+            dir_known: false,
+            held_start: Vec::new(),
             cum_dist: 0.0,
             speed_smooth: 0.0,
             last_t: None,
@@ -356,6 +365,12 @@ impl StrokeEngine {
             let stamps = self.sampler.add(fin, &mut |s, _| jittered_gap(&b, s, rng));
             out.extend(self.emit(&stamps));
         }
+        // A tap (the stroke never moved): draw what was held, at angle 0.
+        if !self.held_start.is_empty() {
+            let held = std::mem::take(&mut self.held_start);
+            self.dir_known = true;
+            out.extend(self.emit(&held));
+        }
         // The same tail the live preview last drew, so lifting changes nothing.
         out.extend(self.tail_now());
         self.pending.clear();
@@ -391,16 +406,44 @@ impl StrokeEngine {
         if e > 0.0 { clamp01(cd / e) } else { 1.0 }
     }
 
+    /// A tip turned to follow the stroke can't know its angle at the first
+    /// stamp, and drew it at 0° (happypaint v0.255.6). Take the direction of
+    /// the first stamp that moved; if none has, hold the stamps (`None`).
+    fn seed_direction(&mut self, stamps: &[StrokePoint]) -> Option<Vec<StrokePoint>> {
+        let b = &self.brush;
+        let follows = b.dynamics.as_ref().and_then(|d| d.rotation.as_ref()).is_some_and(|r| r.source == "angle");
+        if self.dir_known || !follows || b.tip_id == "round" || b.airbrush.as_ref().is_some_and(|a| a.rate > 0.0) {
+            return Some(stamps.to_vec());
+        }
+        let mut all = std::mem::take(&mut self.held_start);
+        all.extend_from_slice(stamps);
+        let o = all.first().map(|s| (s.x, s.y))?;
+        let moved = all.iter().map(|s| (s.x - o.0, s.y - o.1)).find(|d| d.0.hypot(d.1) > DIR_MIN_DIST);
+        let Some((dx, dy)) = moved else {
+            self.held_start = all;
+            return None;
+        };
+        let d = dx.hypot(dy);
+        self.dir = (dx / d, dy / d);
+        self.dir_known = true;
+        Some(all)
+    }
+
     fn emit(&mut self, stamps: &[StrokePoint]) -> Vec<Dab> {
+        let Some(stamps) = self.seed_direction(stamps) else { return Vec::new() };
+        let shade = self.brush.tilt_shade();
         let b = &self.brush;
         let mut made = Vec::with_capacity(stamps.len());
-        for s in stamps {
+        for s in &stamps {
             let dlen = self.prev_pos.map_or(0.0, |(px, py)| (s.x - px).hypot(s.y - py));
             if let Some((px, py)) = self.prev_pos
                 && dlen > DIR_MIN_DIST
             {
                 let (ux, uy) = ((s.x - px) / dlen, (s.y - py) / dlen);
-                let (nx, ny) = (self.dir.0 + (ux - self.dir.0) * DIR_FOLLOW, self.dir.1 + (uy - self.dir.1) * DIR_FOLLOW);
+                // The first move sets the direction; later ones ease it.
+                let k = if self.dir_known { DIR_FOLLOW } else { 1.0 };
+                self.dir_known = true;
+                let (nx, ny) = (self.dir.0 + (ux - self.dir.0) * k, self.dir.1 + (uy - self.dir.1) * k);
                 let n = nx.hypot(ny);
                 if n > 0.0 {
                     self.dir = (nx / n, ny / n);
@@ -431,12 +474,13 @@ impl StrokeEngine {
             };
             self.index += 1;
             let cp = curved_pressure(b, s.pressure);
-            let radius = (base_radius(b, &state, cp) * (1.0 - b.speed_size * speed)).max(0.5);
+            let (shade_size, shade_flow) = shade.map_or((1.0, 1.0), |s| s.factors(tilt));
+            let radius = (base_radius(b, &state, cp) * (1.0 - b.speed_size * speed) * shade_size).max(0.5);
             let base_alpha = match &b.dynamics {
                 Some(d) if !d.flow.is_empty() => b.flow * eval_bindings(&d.flow, &state, d.flow_combine),
                 _ => flow_for(b, cp),
             };
-            let target = clamp01(base_alpha * (1.0 - b.speed_flow * speed));
+            let target = clamp01(base_alpha * (1.0 - b.speed_flow * speed) * shade_flow);
             let alpha = if b.wash { target } else { linearize_alpha(target, b.spacing, b.opaque_linearize.unwrap_or(0.9)) };
             let hardness = match &b.dynamics {
                 Some(d) if !d.hardness.is_empty() => (b.hardness * eval_bindings(&d.hardness, &state, d.hardness_combine)).clamp(0.0, 0.98),

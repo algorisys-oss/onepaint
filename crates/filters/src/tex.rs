@@ -16,28 +16,43 @@ pub struct Frame {
     pub dpi: f32,
     /// What the pixel values mean: linear light, or sRGB in 8-bit documents (spec 50).
     pub space: onepaint_color::Space,
+    /// How the document mixes pigment (Pigment Glaze blends).
+    pub pigment: onepaint_color::pigment::PigmentModel,
 }
 
 impl Default for Frame {
     fn default() -> Self {
-        Frame { x: 0, y: 0, doc_w: 1, doc_h: 1, dpi: 300.0, space: onepaint_color::Space::Linear }
+        Frame { x: 0, y: 0, doc_w: 1, doc_h: 1, dpi: 300.0, space: onepaint_color::Space::Linear, pigment: Default::default() }
     }
 }
 
 impl Frame {
     /// A buffer that is the whole `w × h` document.
     pub fn whole(w: usize, h: usize) -> Frame {
-        Frame { x: 0, y: 0, doc_w: w.max(1) as u32, doc_h: h.max(1) as u32, dpi: 300.0, space: onepaint_color::Space::Linear }
+        Frame {
+            x: 0,
+            y: 0,
+            doc_w: w.max(1) as u32,
+            doc_h: h.max(1) as u32,
+            dpi: 300.0,
+            space: onepaint_color::Space::Linear,
+            pigment: Default::default(),
+        }
     }
 
     /// A region of a `doc_w × doc_h` document.
     pub fn region(x: i32, y: i32, doc_w: u32, doc_h: u32, dpi: f32) -> Frame {
-        Frame { x, y, doc_w: doc_w.max(1), doc_h: doc_h.max(1), dpi, space: onepaint_color::Space::Linear }
+        Frame { x, y, doc_w: doc_w.max(1), doc_h: doc_h.max(1), dpi, space: onepaint_color::Space::Linear, pigment: Default::default() }
     }
 
     /// The same frame in `space`.
     pub fn in_space(self, space: onepaint_color::Space) -> Frame {
         Frame { space, ..self }
+    }
+
+    /// The same frame, mixing pigment by `pigment`.
+    pub fn with_pigment(self, pigment: onepaint_color::pigment::PigmentModel) -> Frame {
+        Frame { pigment, ..self }
     }
 
     pub fn size(&self) -> [f32; 2] {

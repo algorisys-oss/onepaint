@@ -5,7 +5,7 @@
 use onepaint_color::Rgba;
 use onepaint_doc::Node;
 use onepaint_engine::*;
-use onepaint_panel::{BORDER_LAYER, panel_of};
+use onepaint_panel::{BORDER_LAYER, border_index, panel_of};
 
 const W: u32 = 600;
 const H: u32 = 400;
@@ -20,8 +20,52 @@ fn px(s: &Session, x: i32, y: i32) -> [f32; 4] {
     [f[i], f[i + 1], f[i + 2], f[i + 3]]
 }
 
+/// The page's shared border layer (pages made before happypaint v0.256.4).
 fn border_layer(s: &Session) -> Option<&onepaint_doc::Layer> {
     s.doc().root.iter().filter_map(Node::as_layer).find(|l| l.name == BORDER_LAYER)
+}
+
+/// Panel `id`'s own border layer.
+fn own_border<'a>(s: &'a Session, id: &str) -> Option<&'a onepaint_doc::Layer> {
+    let g = s.doc().find(id)?.as_group()?;
+    g.children[border_index(g)?].as_layer()
+}
+
+/// The widths of every border the panels draw, bottom to top.
+fn border_sizes(s: &Session) -> Vec<f64> {
+    let own = |id: &str| own_border(s, id).map(|l| s.paths(&l.id)).unwrap_or_default();
+    s.panel_frames().iter().flat_map(|(id, _)| own(id)).map(|p| p.stroke.unwrap().size).collect()
+}
+
+/// `s`'s page as happypaint saved it before v0.256.4: one layer `name`,
+/// below the panels, draws every frame.
+fn shared_page(s: &Session, name: &str) -> onepaint_doc::Document {
+    let mut doc = s.doc().clone();
+    let mut shared: Option<onepaint_doc::Layer> = None;
+    let mut subs = Vec::new();
+    for g in doc.root.iter_mut().filter_map(|n| if let Node::Group(g) = n { Some(g) } else { None }) {
+        let Some(i) = border_index(g) else { continue };
+        let Node::Layer(mut l) = g.children.remove(i) else { continue };
+        subs.append(l.extra["paths"][0]["subpaths"].as_array_mut().unwrap());
+        for (k, t) in l.pixels.tiles().map(|(k, t)| (k, t.clone())).collect::<Vec<_>>() {
+            if let Some(sh) = shared.as_mut() {
+                // The frames don't overlap, so adding the tiles is the union.
+                let sum: Vec<f32> = match sh.pixels.tile(k.0, k.1) {
+                    Some(o) => o.to_f32().iter().zip(t.to_f32()).map(|(a, b)| a + b).collect(),
+                    None => t.to_f32(),
+                };
+                sh.pixels.set_tile(k.0, k.1, Some(std::sync::Arc::new(onepaint_raster::Tile::from_f32(&sum))));
+            }
+        }
+        shared.get_or_insert(l);
+    }
+    let mut l = shared.unwrap();
+    l.name = name.into();
+    l.extra.remove(onepaint_panel::PANEL_BORDER_KEY);
+    l.extra["paths"][0]["subpaths"] = subs.into();
+    let lowest = doc.root.iter().position(Node::is_group).unwrap();
+    doc.root.insert(lowest, Node::Layer(l));
+    doc
 }
 
 /// Paint a horizontal red bar across the whole page on the active layer.
@@ -35,32 +79,30 @@ fn paint_bar(s: &mut Session, y: f64) {
 }
 
 #[test]
-fn a_grid_makes_panel_groups_with_art_and_one_border_layer_below_them() {
+fn a_grid_makes_panel_groups_each_with_its_border_and_art() {
     let mut s = Session::new(W, H, None);
     grid(&mut s, 2, 2, 24.0, 4.0);
     let frames = s.panel_frames();
     assert_eq!(frames.len(), 4);
     let names: Vec<_> = s.doc().root.iter().filter(|n| n.is_group()).map(|n| n.name().to_string()).collect();
     assert_eq!(names, ["Panel 1", "Panel 2", "Panel 3", "Panel 4"]);
-    // Each panel holds an empty Art layer, and the first one is active.
+    // Each panel holds its Border under an empty Art layer (happypaint
+    // v0.256.4), and the first Art is active.
+    for (id, _) in &frames {
+        let g = s.doc().find(id).unwrap().as_group().unwrap();
+        assert_eq!(g.children.iter().map(Node::name).collect::<Vec<_>>(), ["Border", "Art"]);
+        let b = own_border(&s, id).unwrap();
+        assert!(b.locked, "derived from the frame, so the Move tool can't shift it");
+        let paths = s.paths(&b.id);
+        assert_eq!((paths.len(), paths[0].subpaths.len()), (1, 1));
+        assert_eq!(paths[0].stroke.as_ref().unwrap().brush_id, "manga-millipen");
+    }
     let first = s.doc().root.iter().find_map(Node::as_group).unwrap();
-    assert_eq!(first.children.len(), 1);
-    assert_eq!(first.children[0].name(), "Art");
-    assert_eq!(s.active(), first.children[0].id());
-    // The border layer is NOT inside a panel group: it is at the top level,
-    // directly below the lowest panel (happypaint v0.253.4).
-    let root = &s.doc().root;
-    let lowest = root.iter().position(Node::is_group).unwrap();
-    let top = root[lowest - 1].as_layer().unwrap();
-    assert_eq!(top.name, BORDER_LAYER);
-    let paths = s.paths(&top.id);
-    assert_eq!(paths.len(), 1, "one path object for a uniform page");
-    assert_eq!(paths[0].subpaths.len(), 4);
-    assert_eq!(paths[0].stroke.as_ref().unwrap().brush_id, "manga-millipen");
+    assert_eq!(s.active(), first.children[1].id());
+    assert!(border_layer(&s).is_none(), "no shared border layer");
     // One undo removes the whole layout.
     s.execute(Command::Undo).unwrap();
     assert!(s.panel_frames().is_empty());
-    assert!(border_layer(&s).is_none());
 }
 
 #[test]
@@ -94,15 +136,19 @@ fn splitting_keeps_the_art_and_adds_an_empty_panel_above() {
     assert!((xs(&frames[0].1) - 300.0).abs() < 1e-9);
     let other = s.doc().find(&frames[1].0).unwrap().as_group().unwrap();
     assert_eq!(other.name, "Panel 2");
-    assert_eq!(other.children.len(), 1);
+    assert_eq!(other.children.len(), 2);
     // The art still spans both halves, but now stops at the gutter.
     assert!(px(&s, 200, 200)[0] > 0.99);
     assert_eq!(px(&s, 300, 200)[3], 0.0);
     assert_eq!(px(&s, 400, 200)[0], 0.0, "panel 2 shows no art");
-    assert_eq!(s.paths(border_layer(&s).unwrap().id.as_str())[0].subpaths.len(), 2, "borders follow the split");
+    let right = |s: &Session, id: &str| {
+        let p = s.paths(&own_border(s, id).unwrap().id);
+        p[0].subpaths[0].anchors.iter().map(|a| a.x).fold(0.0, f64::max)
+    };
+    assert_eq!(right(&s, &id), 290.0, "the border follows the split");
     s.execute(Command::Undo).unwrap();
     assert_eq!(s.panel_frames().len(), 1);
-    assert_eq!(s.paths(border_layer(&s).unwrap().id.as_str())[0].subpaths.len(), 1);
+    assert_eq!(right(&s, &id), 550.0, "undo brings back the whole frame");
 }
 
 #[test]
@@ -125,7 +171,7 @@ fn creating_a_panel_from_a_drag() {
     assert_eq!(s.panel_at([150.0, 100.0]), Some(id));
     assert_eq!(s.panel_at([500.0, 100.0]), None);
     let g = s.doc().root.iter().find_map(Node::as_group).unwrap();
-    assert_eq!(s.active(), g.children[0].id(), "ready to draw in");
+    assert_eq!(s.active(), g.children[1].id(), "ready to draw in");
 }
 
 #[test]
@@ -159,25 +205,35 @@ fn style_edits_apply_to_every_panel_and_a_zero_border_draws_nothing() {
         let p = s.panel(&id).unwrap();
         assert_eq!((p.gutter, p.border), (Some(48.0), Some(6.0)));
     }
-    assert_eq!(s.paths(border_layer(&s).unwrap().id.as_str())[0].stroke.as_ref().unwrap().size, 6.0);
+    assert_eq!(border_sizes(&s), [6.0; 4]);
     s.execute(Command::SetPanelStyle { id: None, gutter: None, border: Some(0.0) }).unwrap();
-    assert!(border_layer(&s).is_none(), "no bordered panel, no border layer");
+    assert!(border_sizes(&s).is_empty(), "a zero border draws nothing");
     s.execute(Command::Undo).unwrap();
-    assert!(border_layer(&s).is_some());
+    assert_eq!(border_sizes(&s), [6.0; 4]);
     s.execute(Command::Undo).unwrap();
     let id = s.panel_frames()[0].0.clone();
     assert_eq!(s.panel(&id).unwrap().gutter, Some(24.0), "the coalesced drag undoes in one step");
 }
 
 #[test]
-fn different_border_widths_get_separate_path_objects() {
+fn each_panel_draws_its_own_border_width() {
     let mut s = Session::new(W, H, None);
     grid(&mut s, 1, 2, 24.0, 4.0);
     let id = s.panel_frames()[1].0.clone();
     s.execute(Command::SetPanelStyle { id: Some(id), gutter: None, border: Some(9.0) }).unwrap();
-    let paths = s.paths(border_layer(&s).unwrap().id.as_str());
-    let sizes: Vec<f64> = paths.iter().map(|p| p.stroke.as_ref().unwrap().size).collect();
-    assert_eq!(sizes, [4.0, 9.0]);
+    assert_eq!(border_sizes(&s), [4.0, 9.0]);
+}
+
+#[test]
+fn turning_a_border_on_gives_the_panel_a_border_layer() {
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 1, 1, 24.0, 0.0);
+    let id = s.panel_frames()[0].0.clone();
+    assert!(own_border(&s, &id).is_none());
+    s.execute(Command::SetPanelStyle { id: Some(id.clone()), gutter: None, border: Some(5.0) }).unwrap();
+    assert_eq!(border_sizes(&s), [5.0]);
+    s.execute(Command::Undo).unwrap();
+    assert!(own_border(&s, &id).is_none());
 }
 
 #[test]
@@ -192,7 +248,9 @@ fn panels_round_trip_through_happypaint() {
     t.open_happypaint(&bytes).unwrap();
     let after: Vec<_> = t.panel_frames().into_iter().map(|(id, _)| t.panel(&id).unwrap()).collect();
     assert_eq!(before, after);
-    assert!(border_layer(&t).is_some());
+    assert_eq!(border_sizes(&t), [4.0; 7]);
+    let (a, b) = (s.flatten(), t.flatten());
+    assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1.0 / 255.0), "the page looks the same");
 }
 
 #[test]
@@ -228,25 +286,77 @@ fn a_document_with_no_panels_writes_no_panel_key() {
 }
 
 #[test]
-fn the_border_layer_is_locked() {
+fn deleting_a_panel_takes_only_its_border() {
     let mut s = Session::new(W, H, None);
     grid(&mut s, 1, 2, 24.0, 4.0);
-    assert!(border_layer(&s).unwrap().locked);
+    let (panel, _) = s.panel_frames().remove(0);
+    s.execute(Command::DeleteLayer { id: panel }).unwrap();
+    assert_eq!(border_sizes(&s).len(), 1);
+    s.execute(Command::Undo).unwrap();
+    assert_eq!(border_sizes(&s).len(), 2);
+    // A new panel's number is one past the highest, not the count.
+    let (panel, _) = s.panel_frames().remove(0);
+    s.execute(Command::DeleteLayer { id: panel }).unwrap();
+    let id = s.panel_frames()[0].0.clone();
+    s.execute(Command::SplitPanel { id, a: [430.0, 0.0], b: [430.0, 400.0] }).unwrap();
+    assert_eq!(s.doc().root.iter().filter(|n| n.is_group()).map(Node::name).collect::<Vec<_>>(), ["Panel 2", "Panel 3"]);
 }
 
 #[test]
-fn deleting_a_panel_group_redraws_the_borders() {
+fn a_panel_inside_a_group_keeps_its_frame_and_splits_there() {
     let mut s = Session::new(W, H, None);
     grid(&mut s, 1, 2, 24.0, 4.0);
-    let id = border_layer(&s).unwrap().id.clone();
-    assert_eq!(s.paths(&id)[0].subpaths.len(), 2);
-    let (panel, _) = s.panel_frames().remove(0);
-    s.execute(Command::DeleteLayer { id: panel.to_string() }).unwrap();
-    let id = border_layer(&s).unwrap().id.clone();
-    assert_eq!(s.paths(&id)[0].subpaths.len(), 1, "only the kept panel has a border");
+    let id = s.panel_frames()[0].0.clone();
+    s.execute(Command::GroupLayer { id: id.clone() }).unwrap();
+    assert_eq!(s.panel_frames().len(), 2, "grouping doesn't hide it from the Panel tool");
+    s.execute(Command::SplitPanel { id: id.clone(), a: [170.0, 0.0], b: [170.0, 400.0] }).unwrap();
+    assert_eq!((s.panel_frames().len(), border_sizes(&s).len()), (3, 3));
+    let parent = s.doc().parent_of(&id).flatten().unwrap();
+    assert_eq!(s.doc().find(&parent).unwrap().as_group().unwrap().children.len(), 2, "both halves in the group");
+}
+
+#[test]
+fn moving_a_panel_carries_its_frame_border_and_art() {
+    let shift = |s: &mut Session, ids: Vec<String>| {
+        s.execute(Command::BeginTransform { ids }).unwrap();
+        s.execute(Command::SetTransform { matrix: transform::Affine::translate(10.0, 20.0) }).unwrap();
+    };
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 1, 2, 24.0, 4.0);
+    paint_bar(&mut s, 200.0);
+    let frames = s.panel_frames();
+    let id = frames[0].0.clone();
+    let before = s.flatten();
+    shift(&mut s, vec![id.clone()]);
+    assert_eq!(s.panel_frames()[0].1[0].x, frames[0].1[0].x + 10.0, "the frame follows live");
+    // Cancel puts all of it back.
+    s.execute(Command::CancelTransform).unwrap();
+    assert_eq!(s.panel_frames(), frames);
+    assert_eq!(s.flatten(), before);
+    let n = s.history_len();
+    shift(&mut s, vec![id.clone()]);
+    s.execute(Command::CommitTransform).unwrap();
+    assert_eq!(s.history_len(), n + 1, "one undo step");
+    assert_eq!(s.panel_frames()[1], frames[1], "the other panel stays");
+    assert!(px(&s, 150, 220)[0] > 0.99, "the art moved");
+    assert_eq!(px(&s, 150, 190)[3], 0.0, "and left where it was");
+    let ink = px(&s, 298, 120);
+    assert!(ink[3] > 0.9 && ink[0] < 0.1, "the border moved: {ink:?}");
+    let moved = s.flatten();
     s.execute(Command::Undo).unwrap();
-    let id = border_layer(&s).unwrap().id.clone();
-    assert_eq!(s.paths(&id)[0].subpaths.len(), 2);
+    assert_eq!(s.panel_frames(), frames);
+    assert_eq!(s.flatten(), before);
+    s.execute(Command::Redo).unwrap();
+    assert_eq!(s.flatten(), moved);
+    s.execute(Command::Undo).unwrap();
+    // The Border alone moves the frame and leaves the art.
+    let border = own_border(&s, &id).unwrap().id.clone();
+    let art = s.active().to_string();
+    let pixels = s.doc().layer(&art).unwrap().pixels.content_bounds();
+    shift(&mut s, vec![border]);
+    s.execute(Command::CommitTransform).unwrap();
+    assert_eq!(s.panel_frames()[0].1[0].y, frames[0].1[0].y + 20.0);
+    assert_eq!(s.doc().layer(&art).unwrap().pixels.content_bounds(), pixels);
 }
 
 #[test]
@@ -264,46 +374,65 @@ fn art_above_the_panels_covers_the_frames() {
     paint_bar(&mut s, 100.0);
     let over = px(&s, 288, 100);
     assert!(over[0] > 0.99 && over[3] > 0.99, "red art over the border ring: {over:?}");
-    // A panel edit redraws the borders in place; they stay under the art.
+    // A panel edit redraws its border in place; it stays under the art.
     let id = s.panel_frames()[1].0.clone();
     s.execute(Command::SetPanelStyle { id: Some(id), gutter: None, border: Some(6.0) }).unwrap();
-    assert_eq!(s.doc().root.iter().filter(|n| n.name() == BORDER_LAYER).count(), 1);
     assert!(px(&s, 288, 100)[0] > 0.99);
 }
 
 #[test]
-fn a_legacy_path_border_layer_is_adopted_on_open() {
-    // Grid pages saved before happypaint v0.253.4 named the border layer
-    // "Path". Opening adopts it, so a panel edit does not add a second one.
+fn a_shared_border_page_converts_when_it_looks_the_same() {
     let mut s = Session::new(W, H, None);
     grid(&mut s, 2, 2, 24.0, 4.0);
-    let mut doc = s.doc().clone();
-    let mut mine = None;
+    paint_bar(&mut s, 100.0);
+    // Grid pages saved before happypaint v0.253.4 called the layer "Path".
+    for name in [BORDER_LAYER, "Path"] {
+        let t = Session::from_document(shared_page(&s, name));
+        assert!(!t.doc().root.iter().any(|n| n.name() == name), "{name}: the shared layer is gone");
+        assert_eq!(border_sizes(&t), [4.0; 4]);
+        let (a, b) = (s.flatten(), t.flatten());
+        assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 2.0 / 255.0), "{name}: the page looks the same");
+    }
+}
+
+#[test]
+fn a_page_that_would_change_keeps_the_shared_borders() {
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 1, 2, 24.0, 4.0);
+    // A layer between the panels covers the frames below it.
+    let mut doc = shared_page(&s, "Path");
+    let first = doc.root.iter().position(Node::is_group).unwrap();
+    doc.root.insert(first + 1, Node::Layer(onepaint_doc::Layer::new("Between")));
+    let mut t = Session::from_document(doc);
+    let b = border_layer(&t).expect("adopted, not converted");
+    assert!(b.locked);
+    let id = b.id.clone();
+    // Edits redraw it, and a new panel's frame goes there too.
+    let panel = t.panel_frames()[0].0.clone();
+    t.execute(Command::SplitPanel { id: panel, a: [170.0, 0.0], b: [170.0, 400.0] }).unwrap();
+    assert_eq!(t.paths(&id)[0].subpaths.len(), 3);
+    assert!(t.panel_frames().iter().all(|(p, _)| own_border(&t, p).is_none()));
+    // Frames whose ink reaches into another panel stack differently.
+    let mut o = Session::new(W, H, None);
+    o.execute(Command::CreatePanel { a: [50.0, 50.0], b: [300.0, 300.0], gutter: 0.0, border: 4.0 }).unwrap();
+    o.execute(Command::CreatePanel { a: [200.0, 100.0], b: [500.0, 350.0], gutter: 0.0, border: 4.0 }).unwrap();
+    assert!(border_layer(&Session::from_document(shared_page(&o, BORDER_LAYER))).is_some());
+}
+
+#[test]
+fn a_path_layer_that_is_not_the_frames_is_left_alone() {
+    let mut s = Session::new(W, H, None);
+    grid(&mut s, 2, 2, 24.0, 4.0);
+    let mut doc = shared_page(&s, "Path");
     for n in doc.root.iter_mut() {
         if let Node::Layer(l) = n
-            && l.name == BORDER_LAYER
+            && let Some(paths) = l.extra.get_mut("paths")
         {
-            l.name = "Path".into();
-            l.locked = false;
-            // The user's own copy of the frames, nudged: not adopted.
-            let mut other = l.clone();
-            other.id = "user-path".into();
-            mine = Some(other);
+            let x = &mut paths[0]["subpaths"][0]["anchors"][0]["x"];
+            *x = (x.as_f64().unwrap() + 5.0).into();
         }
     }
-    let t = Session::from_document(doc.clone());
-    let b = border_layer(&t).expect("adopted");
-    assert!(b.locked);
-    assert_eq!(t.doc().root.iter().filter(|n| n.name() == "Path").count(), 0);
-    // A "Path" layer that no longer draws the frames is left alone.
-    let mut moved = doc;
-    moved.root.retain(|n| n.name() != "Path");
-    let mut other = mine.unwrap();
-    let mut specs: Vec<onepaint_stroke::bezier::PathSpec> = serde_json::from_value(other.extra["paths"].clone()).unwrap();
-    specs[0].subpaths[0].anchors[0].x += 5.0;
-    other.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap());
-    moved.root.push(Node::Layer(other));
-    let u = Session::from_document(moved);
+    let u = Session::from_document(doc);
     assert!(border_layer(&u).is_none());
     assert_eq!(u.doc().root.iter().filter(|n| n.name() == "Path").count(), 1);
 }

@@ -530,6 +530,16 @@ fn partial_panel_clips_match_the_cpu_oracle() {
         inner.children = art.root.split_off(art.root.len() / 2);
         g.children = std::mem::take(&mut art.root);
         g.children.push(Node::Group(inner));
+        // The panel's own border: under the clipped art, not clipped itself.
+        if let Some(Node::Layer(l)) =
+            random_doc(seed + 100, w, h, false).root.into_iter().find(|n| matches!(n, Node::Layer(l) if l.adjustment.is_none()))
+        {
+            let mut b = onepaint_doc::Layer::new("Border");
+            b.pixels = l.pixels;
+            b.opacity = 0.8;
+            b.extra.insert(onepaint_panel::PANEL_BORDER_KEY.into(), true.into());
+            g.children.insert(if seed % 3 == 0 { 1 } else { 0 }, Node::Layer(b));
+        }
         art.root = vec![Node::Group(g)];
         let keys: Vec<_> = art.bounds().tiles().collect();
         for pass in ["cold", "cached"] {

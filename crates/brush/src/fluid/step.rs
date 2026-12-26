@@ -4,7 +4,6 @@
 
 use super::dab::{EVAP, WATER_MAX};
 use super::{BLOCK, Field, FluidSim, V_MAX, blocks, smoothstep};
-use onepaint_color::pigment::pigment_mix;
 use onepaint_raster::{Rect, Surface, TILE};
 use rayon::prelude::*;
 
@@ -353,7 +352,7 @@ fn update_px(
             if mass <= 0.0005 {
                 c = nc;
             } else if inc > 0.0 && !super::same_color(nc, c) {
-                c = pigment_mix(c, nc, (inc / (mass + inc)).clamp(0.0, 1.0));
+                c = paper.0.sim.pigment.mix(c, nc, (inc / (mass + inc)).clamp(0.0, 1.0));
             }
             mass += inc;
         }

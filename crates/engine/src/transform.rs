@@ -109,6 +109,9 @@ pub(crate) struct Floating {
     /// The active layer first: it previews through the compositor's overlay;
     /// the others show their result in their own pixels.
     pub lifts: Vec<Lift>,
+    /// Comic panels moving with the gesture, with their outlines when it
+    /// began (happypaint v0.256.4). A frame follows the affine part only.
+    pub panels: Vec<(NodeId, Vec<onepaint_panel::geometry::Pt>)>,
     /// The handle box: everything that moves.
     pub bounds: Rect,
     pub matrix: Affine,
@@ -297,7 +300,16 @@ impl Floating {
 
     /// Nothing anywhere has moved.
     pub(crate) fn at_rest(&self) -> bool {
-        self.lifts.iter().all(|l| self.lift_at_rest(l))
+        self.lifts.iter().all(|l| self.lift_at_rest(l)) && self.moved_panels().is_none()
+    }
+
+    /// Where the box puts the panels' frames; `None` when they stay.
+    fn moved_panels(&self) -> Option<Vec<(NodeId, Vec<onepaint_panel::geometry::Pt>)>> {
+        if self.panels.is_empty() || self.warp.is_some() || self.matrix == Affine::IDENTITY {
+            return None;
+        }
+        let map = |o: &[onepaint_panel::geometry::Pt]| o.iter().map(|p| self.matrix.apply([p.x, p.y]).into()).collect();
+        Some(self.panels.iter().map(|(id, o)| (id.clone(), map(o))).collect())
     }
 
     /// The previews' union.
@@ -391,12 +403,22 @@ impl Session {
                 lifts.push(l);
             }
         }
-        if lifts.is_empty() {
+        // With a selection, only the selected pixels move.
+        let panel_ids = if clip.is_none() { self.panel_move_ids(&picked) } else { Vec::new() };
+        let panels: Vec<_> = panel_ids.into_iter().filter_map(|id| Some((id.clone(), self.panel(&id)?.outline))).collect();
+        if lifts.is_empty() && panels.is_empty() {
             return Ok(());
         }
-        let bounds = lifts.iter().fold(Rect::default(), |r, l| r.union(&l.bounds));
+        let frame = |o: &[onepaint_panel::geometry::Pt]| {
+            let (mut a, mut b) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for p in o {
+                (a, b) = ([a[0].min(p.x), a[1].min(p.y)], [b[0].max(p.x), b[1].max(p.y)]);
+            }
+            Rect::covering(a[0] as f32, a[1] as f32, b[0] as f32, b[1] as f32)
+        };
+        let bounds = lifts.iter().map(|l| l.bounds).chain(panels.iter().map(|(_, o)| frame(o))).fold(Rect::default(), |r, b| r.union(&b));
         let saved_selection = self.selection.clone();
-        let mut f = Floating { lifts, bounds, matrix: Affine::IDENTITY, saved_selection, clamp_edges: false, warp: None };
+        let mut f = Floating { lifts, panels, bounds, matrix: Affine::IDENTITY, saved_selection, clamp_edges: false, warp: None };
         f.render(self.transform_clip());
         let lifted_selection = f.saved_selection.is_some();
         self.transform = Some(f);
@@ -495,7 +517,12 @@ impl Session {
         let old = f.preview_bounds();
         f.render(clip);
         let new = f.preview_bounds();
+        let panels = (!f.panels.is_empty()).then(|| f.moved_panels().unwrap_or_else(|| f.panels.clone()));
         self.show_floating();
+        if let Some(p) = panels {
+            let dirty = self.place_panels(&p);
+            self.mark_dirty(dirty);
+        }
         self.mark_dirty(old.union(&new));
     }
 
@@ -537,6 +564,10 @@ impl Session {
                 layer.pixels = l.original;
             }
         }
+        if !f.panels.is_empty() {
+            let area = self.place_panels(&f.panels);
+            self.mark_dirty(area);
+        }
         if f.saved_selection.is_some() {
             self.set_selection_raw(f.saved_selection.clone());
         }
@@ -562,6 +593,18 @@ impl Session {
             return;
         }
         let lifts = std::mem::take(&mut f.lifts);
+        // Every layer and frame starts from where it was, so each undo entry
+        // below (some hold the whole tree) records no half-moved neighbour.
+        for l in &lifts {
+            if let Some(layer) = self.doc.layer_mut(&l.layer) {
+                layer.pixels = l.original.clone();
+            }
+        }
+        let moved = f.moved_panels();
+        if !f.panels.is_empty() {
+            let area = self.place_panels(&f.panels);
+            self.mark_dirty(area);
+        }
         let restore = lifts.iter().any(|l| l.vector) && f.saved_selection.is_some();
         self.history.begin_transaction();
         for l in lifts {
@@ -570,6 +613,12 @@ impl Session {
             } else {
                 self.commit_raster_lift(&f, l);
             }
+        }
+        if let Some(p) = moved {
+            let _ = self.tree_edit(None, |s| {
+                s.place_panels(&p);
+                Ok(())
+            });
         }
         self.history.end_transaction();
         self.history.label_top("Transform");
@@ -639,6 +688,7 @@ impl Session {
             return;
         }
         let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let mix = crate::path_ops::Mix::of(&self.doc);
         let id = l.layer.clone();
         let uniform = (m.a - m.d).abs() < 1e-6 && (m.b + m.c).abs() < 1e-6 && m.a * m.d - m.b * m.c > 0.0;
         let mapped = self.mapped_vector_mask(f, &id);
@@ -654,7 +704,7 @@ impl Session {
             if !warped && !paths.is_empty() {
                 let pm = onepaint_stroke::bezier::Affine { a: m.a, b: m.b, c: m.c, d: m.d, e: m.e, f: m.f };
                 let mapped: Vec<_> = paths.iter().map(|p| onepaint_stroke::bezier::affine(p, &pm)).collect();
-                path_ops::write_paths(layer, &mapped, w, h, space);
+                path_ops::write_paths(layer, &mapped, w, h, mix);
             } else if !warped && !texts.is_empty() && uniform {
                 let mapped: Vec<_> = texts.iter().map(|t| transform_text(t, &m)).collect();
                 text_ops::write_texts(layer, &mapped, w, h, space);

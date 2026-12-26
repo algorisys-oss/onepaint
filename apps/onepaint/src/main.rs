@@ -243,10 +243,18 @@ pub struct DocSlot {
     last_active: std::time::Instant,
 }
 
+/// A blank white drawing as the app starts one: new drawings mix pigment by
+/// the current model.
+fn blank_session(w: u32, h: u32) -> Session {
+    let mut doc = onepaint_doc::Document::new(w, h, Some(Rgba::WHITE));
+    doc.set_pigment_model(onepaint_color::pigment::PigmentModel::CURRENT);
+    Session::from_document(doc)
+}
+
 impl DocSlot {
     fn blank(w: u32, h: u32) -> Self {
         Self {
-            session: Session::new(w, h, Some(Rgba::WHITE)),
+            session: blank_session(w, h),
             canvas: Canvas::new([w, h]),
             path: None,
             saved_history_len: Some(0),
@@ -457,7 +465,7 @@ impl App {
         let (gpu_ok, gpu_compose) = canvas::init_gpu(cc);
         let wet_gpu = canvas::init_wet_gpu(cc);
         let tablet = tablet::connect(cc);
-        let session = Session::new(2048, 1536, Some(Rgba::WHITE));
+        let session = blank_session(2048, 1536);
         let size = [session.doc().width, session.doc().height];
         // Tests and scripted runs never touch the user's saved palettes.
         let palettes = palettes::Palettes::load(if cfg!(test) || debug.scripted() { None } else { palettes::default_path() });
@@ -670,6 +678,7 @@ impl App {
         let mut doc = onepaint_doc::Document::new_in(w, h, Some(bg), self.new_depth);
         doc.set_paper(preset.and_then(|p| p.paper()));
         doc.extra.insert("wetModel".into(), onepaint_brush::fluid::CURRENT_WET_MODEL.into());
+        doc.set_pigment_model(onepaint_color::pigment::PigmentModel::CURRENT);
         self.session.replace_document(doc);
         self.canvas.reset_for([w, h]);
         self.path = None;
@@ -1654,7 +1663,7 @@ impl App {
             if on(Action::FillForeground) {
                 let _ = self.session.execute(Command::FillSelection);
             }
-            if sc(Modifiers::NONE, Key::Delete) || sc(Modifiers::NONE, Key::Backspace) {
+            if (sc(Modifiers::NONE, Key::Delete) || sc(Modifiers::NONE, Key::Backspace)) && !text_ui::delete_selected(self, now) {
                 let _ = self.session.execute(Command::ClearSelected);
             }
             if on(Action::TogglePerspectiveEdit) && self.session.guides().perspective.enabled {
@@ -1896,6 +1905,11 @@ impl eframe::App for App {
         self.canvas.vector.sync(&self.session);
         // A symbol copy was left after editing: every copy follows it.
         symbols_ui::finish_edit(self, ui.input(|i| i.time));
+        self.canvas.quick_shape = canvas::QuickShapePrefs {
+            on: self.settings.quick_shape,
+            hold_ms: self.settings.quick_shape_hold_ms,
+            mouse: self.settings.quick_shape_mouse,
+        };
         self.canvas.cursor = canvas::CursorPrefs {
             style: self.settings.brush_cursor,
             use_color: self.settings.cursor_use_color,
@@ -2107,6 +2121,51 @@ pub(crate) mod tests {
             h.step();
         }
         press(h, to, false);
+    }
+
+    /// happypaint v0.258.1: QuickShape's hold time, its switch and the
+    /// mouse switch, read by the next stroke.
+    #[test]
+    fn quickshape_follows_its_settings() {
+        let mut h = Harness::builder()
+            .with_size(vec2(1200.0, 800.0))
+            .with_max_steps(400)
+            .with_step_dt(1.0 / 20.0)
+            .build_eframe(|cc| App::new(cc, None));
+        h.run();
+        // A bent stroke held still for `secs`; did it snap to a straight line?
+        let snaps = |h: &mut Harness<'_, App>, secs: f32| {
+            let n = h.state().session.history_len();
+            let (a, mid, b) = (pos2(500.0, 300.0), pos2(600.0, 306.0), pos2(700.0, 300.0));
+            h.event(Event::PointerMoved(a));
+            h.step();
+            press(h, a, true);
+            for i in 1..=10 {
+                let f = i as f32 / 5.0;
+                h.event(Event::PointerMoved(if f <= 1.0 { a + (mid - a) * f } else { mid + (b - mid) * (f - 1.0) }));
+                h.step();
+            }
+            for _ in 0..(secs * 20.0) as usize {
+                h.step();
+            }
+            let fired = h.state().canvas.quick_shape_fired();
+            press(h, b, false);
+            h.step();
+            assert_eq!(h.state().session.history_len(), n + 1);
+            fired
+        };
+        assert!(snaps(&mut h, 0.9), "0.6 s by default");
+        h.state_mut().settings.quick_shape_hold_ms = 1500.0;
+        h.step();
+        assert!(!snaps(&mut h, 0.9), "a longer hold waits longer");
+        assert!(snaps(&mut h, 1.8));
+        h.state_mut().settings.quick_shape_mouse = false;
+        h.step();
+        assert!(!snaps(&mut h, 1.8), "not with a mouse");
+        h.state_mut().settings.quick_shape_mouse = true;
+        h.state_mut().settings.quick_shape = false;
+        h.step();
+        assert!(!snaps(&mut h, 1.8), "off");
     }
 
     #[test]
@@ -3174,6 +3233,16 @@ pub(crate) mod tests {
         let x0 = h.state().session.texts(&id)[0].x;
         drag_stroke(&mut h, pos2(505.0, 310.0), pos2(605.0, 310.0));
         assert!(h.state().session.texts(&id)[0].x > x0 + 100.0);
+        // Out of the editor, Delete removes that text and its layer, and one
+        // undo brings both back (happypaint v0.255.2).
+        h.get_by_label("Done").click();
+        h.run();
+        let n = h.state().session.history_len();
+        key(&mut h, egui::Key::Delete, egui::Modifiers::NONE);
+        assert!(h.state().session.doc().layer(&id).is_none());
+        assert_eq!(h.state().session.history_len(), n + 1);
+        h.state_mut().session.execute(Command::Undo).unwrap();
+        assert_eq!(h.state().session.texts(&id)[0].text, "Hello");
     }
 
     #[test]
@@ -3519,6 +3588,10 @@ pub(crate) mod tests {
         let p = h.state().palettes.active();
         assert_eq!((h.state().palettes.palettes.len(), p.name.as_str()), (n + 1, "Mix 5×7"));
         assert_eq!(p.colors.len(), 35);
+        // Mixed like paint (happypaint v0.257.0).
+        h.get_by_label("Pigment").click();
+        h.run();
+        assert_eq!(h.state().settings.mix.space, onepaint_color::mix_grid::MixSpace::Pigment);
     }
 
     #[test]

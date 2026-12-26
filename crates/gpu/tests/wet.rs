@@ -2,6 +2,7 @@
 //! The GPU wet step against the CPU oracle (AGENTS.md: float passes match
 //! within 1e-3). Skipped when no GPU adapter exists.
 use onepaint_brush::fluid::{FluidSim, WetDab};
+use onepaint_color::pigment::PigmentModel;
 use onepaint_gpu::wet::WetGpu;
 use onepaint_raster::{Rect, Surface};
 
@@ -51,16 +52,17 @@ fn wall(s: &mut FluidSim) {
 }
 
 fn compare(oil: bool, tilt: [f32; 2], paper: Option<onepaint_doc::Paper>, steps: usize) {
-    compare_with(oil, tilt, paper, steps, false);
+    compare_with(oil, tilt, paper, steps, false, PigmentModel::Classic);
 }
 
-fn compare_with(oil: bool, tilt: [f32; 2], paper: Option<onepaint_doc::Paper>, steps: usize, walled: bool) {
+fn compare_with(oil: bool, tilt: [f32; 2], paper: Option<onepaint_doc::Paper>, steps: usize, walled: bool, model: PigmentModel) {
     let Some((device, queue)) = device() else {
         eprintln!("skipping: no GPU adapter");
         return;
     };
     let mut gpu = WetGpu::new(&device, &queue);
     let (mut cpu_sim, mut gpu_sim) = (scene(oil, tilt, paper.clone()), scene(oil, tilt, paper));
+    (cpu_sim.pigment, gpu_sim.pigment) = (model, model);
     if walled {
         wall(&mut cpu_sim);
         wall(&mut gpu_sim);
@@ -92,7 +94,12 @@ fn tilt_and_paper_match_the_cpu() {
 
 #[test]
 fn wash_walls_match_the_cpu() {
-    compare_with(false, [0.6, 0.2], None, 24, true);
+    compare_with(false, [0.6, 0.2], None, 24, true, PigmentModel::Classic);
+}
+
+#[test]
+fn spectral_mixing_matches_the_cpu() {
+    compare_with(false, [0.3, 0.8], None, 24, false, PigmentModel::Spectral);
 }
 
 #[test]

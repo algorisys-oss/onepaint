@@ -58,8 +58,10 @@ fn colour_tips_tint_or_paint_their_own_colours() {
     let (spread, n) = hue_spread(&line(&preset("thick-paint").unwrap(), blue, 200.0).1);
     assert!(n > 100 && spread > 0.01, "the daub varies the paint: {spread}");
     // Baked (rgba-oil): the tip's own colours, whatever the brush colour.
-    let rgba = preset("rgba-oil").unwrap();
-    assert!(rgba.use_tip_color());
+    // Off by default since happypaint v0.255.2: it paints the picked colour.
+    let mut rgba = preset("rgba-oil").unwrap();
+    assert!(!rgba.use_tip_color());
+    rgba.extra.insert("useTipColor".into(), true.into());
     let (a, b) = (line(&rgba, [1.0, 0.0, 0.0], 200.0).1, line(&rgba, [0.0, 0.0, 1.0], 200.0).1);
     assert_eq!(a.read_rect(Rect::new(0, 0, 400, 140)), b.read_rect(Rect::new(0, 0, 400, 140)), "brush colour ignored");
     // Recolour shifts the baked colours.

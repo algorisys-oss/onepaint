@@ -148,7 +148,7 @@ fn taper_thins_the_ends() {
 #[test]
 fn the_whole_happypaint_library_loads() {
     let ps = presets();
-    assert_eq!(ps.len(), 124);
+    assert_eq!(ps.len(), 126);
     assert!(categories().len() >= 14);
     for p in &ps {
         assert!(p.size > 0.0, "{}", p.id);
@@ -275,4 +275,68 @@ fn grain_fill_sets_how_much_reaches_the_valleys() {
     assert!((floor(Some(0.35)) - 0.35).abs() < 1e-6);
     assert!((floor(Some(7.0)) - 1.0).abs() < 1e-6, "clamped");
     assert_eq!(Grain { fill: Some(0.35), ..Default::default() }.fill_or_default(), 0.35);
+}
+
+// ── happypaint v0.255.6: tilt shading and the first dab's direction ──
+
+#[test]
+fn tilt_shade_widens_and_lightens_a_leaned_pencil() {
+    let s = TiltShade { from: 0.5, size: 3.0, flow: 0.4 };
+    assert_eq!(s.factors(0.0), (1.0, 1.0));
+    assert_eq!(s.factors(0.45), (1.0, 1.0), "a normal hold is untouched");
+    let ((fs, ff), (ms, mf)) = (s.factors(1.0), s.factors(0.75));
+    assert!(near(fs, 3.0) && near(ff, 0.4) && near(ms, 2.0) && near(mf, 0.7));
+    for id in ["pencil", "pencil-6b", "charcoal", "graphite", "chalk", "soft-pastel", "pastel-c"] {
+        assert_eq!(preset(id).unwrap().tilt_shade(), Some(TiltShade { from: 0.5, size: 3.0, flow: 0.45 }), "{id}");
+    }
+    let mut b = preset("ink").unwrap();
+    assert_eq!(b.tilt_shade(), None);
+    b.extra.insert("tiltShade".into(), serde_json::json!({"from": "x", "size": 3, "flow": 1}));
+    assert_eq!(b.tilt_shade(), None, "a brush file's bad value is dropped");
+    b.extra.insert("tiltShade".into(), serde_json::json!({"from": -1, "size": 99, "flow": 2}));
+    assert_eq!(b.tilt_shade(), Some(TiltShade { from: 0.0, size: 6.0, flow: 1.0 }));
+    // The dabs and their spacing follow it.
+    let p = preset("pencil").unwrap();
+    let up = StrokePoint::at(0.0, 0.0, 1.0, 0.0);
+    let flat = StrokePoint { tilt_x: 1.0, ..up };
+    assert!(near(spacing_gap(&p, &flat), 3.0 * spacing_gap(&p, &up)));
+    let r = |pt: StrokePoint| StrokeEngine::new(p.clone(), [0.0; 3], 1).begin(pt)[0].radius;
+    assert!(near(r(flat), 3.0 * r(up)));
+}
+
+#[test]
+fn a_direction_following_tip_draws_its_first_dab_turned() {
+    let b = preset("lost-found-edge").unwrap();
+    let run = |to: (f64, f64)| {
+        let mut e = StrokeEngine::new(b.clone(), [0.0; 3], 1);
+        let mut dabs = e.begin(StrokePoint::at(100.0, 100.0, 1.0, 0.0));
+        assert!(dabs.is_empty(), "held until the stroke shows a direction");
+        for i in 1..=20 {
+            let k = f64::from(i) / 20.0;
+            dabs.extend(e.add(StrokePoint::at(100.0 + (to.0 - 100.0) * k, 100.0 + (to.1 - 100.0) * k, 1.0, f64::from(i) * 8.0)));
+        }
+        dabs.extend(e.end());
+        dabs
+    };
+    let down = run((100.0, 200.0));
+    assert!(near(down[0].x, 100.0) && near(down[0].y, 100.0), "the first dab still lands where the pen did");
+    assert!(down.iter().all(|d| (d.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-6), "{}", down[0].rotation);
+    // A tap draws its one dab, at 0.
+    let mut e = StrokeEngine::new(b.clone(), [0.0; 3], 1);
+    assert!(e.begin(StrokePoint::at(5.0, 5.0, 1.0, 0.0)).is_empty());
+    let tap = e.end();
+    assert_eq!((tap.len(), tap[0].rotation), (1, 0.0));
+    // A round brush never waits.
+    assert_eq!(StrokeEngine::new(preset("hard-round").unwrap(), [0.0; 3], 1).begin(StrokePoint::at(5.0, 5.0, 1.0, 0.0)).len(), 1);
+}
+
+#[test]
+fn soft_skin_no_longer_scatters_and_its_tip_fades_out() {
+    let b = preset("pc-port-03").unwrap();
+    assert_eq!((b.spacing, b.dynamics.as_ref().and_then(|d| d.scatter)), (0.08, None));
+    let Tip::Image(m) = tip_for(&b.tip_id) else { panic!("image tip") };
+    for k in 0..32 {
+        let a = f64::from(k) * std::f64::consts::TAU / 32.0;
+        assert!(m.sample(0.5 + 0.49 * a.cos(), 0.5 + 0.49 * a.sin()) < 0.05, "no hard rim");
+    }
 }

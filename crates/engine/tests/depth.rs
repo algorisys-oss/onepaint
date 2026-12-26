@@ -85,7 +85,8 @@ fn float_documents_keep_f16_tiles() {
 #[test]
 fn an_8bit_stroke_core_matches_the_float_one() {
     // Soft edges blend in gamma space in 8-bit documents (spec 50); where the
-    // paint is opaque the two agree to the byte.
+    // paint is opaque the two agree to the byte, give or take the level the
+    // 8-bit dither can move the paint and its coverage by (v0.255.3).
     let (mut a, mut b) = (session(Depth::Rgba8), session(Depth::Rgba16F));
     for s in [&mut a, &mut b] {
         s.execute(Command::SetColor { rgba: Rgba::new(0.2, 0.5, 0.8, 1.0) }).unwrap();
@@ -103,7 +104,7 @@ fn an_8bit_stroke_core_matches_the_float_one() {
         checked += 1;
         let enc = onepaint_color::linear_to_srgb;
         for c in 0..3 {
-            assert!((enc(p[c]) - enc(q[c])).abs() <= 1.0 / 255.0, "{x},{y}");
+            assert!((enc(p[c]) - enc(q[c])).abs() <= 2.0 / 255.0, "{x},{y}: {p:?} {q:?}");
         }
     }
     assert!(checked > 100);
@@ -143,4 +144,40 @@ fn an_8bit_document_saves_and_reopens_as_8bit() {
     let (fa, fb) = (s.flatten(), t.flatten());
     let worst = fa.iter().zip(&fb).map(|(p, q)| (p - q).abs()).fold(0.0f32, f32::max);
     assert!(worst <= 1.0 / 255.0, "{worst}");
+}
+
+/// happypaint v0.255.3: a soft stroke's haze lands dithered, not in bands.
+#[test]
+fn a_soft_stroke_in_an_8bit_document_is_dithered() {
+    let paint = |depth: Depth| {
+        let mut s = session(depth);
+        s.execute(Command::AddLayer).unwrap();
+        s.execute(Command::SetBrushPreset { preset: Box::new(onepaint_brush::preset("soft-airbrush").unwrap()) }).unwrap();
+        s.execute(Command::SetBrushSize { size: 300.0 }).unwrap();
+        s.execute(Command::SetColor { rgba: Rgba::new(0.0, 0.0, 0.0, 1.0) }).unwrap();
+        s.stroke_begin(StrokePoint::at(300.0, 200.0, 0.4, 0.0));
+        s.stroke_end();
+        s
+    };
+    let (s8, s16) = (paint(Depth::Rgba8), paint(Depth::Rgba16F));
+    let alpha = |s: &Session, x: i32, y: i32| s.doc().layer(s.active()).unwrap().pixels.get(x, y)[3] * 255.0;
+    // The longest run of one value along the falloff.
+    let run = |s: &Session| {
+        let v: Vec<i32> = (170..290).map(|x| alpha(s, x, 200).round() as i32).collect();
+        v.chunk_by(|a, b| a == b).filter(|c| c[0] > 0).map(<[i32]>::len).max().unwrap()
+    };
+    assert!(run(&s8) < run(&s16), "bands broken up: {} vs {}", run(&s8), run(&s16));
+    // Within a level of the exact value, and right on average.
+    let (mut sum, mut n) = (0.0, 0.0);
+    for y in 100..300 {
+        for x in 200..400 {
+            let d = alpha(&s8, x, y) - alpha(&s16, x, y);
+            assert!(d.abs() <= 1.05, "({x}, {y}): {d}");
+            sum += d;
+            n += 1.0;
+        }
+    }
+    assert!((sum / n as f32).abs() < 0.03, "no lighter or darker: {}", sum / n as f32);
+    // The same stroke again lands the same grain (replays match).
+    assert_eq!(s8.flatten(), paint(Depth::Rgba8).flatten());
 }

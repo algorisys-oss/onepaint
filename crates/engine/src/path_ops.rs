@@ -40,6 +40,20 @@ pub(crate) fn read_paths(l: &Layer) -> Vec<PathSpec> {
     l.extra.get("paths").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
+/// How a document's shapes render: what its pixel values mean, and how it
+/// mixes pigment (a brush outline can glaze over itself).
+#[derive(Clone, Copy, Debug)]
+pub struct Mix {
+    pub space: onepaint_color::Space,
+    pub pigment: onepaint_color::pigment::PigmentModel,
+}
+
+impl Mix {
+    pub fn of(doc: &onepaint_doc::Document) -> Self {
+        Self { space: doc.space(), pigment: doc.pigment_model() }
+    }
+}
+
 fn composite_onto(dst: &mut Surface, src: &Surface, opacity: f32, space: onepaint_color::Space) {
     composite_mode(dst, src, opacity, BlendMode::Normal, space);
 }
@@ -124,7 +138,8 @@ fn clip_to(buf: &mut Surface, cov: &std::collections::HashMap<(i32, i32), Vec<u8
 /// vector renderer, brush strokes through the brush engine. A layer of only
 /// vector shapes draws in one parallel pass; hidden shapes, hidden groups
 /// and clip paths don't draw.
-pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: u32, space: onepaint_color::Space) -> Surface {
+pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: u32, mix: Mix) -> Surface {
+    let space = mix.space;
     if specs.iter().all(onepaint_vector::render::is_vector_spec) {
         return vector_surface(specs, tree, w, h, space, None);
     }
@@ -184,7 +199,7 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
             if let Some(cov) = onepaint_vector::render::clip_coverage(specs, tree, i, &buf.tile_keys(), TILE) {
                 clip_to(&mut buf, &cov);
             }
-            composite_mode(&mut out, &buf, st.opacity.clamp(0.0, 1.0), brush.blend_mode(), space);
+            composite_mode(&mut out, &buf, st.opacity.clamp(0.0, 1.0), brush.blend_mode().for_pigment(mix.pigment), space);
         }
     }
     out.prune_empty();
@@ -197,20 +212,13 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
 /// `vectorTree` change together, so one undo step restores both.
 /// An empty list keeps it a vector layer, ready for the next shape
 /// (happypaint `removePathObject`).
-pub(crate) fn write_paths(l: &mut Layer, specs: &[PathSpec], w: u32, h: u32, space: onepaint_color::Space) {
+pub(crate) fn write_paths(l: &mut Layer, specs: &[PathSpec], w: u32, h: u32, mix: Mix) {
     let old = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
-    write_paths_tree(l, specs, old.as_deref(), w, h, space);
+    write_paths_tree(l, specs, old.as_deref(), w, h, mix);
 }
 
 /// [`write_paths`] with `tree` as the group tree to reconcile against.
-pub(crate) fn write_paths_tree(
-    l: &mut Layer,
-    specs: &[PathSpec],
-    tree: Option<&[VectorNode]>,
-    w: u32,
-    h: u32,
-    space: onepaint_color::Space,
-) {
+pub(crate) fn write_paths_tree(l: &mut Layer, specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: u32, mix: Mix) {
     let mut specs = specs.to_vec();
     let tree = onepaint_vector::tree::reconcile_tree(tree, &mut specs);
     l.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap_or_default());
@@ -222,7 +230,7 @@ pub(crate) fn write_paths_tree(
             l.extra.remove("vectorTree");
         }
     }
-    l.pixels = render_paths(&specs, tree.as_deref(), w, h, space);
+    l.pixels = render_paths(&specs, tree.as_deref(), w, h, mix);
 }
 
 impl Session {
@@ -235,16 +243,18 @@ impl Session {
     }
 
     pub(crate) fn create_path_layer(&mut self, spec: PathSpec) -> Result<(), EngineError> {
-        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let (w, h) = (self.doc.width, self.doc.height);
+        let mix = crate::path_ops::Mix::of(&self.doc);
         let mut l = Layer::new("Path");
-        write_paths(&mut l, &[spec], w, h, space);
+        write_paths(&mut l, &[spec], w, h, mix);
         self.insert_above_active(Node::Layer(l))
     }
 
     pub(crate) fn create_vector_layer(&mut self, name: Option<String>) -> Result<(), EngineError> {
-        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let (w, h) = (self.doc.width, self.doc.height);
+        let mix = crate::path_ops::Mix::of(&self.doc);
         let mut l = Layer::new(name.as_deref().unwrap_or("Vector"));
-        write_paths(&mut l, &[], w, h, space);
+        write_paths(&mut l, &[], w, h, mix);
         self.insert_above_active(Node::Layer(l))
     }
 
@@ -268,12 +278,13 @@ impl Session {
         if !self.is_editable_vector_layer(id) {
             return Err(EngineError::NoSuchLayer(id.into()));
         }
-        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let (w, h) = (self.doc.width, self.doc.height);
+        let mix = crate::path_ops::Mix::of(&self.doc);
         let key = live.then(|| format!("paths:{id}"));
         self.tree_edit(key, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
                 let old = tree.or_else(|| onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")));
-                write_paths_tree(l, &specs, old.as_deref(), w, h, space);
+                write_paths_tree(l, &specs, old.as_deref(), w, h, mix);
             }
             crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())
@@ -284,12 +295,13 @@ impl Session {
         if !self.is_path_layer(id) {
             return Err(EngineError::NoSuchLayer(id.into()));
         }
-        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let (w, h) = (self.doc.width, self.doc.height);
+        let mix = crate::path_ops::Mix::of(&self.doc);
         self.tree_edit(None, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
                 let mut specs = read_paths(l);
                 specs.push(spec);
-                write_paths(l, &specs, w, h, space);
+                write_paths(l, &specs, w, h, mix);
             }
             Ok(())
         })
@@ -300,7 +312,8 @@ impl Session {
         if self.paths(id).len() <= index {
             return Err(EngineError::NoSuchLayer(format!("{id} path {index}")));
         }
-        let (w, h, space) = (self.doc.width, self.doc.height, self.doc.space());
+        let (w, h) = (self.doc.width, self.doc.height);
+        let mix = crate::path_ops::Mix::of(&self.doc);
         let key = spec.is_some().then(|| format!("path:{id}:{index}"));
         self.tree_edit(key, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
@@ -311,7 +324,7 @@ impl Session {
                         specs.remove(index);
                     }
                 }
-                write_paths(l, &specs, w, h, space);
+                write_paths(l, &specs, w, h, mix);
             }
             crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())

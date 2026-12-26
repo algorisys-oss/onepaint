@@ -9,7 +9,8 @@
 
 use crate::blend::{blend_px_at, blend_px_if, blend_px_in, clip_over};
 use crate::{
-    GHOST_PEG_KEY, GHOST_TINT_KEY, StrokeMode, StrokeOverlay, apply_stroke_px, apply_stroke_px_at, panel_clip, passes_through, riders,
+    GHOST_PEG_KEY, GHOST_TINT_KEY, StrokeMode, StrokeOverlay, apply_stroke_px, apply_stroke_px_at, panel_clip, panel_parts, passes_through,
+    riders,
 };
 use onepaint_color::Space;
 use onepaint_doc::{BlendIf, BlendMode, Document, Layer, Node, mask_k};
@@ -995,7 +996,15 @@ impl Planner<'_> {
         };
         let adjust = Arc::new(Adjust { prepared, gpu, at: [self.tx * TILE, self.ty * TILE] });
         let blend_if = if l.clipped { None } else { l.blend_if() };
-        self.ops.push(Op::Adjust { adjust, mask, density, vmask, mode: l.blend_mode.effective(), opacity: l.opacity, blend_if });
+        self.ops.push(Op::Adjust {
+            adjust,
+            mask,
+            density,
+            vmask,
+            mode: l.blend_mode.effective().for_pigment(self.frame.pigment),
+            opacity: l.opacity,
+            blend_if,
+        });
         Ok(())
     }
 
@@ -1012,7 +1021,7 @@ impl Planner<'_> {
     fn pop(&mut self, mode: BlendMode, opacity: f32, clip: bool, tint: Option<[f32; 3]>, blend_if: Option<BlendIf>) {
         self.depth -= 1;
         self.regs.pop();
-        self.ops.push(Op::Pop { mode: mode.effective(), opacity, clip, tint, blend_if });
+        self.ops.push(Op::Pop { mode: mode.effective().for_pigment(self.frame.pigment), opacity, clip, tint, blend_if });
     }
 
     /// A normal, fully opaque layer replaces its register (`c + top · 0`):
@@ -1090,18 +1099,39 @@ impl Planner<'_> {
                 }
                 Node::Group(g) => {
                     let clip = self.panel_clip(g);
-                    if g.visible && g.opacity > 0.0 && !g.children.is_empty() && !matches!(clip, Some(Clip::Empty)) {
+                    let (border, art) = panel_parts(g);
+                    let framed_out = matches!(clip, Some(Clip::Empty));
+                    if g.visible && g.opacity > 0.0 && !g.children.is_empty() && (!framed_out || border.is_some()) {
+                        // The panel's own border is the bottom of a register of its
+                        // own; the clipped art then blends over it, unclipped.
+                        if let Some(b) = border {
+                            self.push(Op::PushZero)?;
+                            if let Some(content) = self.content(b)? {
+                                self.ops.push(Op::Layer {
+                                    content,
+                                    mode: BlendMode::Normal,
+                                    opacity: b.opacity,
+                                    inherit_alpha: false,
+                                    blend_if: None,
+                                });
+                            }
+                        }
                         let styled = g.styles().filter(|s| s.is_active());
-                        if let Some(st) = styled {
+                        if framed_out {
+                            // Only the border reaches this tile.
+                        } else if let Some(st) = styled {
                             // Layer styles (spec 56): the register starts as the styled
                             // group; riders and pegs stay on the CPU.
                             let riders = nodes[i + 1..j].iter().any(|r| r.visible() && r.opacity() > 0.0);
                             if riders || g.extra.contains_key(GHOST_PEG_KEY) {
                                 return Err(Unsupported);
                             }
-                            let content = self.styled_content(st, g.children.clone(), &nodes[..i])?;
+                            let content = self.styled_content(st, art.to_vec(), &nodes[..i])?;
                             self.push(Op::PushContent(content))?;
                         } else if g.extra.contains_key(GHOST_PEG_KEY) {
+                            if art.len() != g.children.len() {
+                                return Err(Unsupported);
+                            }
                             // Spec 55: the group's content through its peg, as a register.
                             match self.pegged_content(g)? {
                                 Some(content) => self.push(Op::PushContent(content))?,
@@ -1111,13 +1141,16 @@ impl Planner<'_> {
                             self.push(Op::PushZero)?;
                             let outer = std::mem::replace(&mut self.reveal, Reveal::Clear);
                             let around = std::mem::take(&mut self.through);
-                            self.nodes(&g.children)?;
+                            self.nodes(&art)?;
                             self.through = around;
                             self.reveal = outer;
                         }
                         // A panel's frame clips the group before its riders go on.
                         if let Some(Clip::Partial(c)) = clip {
                             self.ops.push(Op::Coverage(c));
+                        }
+                        if border.is_some() && !framed_out {
+                            self.pop(BlendMode::Normal, 1.0, false, None, None);
                         }
                         self.clipped(&nodes[i + 1..j])?;
                         let tint = g.extra.get(GHOST_TINT_KEY).and_then(|v| serde_json::from_value::<[f32; 3]>(v.clone()).ok());
@@ -1153,7 +1186,7 @@ impl Planner<'_> {
                                 self.ops.extend(punch);
                                 self.ops.push(Op::Layer {
                                     content,
-                                    mode: l.blend_mode.effective(),
+                                    mode: l.blend_mode.effective().for_pigment(self.frame.pigment),
                                     opacity: l.opacity,
                                     inherit_alpha: l.inherit_alpha,
                                     // Inherit alpha has no Blend If.

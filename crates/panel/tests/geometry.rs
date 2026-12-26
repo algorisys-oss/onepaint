@@ -382,3 +382,22 @@ fn layout_presets_match_happypaint() {
     let got: Vec<(u32, u32)> = LAYOUT_PRESETS.iter().map(|l| (l.rows, l.cols)).collect();
     assert_eq!(got, vec![(1, 2), (2, 1), (2, 2), (3, 1), (3, 2), (4, 2)]);
 }
+
+// ── ringClearsPolygon (happypaint v0.256.4) ──
+
+#[test]
+fn ring_clears_polygon_cases() {
+    use onepaint_panel::geometry::{panel_border_outline, rect_outline, ring_clears_polygon, split_polygon_by_line};
+    let square = |x: f64, y: f64, w: f64, h: f64| rect_outline([x, y].into(), [x + w, y + h].into());
+    // Split halves: inset rings 24 px apart, a 4 px border.
+    assert!(ring_clears_polygon(&square(112.0, 12.0, 276.0, 276.0), &square(412.0, 12.0, 276.0, 276.0), 3.5));
+    assert!(!ring_clears_polygon(&square(0.0, 0.0, 100.0, 100.0), &square(102.0, 0.0, 100.0, 100.0), 3.5));
+    assert!(!ring_clears_polygon(&square(0.0, 0.0, 100.0, 100.0), &square(50.0, 50.0, 100.0, 100.0), 1.0));
+    // A slanted cut: the rings are one gutter (24 px) apart.
+    let page = rect_outline([20.0, 192.0].into(), [492.0, 364.0].into());
+    let (l, r) = split_polygon_by_line(&page, [300.0, 150.0].into(), [220.0, 400.0].into());
+    let (Some(a), Some(b)) = (panel_border_outline(&l, 24.0), panel_border_outline(&r, 24.0)) else { panic!("both halves have rings") };
+    assert!(ring_clears_polygon(&a, &b, 3.5) && ring_clears_polygon(&b, &a, 3.5));
+    assert!(ring_clears_polygon(&a, &b, 23.0));
+    assert!(!ring_clears_polygon(&a, &b, 25.0));
+}

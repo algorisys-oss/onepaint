@@ -79,7 +79,7 @@ impl Session {
                     size_pressure: fb.size_pressure,
                     flow_pressure: fb.flow_pressure,
                     spacing: None,
-                    wet: Some(WetParams { mix: w.mix, load: w.load, wetness: w.wetness, pigment: w.pigment }),
+                    wet: Some(WetParams { mix: w.mix, load: w.load, wetness: w.wetness, pigment: w.pigment, dab_spacing: w.dab_spacing }),
                     impasto: onepaint_brush::height::pigment_body(b.impasto_depth(), w.load),
                     blend: w.blend.clamp(0.0, 1.0),
                 }
@@ -92,7 +92,7 @@ impl Session {
                 size_pressure: b.size_pressure,
                 flow_pressure: b.flow_pressure,
                 spacing: Some(b.spacing),
-                wet: mixer.then_some(WetParams { mix: m.mix, load: m.load, wetness: m.wet, pigment: true }),
+                wet: mixer.then_some(WetParams { mix: m.mix, load: m.load, wetness: m.wet, pigment: true, dab_spacing: None }),
                 impasto: if mixer { onepaint_brush::height::pigment_body(b.impasto_depth(), m.load) } else { 0.0 },
                 blend: 0.0,
             },
@@ -110,10 +110,12 @@ impl Session {
         };
         let target = if to_mask { layer.mask.clone().unwrap_or_default() } else { layer.pixels.clone() };
         let alpha_lock = layer.alpha_lock && !to_mask;
-        // Relief: impasto builds a field; a blender only levels an existing one.
-        let relief = !to_mask && (params.impasto > 0.0 || (params.blend > 0.0 && layer.height.is_some()));
+        // Relief: impasto builds a field; a blender or the colour a wet brush
+        // lays (v0.256.5) only levels an existing one.
+        let relief = !to_mask && (params.impasto > 0.0 || ((params.blend > 0.0 || params.wet.is_some()) && layer.height.is_some()));
         let height = if relief { self.height_begin(&self.active) } else { None };
         let mut engine = Smudge::new(params, color, held, self.symmetry_transforms(), self.doc.bounds(), alpha_lock, p);
+        engine.set_pigment_model(self.doc.pigment_model());
         engine.set_space(if to_mask { onepaint_color::Space::Linear } else { self.doc.space() });
         self.smudge =
             Some(ActiveSmudge { layer: self.active.clone(), mask: to_mask, engine, before: target, dirty: Rect::default(), key, height });

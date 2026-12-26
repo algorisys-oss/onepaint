@@ -307,22 +307,25 @@ fn composite_nodes(nodes: &[Node], tx: i32, ty: i32, target: &mut Buf, ov: Optio
         match &nodes[i] {
             Node::Group(g) => {
                 let clip = panel_clip(g, tx, ty);
+                let (border, art) = panel_parts(g);
                 if passes_through(g, &nodes[i + 1..j]) {
                     if g.visible && g.opacity > 0.0 {
                         pass_through(&g.children, g.opacity, tx, ty, target, ov, frame);
                     }
-                } else if g.visible && g.opacity > 0.0 && !g.children.is_empty() && clip != Some(TileCoverage::Empty) {
+                } else if g.visible && g.opacity > 0.0 && !g.children.is_empty() && (clip != Some(TileCoverage::Empty) || border.is_some())
+                {
                     let group_tile = |x: i32, y: i32| match ghost_peg(g) {
-                        Some(peg) => pegged(&g.children, peg, x, y, ov, frame),
+                        Some(peg) => pegged(&art, peg, x, y, ov, frame),
                         None => {
                             let mut buf = zeros();
-                            composite_nodes(&g.children, x, y, &mut buf, ov, frame, None);
+                            composite_nodes(&art, x, y, &mut buf, ov, frame, None);
                             buf
                         }
                     };
-                    let mut buf = group_tile(tx, ty);
+                    let framed_out = clip == Some(TileCoverage::Empty);
+                    let mut buf = if framed_out { zeros() } else { group_tile(tx, ty) };
                     // Layer styles (spec 56) on the group's composite; riders clip to the result.
-                    if let Some(st) = g.styles().filter(LayerStyles::is_active) {
+                    if let Some(st) = g.styles().filter(|s| s.is_active() && !framed_out) {
                         let riders = nodes[i + 1..j].iter().any(|r| r.visible() && r.opacity() > 0.0);
                         let under = (!riders).then(|| target.clone());
                         let content = |x: i32, y: i32| Some(group_tile(x, y));
@@ -334,9 +337,19 @@ fn composite_nodes(nodes: &[Node], tx: i32, ty: i32, target: &mut Buf, ov: Optio
                             p.iter_mut().for_each(|v| *v *= k);
                         }
                     }
+                    // The panel's own border goes in under the clipped art, unclipped:
+                    // the frame's outer half lies outside the clip (v0.256.4).
+                    if let Some(b) = border
+                        && let Some(line) = layer_content(b, tx, ty, ov, frame)
+                    {
+                        let mut under = zeros();
+                        blend_into(&mut under, &line, BlendMode::Normal, b.opacity, frame.space, (tx, ty));
+                        blend_into(&mut under, &buf, BlendMode::Normal, 1.0, frame.space, (tx, ty));
+                        buf = under;
+                    }
                     draw_clipped(&mut buf, &nodes[i + 1..j], tx, ty, ov, frame);
                     ghost_tint(&mut buf, g);
-                    blend_into(target, &buf, g.blend_mode, g.opacity, frame.space, (tx, ty));
+                    blend_into(target, &buf, g.blend_mode.for_pigment(frame.pigment), g.opacity, frame.space, (tx, ty));
                 }
             }
             Node::Layer(l) => {
@@ -366,7 +379,15 @@ fn composite_nodes(nodes: &[Node], tx: i32, ty: i32, target: &mut Buf, ov: Optio
                             clip_into(target, &fam, l.opacity);
                         } else {
                             // The base's Blend If applies to the whole family.
-                            blend_into_if(target, &fam, l.blend_mode, l.opacity, frame.space, (tx, ty), l.blend_if().as_ref());
+                            blend_into_if(
+                                target,
+                                &fam,
+                                l.blend_mode.for_pigment(frame.pigment),
+                                l.opacity,
+                                frame.space,
+                                (tx, ty),
+                                l.blend_if().as_ref(),
+                            );
                         }
                     }
                 }
@@ -415,6 +436,22 @@ fn pass_through(children: &[Node], opacity: f32, tx: i32, ty: i32, target: &mut 
 pub(crate) fn panel_clip(g: &onepaint_doc::Group, tx: i32, ty: i32) -> Option<TileCoverage> {
     g.extra.get("panel")?;
     onepaint_panel::panel_of(g).map(|spec| tile_coverage(&spec, tx, ty))
+}
+
+/// A panel group's border layer, when it shows, and the children its frame
+/// clips (every child but the border). Plain groups give all their children.
+pub(crate) fn panel_parts(g: &onepaint_doc::Group) -> (Option<&Layer>, std::borrow::Cow<'_, [Node]>) {
+    use std::borrow::Cow;
+    let Some(i) = onepaint_panel::border_index(g) else { return (None, Cow::Borrowed(&g.children)) };
+    let art = if i == 0 {
+        Cow::Borrowed(&g.children[1..])
+    } else {
+        // The user moved the border up: rare, so the copy is fine.
+        let mut v = g.children.clone();
+        v.remove(i);
+        Cow::Owned(v)
+    };
+    (g.children[i].as_layer().filter(|l| l.visible && l.opacity > 0.0), art)
 }
 
 /// Key on a view-only group that tints its result like an onion-skin ghost.
@@ -559,7 +596,7 @@ fn draw_adjustment(target: &mut Buf, l: &Layer, adj: &onepaint_doc::Adjustment, 
         out[i..i + 4].copy_from_slice(&o);
     }
     let bif = if l.clipped { None } else { l.blend_if() };
-    blend_into_if(target, &out, l.blend_mode, l.opacity, frame.space, (tx, ty), bif.as_ref());
+    blend_into_if(target, &out, l.blend_mode.for_pigment(frame.pigment), l.opacity, frame.space, (tx, ty), bif.as_ref());
 }
 
 /// A styled layer's pixels (spec 56), as `draw_layer` draws a layer's own.
@@ -573,7 +610,7 @@ fn draw_styled(target: &mut Buf, l: &Layer, mut c: Buf, tx: i32, ty: i32, frame:
         }
     }
     let bif = if l.inherit_alpha { None } else { l.blend_if() };
-    blend_into_if(target, &c, l.blend_mode, l.opacity, frame.space, (tx, ty), bif.as_ref());
+    blend_into_if(target, &c, l.blend_mode.for_pigment(frame.pigment), l.opacity, frame.space, (tx, ty), bif.as_ref());
 }
 
 fn draw_layer(target: &mut Buf, l: &Layer, tx: i32, ty: i32, ov: Option<&StrokeOverlay>, frame: Frame) {
@@ -590,13 +627,13 @@ fn draw_layer(target: &mut Buf, l: &Layer, tx: i32, ty: i32, ov: Option<&StrokeO
     }
     // Inherit alpha has no Blend If (happypaint `compositeInheritAlpha`).
     let bif = if l.inherit_alpha { None } else { l.blend_if() };
-    blend_into_if(target, &c, l.blend_mode, l.opacity, frame.space, (tx, ty), bif.as_ref());
+    blend_into_if(target, &c, l.blend_mode.for_pigment(frame.pigment), l.opacity, frame.space, (tx, ty), bif.as_ref());
 }
 
 /// The document as a filter frame (size, DPI and space for tone and fill
 /// layers and the blends).
 pub fn doc_frame(doc: &Document) -> Frame {
-    Frame::region(0, 0, doc.width, doc.height, doc.dpi as f32).in_space(doc.space())
+    Frame::region(0, 0, doc.width, doc.height, doc.dpi as f32).in_space(doc.space()).with_pigment(doc.pigment_model())
 }
 
 /// Composite one tile as premultiplied f32 in the document's space (linear

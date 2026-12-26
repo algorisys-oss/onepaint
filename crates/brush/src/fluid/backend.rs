@@ -20,6 +20,8 @@ pub struct StepJob<'a> {
     pub oil: bool,
     /// Pigment mixing runs on sRGB values: 8-bit documents hold them (spec 50).
     pub space: onepaint_color::Space,
+    /// How the document mixes pigment.
+    pub pigment: onepaint_color::pigment::PigmentModel,
     pub tilt: [f32; 2],
     /// Paper: the grain tile, doc px per tile, strength (none = smooth).
     /// The grain's handle (a backend may keep it to cache the upload), doc
@@ -62,6 +64,7 @@ impl FluidSim {
             finger: &self.finger,
             oil: self.oil,
             space: self.space,
+            pigment: self.pigment,
             tilt,
             paper,
             walls: self.walls.as_deref(),

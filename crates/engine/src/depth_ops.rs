@@ -39,6 +39,29 @@ pub(crate) fn quantize_nodes(nodes: &mut [Node], done: &mut Converted) {
     }
 }
 
+/// Noise of one 8-bit level, centred on 0, at doc pixel (x, y) for a stroke
+/// `seed`. Added before a soft stroke is rounded to bytes, it keeps every
+/// value's mean exact, so faint slopes land as grain and not as bands
+/// (happypaint v0.255.3, the same hash).
+fn dither_noise(x: i32, y: i32, seed: u32) -> f32 {
+    fn hash(mut x: u32) -> u32 {
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb_352d);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846c_a68b);
+        x ^ (x >> 16)
+    }
+    (f64::from(hash(x as u32 ^ hash(y as u32 ^ hash(seed)))) / 4_294_967_296.0 - 0.5) as f32
+}
+
+/// Dither one premultiplied pixel: one noise value for all four channels, so
+/// the grain is in lightness, not colour.
+pub(crate) fn dither(px: onepaint_raster::Px, x: i32, y: i32, seed: u32) -> onepaint_raster::Px {
+    let n = dither_noise(x, y, seed) / 255.0;
+    let d = px.map(|v| (v + n).clamp(0.0, 1.0));
+    [d[0].min(d[3]), d[1].min(d[3]), d[2].min(d[3]), d[3]]
+}
+
 impl Session {
     pub(crate) fn eight_bit(&self) -> bool {
         self.doc.depth == Depth::Rgba8

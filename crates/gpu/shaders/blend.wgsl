@@ -30,6 +30,7 @@ const M_SUBTRACT: u32 = 24u;
 const M_DARKER_COLOR: u32 = 25u;
 const M_LIGHTER_COLOR: u32 = 26u;
 const M_DISSOLVE: u32 = 27u;
+const M_PIGMENT_SPECTRAL: u32 = 29u;
 
 
 fn sstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -150,6 +151,12 @@ fn blend_color(m: u32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
         case M_PIGMENT: {
             if (PIGMENT) {
                 return pigment_mix(b, s, 0.5);
+            }
+            return s;
+        }
+        case M_PIGMENT_SPECTRAL: {
+            if (PIGMENT) {
+                return spectral_mix(b, s, 0.5);
             }
             return s;
         }
