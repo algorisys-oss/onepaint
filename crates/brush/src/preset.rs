@@ -193,6 +193,11 @@ fn library() -> &'static Library {
     L.get_or_init(|| serde_json::from_str(LIBRARY_JSON).unwrap_or(Library { categories: Vec::new(), presets: Vec::new() }))
 }
 
+/// The built-in presets, borrowed.
+pub(crate) fn builtin() -> &'static [BrushPreset] {
+    &library().presets
+}
+
 /// Every built-in happypaint preset (124), in happypaint's order.
 /// Imported presets are in `user_presets()`.
 pub fn presets() -> Vec<BrushPreset> {

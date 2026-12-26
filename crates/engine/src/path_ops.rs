@@ -40,6 +40,24 @@ pub(crate) fn read_paths(l: &Layer) -> Vec<PathSpec> {
     l.extra.get("paths").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
+/// Connector labels' sizes, document px.
+pub const LABEL_SIZE: f64 = 14.0;
+pub const LABEL_SIZE_MIN: f64 = 4.0;
+pub const LABEL_SIZE_MAX: f64 = 400.0;
+
+fn layer_in<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Layer> {
+    nodes.iter().find_map(|n| match n {
+        Node::Layer(l) => (l.id == id).then_some(l),
+        Node::Group(g) => layer_in(&g.children, id),
+    })
+}
+
+/// `specs` with ids, its connectors following their shapes.
+fn settled(before: &[PathSpec], mut specs: Vec<PathSpec>) -> Vec<PathSpec> {
+    onepaint_vector::tree::ensure_shape_ids(&mut specs);
+    onepaint_vector::connectors::settle_connectors(before, specs)
+}
+
 /// How a document's shapes render: what its pixel values mean, and how it
 /// mixes pigment (a brush outline can glaze over itself).
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +158,7 @@ fn clip_to(buf: &mut Surface, cov: &std::collections::HashMap<(i32, i32), Vec<u8
 /// and clip paths don't draw.
 pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: u32, mix: Mix) -> Surface {
     let space = mix.space;
+    let specs = &onepaint_vector::connector_jumps::jumped(specs);
     if specs.iter().all(onepaint_vector::render::is_vector_spec) {
         return vector_surface(specs, tree, w, h, space, None);
     }
@@ -281,6 +300,8 @@ impl Session {
         let (w, h) = (self.doc.width, self.doc.height);
         let mix = crate::path_ops::Mix::of(&self.doc);
         let key = live.then(|| format!("paths:{id}"));
+        let before = self.paths_before(id, key.as_deref());
+        let specs = settled(&before, specs);
         self.tree_edit(key, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
                 let old = tree.or_else(|| onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")));
@@ -291,6 +312,65 @@ impl Session {
         })
     }
 
+    /// A layer's shapes before the edit coming with `key`: for one that will
+    /// join a live edit, before that one began.
+    fn paths_before(&mut self, id: &str, key: Option<&str>) -> Vec<PathSpec> {
+        let sealed = self.history_sealed;
+        if let (Some(key), Some(crate::Change::Tree { before, key: Some(k), .. })) = (key.filter(|_| !sealed), self.history.top_mut())
+            && k == key
+            && let Some(l) = layer_in(before, id)
+        {
+            return read_paths(l);
+        }
+        self.paths(id)
+    }
+
+    /// Set a connector's label (empty: remove it): its text as outlines in
+    /// the connector's colour, on a shape that rides along the line. One
+    /// undo step.
+    pub(crate) fn set_connector_label(&mut self, id: &str, connector: &str, text: &str, size: f64) -> Result<(), EngineError> {
+        use onepaint_stroke::connector::ConnectorLabel;
+        let mut specs = self.paths(id);
+        let bad = || EngineError::Invalid("not a connector".into());
+        let at = specs.iter().position(|s| s.id.as_deref() == Some(connector)).ok_or_else(bad)?;
+        let color = specs[at].stroke.as_ref().map_or(([0.0; 3], 1.0), |s| (s.color, s.opacity));
+        let c = specs[at].connector.as_mut().ok_or_else(bad)?;
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+        if text.is_empty() {
+            if c.label.take().is_none() {
+                return Ok(());
+            }
+            specs.retain(|s| s.label_for.as_deref() != Some(connector));
+            return self.set_path_objects(id, specs, None, false);
+        }
+        let size = if size.is_finite() { size.clamp(LABEL_SIZE_MIN, LABEL_SIZE_MAX) } else { LABEL_SIZE };
+        let spec = onepaint_text::TextSpec { text: text.clone(), font_size_px: size, ..Default::default() };
+        let subpaths: Vec<_> =
+            onepaint_text::outline::outline_specs(&spec).into_iter().filter(|s| s.fill.is_some()).flat_map(|s| s.subpaths).collect();
+        if subpaths.is_empty() {
+            return Err(EngineError::Invalid("could not draw that label".into()));
+        }
+        c.label = Some(ConnectorLabel { text, at: c.label.as_ref().map_or(0.5, |l| l.at), size });
+        let mut label = PathSpec {
+            subpaths,
+            fill: Some(onepaint_stroke::bezier::PathFill { color: color.0, opacity: color.1, ..Default::default() }),
+            fill_rule: Some(onepaint_stroke::bezier::FillRule::Nonzero),
+            label_for: Some(connector.into()),
+            ..Default::default()
+        };
+        if let Some(p) = onepaint_vector::connectors::place_label(&label, &specs[at]) {
+            label = p;
+        }
+        match specs.iter().position(|s| s.label_for.as_deref() == Some(connector)) {
+            Some(i) => {
+                label.id = specs[i].id.take();
+                specs[i] = label;
+            }
+            None => specs.push(label),
+        }
+        self.set_path_objects(id, specs, None, false)
+    }
+
     pub(crate) fn add_path_object(&mut self, id: &str, spec: PathSpec) -> Result<(), EngineError> {
         if !self.is_path_layer(id) {
             return Err(EngineError::NoSuchLayer(id.into()));
@@ -299,9 +379,10 @@ impl Session {
         let mix = crate::path_ops::Mix::of(&self.doc);
         self.tree_edit(None, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
-                let mut specs = read_paths(l);
+                let before = read_paths(l);
+                let mut specs = before.clone();
                 specs.push(spec);
-                write_paths(l, &specs, w, h, mix);
+                write_paths(l, &settled(&before, specs), w, h, mix);
             }
             Ok(())
         })
@@ -315,16 +396,22 @@ impl Session {
         let (w, h) = (self.doc.width, self.doc.height);
         let mix = crate::path_ops::Mix::of(&self.doc);
         let key = spec.is_some().then(|| format!("path:{id}:{index}"));
+        // This shape as the gesture found it; the others as they are now.
+        let first = self.paths_before(id, key.as_deref()).get(index).cloned();
         self.tree_edit(key, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
-                let mut specs = read_paths(l);
+                let mut before = read_paths(l);
+                let mut specs = before.clone();
+                if let (Some(b), Some(first)) = (before.get_mut(index), first) {
+                    *b = first;
+                }
                 match spec {
                     Some(sp) => specs[index] = sp,
                     None => {
                         specs.remove(index);
                     }
                 }
-                write_paths(l, &specs, w, h, mix);
+                write_paths(l, &settled(&before, specs), w, h, mix);
             }
             crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())
@@ -460,71 +547,69 @@ impl Session {
 }
 
 impl Session {
-    /// Brush fill mode (PE:1779): the stroke's silhouette filled with the
-    /// current colour at `opacity`, replicated through symmetry, confined to
-    /// the selection, honouring alpha lock; one undo step.
-    pub(crate) fn fill_shape(&mut self, points: Vec<[f64; 2]>, opacity: f32) -> Result<(), EngineError> {
+    /// The shape's silhouette (even-odd) filled with the current colour at
+    /// `opacity`, or erased by it, replicated through symmetry and confined
+    /// to the selection; one undo step (happypaint `fillShape`). Alpha lock
+    /// recolours in place, and blocks erasing. Without `antialias` a pixel is
+    /// in when half of it or more is.
+    pub(crate) fn fill_shape(&mut self, points: &[[f64; 2]], opacity: f32, erase: bool, antialias: bool) {
+        use onepaint_panel::geometry::Pt;
         if points.len() < 3 {
-            return Ok(());
+            return;
         }
         self.ensure_raster();
-        let Some(l) = self.doc.layer(&self.active) else { return Ok(()) };
-        if !l.visible || l.locked || l.adjustment.is_some() {
-            return Ok(());
+        let Some(l) = self.doc.layer(&self.active) else { return };
+        if !l.visible || l.locked || l.adjustment.is_some() || (erase && l.alpha_lock) {
+            return;
         }
-        let (w, h) = (self.doc.width, self.doc.height);
+        let alpha_lock = l.alpha_lock;
         let tfs = self.symmetry_transforms();
-        let polys: Vec<Vec<[f64; 2]>> = if tfs.is_empty() {
-            vec![points]
+        let polys: Vec<Vec<Pt>> = if tfs.is_empty() {
+            vec![points.iter().map(|p| Pt { x: p[0], y: p[1] }).collect()]
         } else {
-            tfs.iter()
-                .map(|t| {
-                    points
-                        .iter()
-                        .map(|p| {
-                            let q = t.apply(p[0], p[1]);
-                            [q.0, q.1]
-                        })
-                        .collect()
-                })
-                .collect()
+            let at = |t: &onepaint_brush::symmetry::SymTransform, p: &[f64; 2]| {
+                let (x, y) = t.apply(p[0], p[1]);
+                Pt { x, y }
+            };
+            tfs.iter().map(|t| points.iter().map(|p| at(t, p)).collect()).collect()
         };
-        let mut cov = vec![0u8; (w * h) as usize];
+        // Only the shape's own box, inside the canvas, is rasterized.
+        let (w, h) = (f64::from(self.doc.width), f64::from(self.doc.height));
+        let (mut lo, mut hi) = ([w, h], [0.0f64; 2]);
+        for p in polys.iter().flatten() {
+            lo = [lo[0].min(p.x.floor()).max(0.0), lo[1].min(p.y.floor()).max(0.0)];
+            hi = [hi[0].max(p.x.ceil()).min(w), hi[1].max(p.y.ceil()).min(h)];
+        }
+        if hi[0] <= lo[0] || hi[1] <= lo[1] {
+            return;
+        }
+        let r = Rect::new(lo[0] as i32, lo[1] as i32, (hi[0] - lo[0]) as i32, (hi[1] - lo[1]) as i32);
+        let mut cov = vec![0u8; r.w as usize * r.h as usize];
         for poly in &polys {
-            let m = rasterize_polygons(w, h, std::slice::from_ref(poly));
-            cov.iter_mut().zip(m.data()).for_each(|(c, &v)| *c = (*c).max(v));
+            let one = onepaint_panel::coverage::rasterize_coverage(std::slice::from_ref(poly), r.x, r.y, r.w as u32, r.h as u32);
+            cov.iter_mut().zip(one).for_each(|(c, v)| *c = (*c).max(v));
+        }
+        if !antialias {
+            cov.iter_mut().for_each(|c| *c = if *c >= 128 { 255 } else { 0 });
         }
         let sel = self.clip.clone();
         let c = self.doc.space().pixel(self.color);
         let id = self.active.clone();
-        self.tree_edit(None, |s| {
-            let Some(l) = s.doc.layer_mut(&id) else { return Ok(()) };
-            let mode = if l.alpha_lock { StrokeMode::AlphaLock(BlendMode::Normal) } else { StrokeMode::Paint(BlendMode::Normal) };
-            let mut buf = Surface::new();
-            let data: Vec<f32> = cov
-                .iter()
-                .enumerate()
-                .flat_map(|(i, &v)| {
-                    let k = sel.as_ref().map_or(1.0, |m| m.data()[i] as f32 / 255.0);
-                    let a = v as f32 / 255.0 * k;
-                    [c[0] * a, c[1] * a, c[2] * a, a]
-                })
-                .collect();
-            buf.write_rect(Rect::new(0, 0, w as i32, h as i32), &data);
-            buf.prune_empty();
-            for (tx, ty) in buf.tile_keys() {
-                let Some(src) = buf.tile(tx, ty) else { continue };
-                let s32 = src.to_f32();
-                let mut d = l.pixels.tile(tx, ty).map(|t| t.to_f32()).unwrap_or_else(|| vec![0.0; TILE_PX * 4]);
-                for i in (0..d.len()).step_by(4) {
-                    let o =
-                        apply_stroke_px([d[i], d[i + 1], d[i + 2], d[i + 3]], [s32[i], s32[i + 1], s32[i + 2], s32[i + 3]], opacity, mode);
-                    d[i..i + 4].copy_from_slice(&o);
-                }
-                l.pixels.set_tile(tx, ty, Some(Arc::new(Tile::from_f32(&d))));
+        self.modify_layer(&id, r, |x, y, p| {
+            let v = cov[(y - r.y) as usize * r.w as usize + (x - r.x) as usize];
+            let a = f32::from(v) / 255.0 * opacity * sel.as_ref().map_or(1.0, |m| m.coverage(x, y));
+            if a <= 0.0 {
+                return p;
             }
-            Ok(())
-        })
+            let k = 1.0 - a;
+            if erase {
+                p.map(|v| v * k)
+            } else if alpha_lock {
+                [c[0] * a * p[3] + p[0] * k, c[1] * a * p[3] + p[1] * k, c[2] * a * p[3] + p[2] * k, p[3]]
+            } else {
+                [c[0] * a + p[0] * k, c[1] * a + p[1] * k, c[2] * a + p[2] * k, a + p[3] * k]
+            }
+        });
     }
 }
 

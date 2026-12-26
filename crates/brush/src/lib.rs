@@ -4,6 +4,7 @@
 //! `stamp-renderer.ts`; see `docs/specs/03-brush-stroke.md`.
 
 mod assets;
+pub mod dip_ink;
 pub mod fluid;
 pub mod height;
 pub mod noise_grain;
@@ -126,6 +127,10 @@ pub struct StrokeEngine {
     brush: BrushPreset,
     color: [f32; 3],
     rng: Mulberry32,
+    /// The nib's ink (dip ink); `None` = endless.
+    ink: Option<dip_ink::DipInk>,
+    /// Dry-nib noise, made on the first dry dab.
+    ink_streak: Option<dip_ink::DryStreak>,
     smoother: Smoother,
     stabilizer: Option<Stabilizer>,
     sampler: Sampler,
@@ -212,6 +217,8 @@ impl StrokeEngine {
             color: color_linear,
             space: onepaint_color::Space::Linear,
             rng: Mulberry32::new(seed),
+            ink: None,
+            ink_streak: None,
             sampler: Sampler::new(),
             prev_pos: None,
             dir: (1.0, 0.0),
@@ -288,6 +295,17 @@ impl StrokeEngine {
             }
         }
         out
+    }
+
+    /// Draw with this much ink on the nib (`None` = endless).
+    pub fn set_dip_ink(&mut self, ink: Option<dip_ink::DipInk>) {
+        self.ink = ink.map(dip_ink::DipInk::coerced);
+        self.ink_streak = None;
+    }
+
+    /// Ink left on the nib, when it runs on dipped ink.
+    pub fn ink_left(&self) -> Option<f64> {
+        self.ink.map(|i| i.level)
     }
 
     pub fn tip(&self) -> &Tip {
@@ -475,12 +493,25 @@ impl StrokeEngine {
             self.index += 1;
             let cp = curved_pressure(b, s.pressure);
             let (shade_size, shade_flow) = shade.map_or((1.0, 1.0), |s| s.factors(tilt));
-            let radius = (base_radius(b, &state, cp) * (1.0 - b.speed_size * speed) * shade_size).max(0.5);
+            // A nib running dry pales, then scratches.
+            let (ink_flow, ink_size) = self.ink.map_or((1.0, 1.0), |ink| {
+                let streak = if ink.level < dip_ink::INK_DRY_FROM {
+                    let rng = &mut self.rng;
+                    self.ink_streak.get_or_insert_with(|| dip_ink::DryStreak::new(rng)).at(self.cum_dist, rng)
+                } else {
+                    0.5
+                };
+                dip_ink::ink_factors(ink.level, streak)
+            });
+            let radius = (base_radius(b, &state, cp) * (1.0 - b.speed_size * speed) * shade_size * ink_size).max(0.5);
+            if let Some(ink) = &mut self.ink {
+                ink.level = (ink.level - dip_ink::ink_use(dlen, radius, b.size, ink.per_dip)).max(0.0);
+            }
             let base_alpha = match &b.dynamics {
                 Some(d) if !d.flow.is_empty() => b.flow * eval_bindings(&d.flow, &state, d.flow_combine),
                 _ => flow_for(b, cp),
             };
-            let target = clamp01(base_alpha * (1.0 - b.speed_flow * speed) * shade_flow);
+            let target = clamp01(base_alpha * (1.0 - b.speed_flow * speed) * shade_flow * ink_flow);
             let alpha = if b.wash { target } else { linearize_alpha(target, b.spacing, b.opaque_linearize.unwrap_or(0.9)) };
             let hardness = match &b.dynamics {
                 Some(d) if !d.hardness.is_empty() => (b.hardness * eval_bindings(&d.hardness, &state, d.hardness_combine)).clamp(0.0, 0.98),

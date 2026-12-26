@@ -5,7 +5,9 @@
 //! `engine/brush/dynamics.ts` and `engine/util/rng.ts`; see `docs/specs/03-brush-stroke.md`.
 
 pub mod appearance;
+pub mod arrowheads;
 pub mod bezier;
+pub mod connector;
 pub mod corners;
 pub mod effects;
 pub mod fisheye;

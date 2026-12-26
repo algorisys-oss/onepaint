@@ -33,7 +33,12 @@ is the current, complete feature list.
 - Feather, grow, shrink and smooth.
 - Marching ants.
 - Painting clipped to the selection.
-- The paint bucket, the eyedropper tool, clear and fill selection.
+- The paint bucket, with Close gaps so a fill does not leak through small
+  openings in the line art; Lasso Fill and Lasso Erase for freehand shapes;
+  Tone, which fills with a screentone layer.
+- Arrowheads, and connectors that join two shapes and follow them.
+- Dip ink: an ink nib that runs dry until you dip it again.
+- The eyedropper tool, clear and fill selection.
 
 **Slice 3 (move and arrange) is complete.** It includes:
 

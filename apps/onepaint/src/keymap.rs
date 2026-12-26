@@ -37,7 +37,7 @@ impl Category {
 }
 
 macro_rules! actions {
-    ($($v:ident = $id:literal, $label:literal, $cat:ident, [$($d:literal),+];)+) => {
+    ($($v:ident = $id:literal, $label:literal, $cat:ident, [$($d:literal),*];)+) => {
         /// Every rebindable action, in happypaint's registry order (the first
         /// action bound to a combo wins).
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,7 +56,7 @@ macro_rules! actions {
                 match self { $(Action::$v => Category::$cat),+ }
             }
             pub fn defaults(self) -> &'static [&'static str] {
-                match self { $(Action::$v => &[$($d),+]),+ }
+                match self { $(Action::$v => &[$($d),*]),+ }
             }
         }
     };
@@ -66,6 +66,8 @@ actions! {
     ToolBrush = "tool-brush", "Brush", Tools, ["b"];
     ToolEraser = "tool-eraser", "Eraser", Tools, ["e"];
     ToolFill = "tool-fill", "Fill (bucket)", Tools, ["g"];
+    ToolLassoFill = "tool-lasso-fill", "Lasso Fill", Tools, [];
+    ToolLassoErase = "tool-lasso-erase", "Lasso Erase", Tools, [];
     ToolEyedropper = "tool-eyedropper", "Eyedropper (colour picker)", Tools, ["i"];
     ToolMove = "tool-move", "Move / transform", Tools, ["v", "ctrl+t"];
     ToolPan = "tool-pan", "Pan (hand) — hold Space for a temporary pan", Tools, ["h"];
@@ -75,6 +77,7 @@ actions! {
     ToolPen = "tool-pen", "Pen (vector path)", Tools, ["p"];
     ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon / star)", Tools, ["u"];
     ToolPencil = "tool-pencil", "Pencil — freehand into an editable path (Shape tool, vector layers)", Tools, ["shift+n"];
+    ToolConnector = "tool-connector", "Connector (join shapes)", Tools, [];
     ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
     ToolArtboard = "tool-artboard", "Artboard", Tools, ["shift+c"];
     VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];
@@ -94,6 +97,7 @@ actions! {
     BrushSizeUp = "brush-size-up", "Brush size up", Brush, ["]"];
     BrushAngleDown = "brush-angle-down", "Brush angle −15°", Brush, ["{"];
     BrushAngleUp = "brush-angle-up", "Brush angle +15°", Brush, ["}"];
+    DipInk = "dip-ink", "Dip the pen (dip-ink mode)", Brush, ["q"];
     ToggleFillShape = "toggle-fill-shape", "Fill mode (silhouette)", Brush, ["f"];
     ColorSwap = "color-swap", "Swap foreground / background colour", Brush, ["x"];
     ColorReset = "color-reset", "Reset colours to black & white", Brush, ["d"];
@@ -366,7 +370,8 @@ mod tests {
     fn defaults_are_unique_and_well_formed() {
         let mut seen = std::collections::HashSet::new();
         for a in Action::ALL {
-            assert!(!a.defaults().is_empty());
+            // The Lasso methods and the Connector live in the command palette; bind a key in Settings.
+            assert!(!a.defaults().is_empty() || matches!(a, Action::ToolLassoFill | Action::ToolLassoErase | Action::ToolConnector));
             for d in a.defaults() {
                 assert!(is_valid(d), "{d}");
                 assert!(seen.insert(*d), "{d} is bound twice");

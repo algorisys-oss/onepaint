@@ -2,6 +2,7 @@
 //! (happypaint `state/vector-style-store.ts`). Pure: the app keeps the
 //! [`VectorStyle`] in its settings.
 
+use onepaint_stroke::arrowheads::{ArrowHead, ArrowHeadKind, HEAD_OFFSET_MAX, HEAD_SCALE_MAX, HEAD_SCALE_MIN};
 use onepaint_stroke::bezier::{LineCap, LineJoin, PathFill, PathSpec, PathStroke, StrokeKind};
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,56 @@ pub enum FillFrom {
     Bg,
 }
 
+/// One end's arrowhead as the bar holds it. Its size, offset and flip stay
+/// while there is no head, for the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeadStyle {
+    pub kind: Option<ArrowHeadKind>,
+    /// Percent of the default size.
+    pub scale: f64,
+    /// Px along the line, + out past its end.
+    pub offset: f64,
+    pub flip: bool,
+}
+
+impl Default for HeadStyle {
+    fn default() -> Self {
+        Self { kind: None, scale: 100.0, offset: 0.0, flip: false }
+    }
+}
+
+pub const HEAD_PCT_MIN: f64 = HEAD_SCALE_MIN * 100.0;
+pub const HEAD_PCT_MAX: f64 = HEAD_SCALE_MAX * 100.0;
+
+impl HeadStyle {
+    fn sane(mut self) -> Self {
+        self.scale = if self.scale.is_finite() { self.scale.clamp(HEAD_PCT_MIN, HEAD_PCT_MAX) } else { 100.0 };
+        self.offset = if self.offset.is_finite() { self.offset.clamp(-HEAD_OFFSET_MAX, HEAD_OFFSET_MAX) } else { 0.0 };
+        self
+    }
+
+    /// The stroke's field; defaults are left out.
+    pub fn head(self) -> Option<ArrowHead> {
+        let s = self.sane();
+        s.kind.map(|kind| ArrowHead {
+            kind,
+            scale: (s.scale != 100.0).then_some(s.scale / 100.0),
+            offset: (s.offset != 0.0).then_some(s.offset),
+            flip: (s.flip && kind.flips()).then_some(true),
+        })
+    }
+
+    fn of(h: Option<&ArrowHead>) -> Self {
+        h.map_or_else(Self::default, |h| Self {
+            kind: Some(h.kind),
+            scale: (h.scale.unwrap_or(1.0) * 100.0).round(),
+            offset: h.offset.unwrap_or(0.0),
+            flip: h.flip.unwrap_or(false),
+        })
+    }
+}
+
 /// The Pen's and Shape tool's style for new shapes, and what the style bar
 /// shows for a selection. Unknown or bad values read back as the default.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,6 +100,9 @@ pub struct VectorStyle {
     pub join: LineJoin,
     pub dash: DashPreset,
     pub fill_from: FillFrom,
+    /// Arrowheads on open plain lines.
+    pub start: HeadStyle,
+    pub end: HeadStyle,
 }
 
 impl Default for VectorStyle {
@@ -60,6 +114,8 @@ impl Default for VectorStyle {
             join: LineJoin::Round,
             dash: DashPreset::Solid,
             fill_from: FillFrom::Fg,
+            start: HeadStyle::default(),
+            end: HeadStyle::default(),
         }
     }
 }
@@ -68,7 +124,14 @@ impl VectorStyle {
     /// The style with its width clamped to the allowed range.
     pub fn sane(mut self) -> Self {
         self.width = if self.width.is_finite() { self.width.clamp(WIDTH_MIN, WIDTH_MAX) } else { 4.0 };
+        (self.start, self.end) = (self.start.sane(), self.end.sane());
         self
+    }
+
+    /// The size the bar's Head field shows: the end's, or the start's while
+    /// there is no end head.
+    pub fn head_scale(&self) -> f64 {
+        if self.end.kind.is_some() { self.end.scale } else { self.start.scale }
     }
 }
 
@@ -119,6 +182,8 @@ pub fn stroke_for_new_path(style: &VectorStyle, brush: &BrushRef, color: [f32; 3
             cap: Some(style.cap),
             join: Some(style.join),
             dash: dash_for(style.dash, style.width),
+            start_head: style.start.head(),
+            end_head: style.end.head(),
             ..base
         },
     }
@@ -143,6 +208,8 @@ pub fn style_from_spec(spec: &PathSpec, fallback: &VectorStyle) -> Option<Vector
         join: s.join.unwrap_or(LineJoin::Round),
         dash: dash_preset_of(s.dash.as_deref(), s.size),
         fill_from: fallback.fill_from,
+        start: HeadStyle::of(s.start_head.as_ref()),
+        end: HeadStyle::of(s.end_head.as_ref()),
     })
 }
 
@@ -153,15 +220,25 @@ pub fn style_from_spec(spec: &PathSpec, fallback: &VectorStyle) -> Option<Vector
 pub fn restyle_spec(spec: &PathSpec, style: &VectorStyle, seed: u32) -> PathSpec {
     let Some(s) = &spec.stroke else { return spec.clone() };
     let stroke = match style.stroke {
-        StrokeStyle::Brush => {
-            PathStroke { kind: None, cap: None, join: None, miter_limit: None, dash: None, seed: s.seed.or(Some(seed)), ..s.clone() }
-        }
+        StrokeStyle::Brush => PathStroke {
+            kind: None,
+            cap: None,
+            join: None,
+            miter_limit: None,
+            dash: None,
+            start_head: None,
+            end_head: None,
+            seed: s.seed.or(Some(seed)),
+            ..s.clone()
+        },
         StrokeStyle::Plain => PathStroke {
             kind: Some(StrokeKind::Plain),
             size: style.width,
             cap: Some(style.cap),
             join: Some(style.join),
             dash: dash_for(style.dash, style.width),
+            start_head: style.start.head(),
+            end_head: style.end.head(),
             ..s.clone()
         },
     };

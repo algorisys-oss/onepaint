@@ -101,6 +101,11 @@ pub enum Command {
     SetPigmentModel {
         model: onepaint_color::pigment::PigmentModel,
     },
+    /// The ink on the nib for the next brush strokes (dip ink); each stroke
+    /// uses some. `None` = endless ink.
+    SetDipInk {
+        ink: Option<onepaint_brush::dip_ink::DipInk>,
+    },
     /// Canvas tilt for wet paint (direction × strength, each -1..1).
     SetWetTilt {
         x: f32,
@@ -208,10 +213,17 @@ pub enum Command {
     FillPath,
     /// End live-edit coalescing: the next edit is a new undo step.
     SealHistory,
-    /// Brush fill mode: fill a freehand silhouette (doc px) at `opacity`.
+    /// Fill a freehand silhouette (doc px) at `opacity`: the brush's fill
+    /// mode, Lasso Fill, and with `erase` Lasso Erase.
     FillShape {
         points: Vec<[f64; 2]>,
         opacity: f32,
+        #[serde(default)]
+        erase: bool,
+        /// Soft coverage along the edge. Absent in older recordings, which
+        /// replay hard-edged as they were drawn.
+        #[serde(default)]
+        antialias: bool,
     },
     /// Switch the transform in progress to 4-corner distort.
     BeginDistort,
@@ -361,6 +373,9 @@ pub enum Command {
         mode: onepaint_selection::Mode,
         contiguous: bool,
         sample_all: bool,
+        /// Close openings up to this many px in the lines (contiguous only; 0 = off).
+        #[serde(default)]
+        gap: u32,
     },
     SelectAll,
     Deselect,
@@ -382,6 +397,25 @@ pub enum Command {
         y: i32,
         tolerance: f32,
         grow: u32,
+        /// Close openings up to this many px in the lines (0 = off).
+        #[serde(default)]
+        gap: u32,
+    },
+    /// A connector's label; empty text removes it.
+    SetConnectorLabel {
+        id: NodeId,
+        connector: String,
+        text: String,
+        size: f64,
+    },
+    /// Tone fill: a screentone layer over the region a tap picks, its mask
+    /// ready to scrape with the eraser; one undo step.
+    ToneFill {
+        x: i32,
+        y: i32,
+        tolerance: f32,
+        grow: u32,
+        gap: u32,
     },
     /// A watercolour wash over the region a tap picks, in the current colour
     /// (spec 58 C): it spreads out from the tap and dries like wet paint.
@@ -530,6 +564,9 @@ pub enum Command {
 pub struct WashFillOptions {
     pub tolerance: f32,
     pub grow: u32,
+    /// Close openings up to this many px in the lines (0 = off).
+    #[serde(default)]
+    pub gap: u32,
     pub sample_all: bool,
     pub water: f32,
     pub pigment: f32,

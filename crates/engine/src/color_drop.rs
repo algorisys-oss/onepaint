@@ -15,8 +15,8 @@ pub(crate) struct ColorDrop {
     /// The rect the current preview touched.
     last: Option<Rect>,
     color: Rgba,
-    /// The fill the preview shows: seed pixel, threshold, grow.
-    shown: Option<((i32, i32), f32, u32)>,
+    /// The fill the preview shows: seed pixel, threshold, grow, gap.
+    shown: Option<((i32, i32), f32, u32, u32)>,
     /// Fills computed this session (a hold costs none).
     fills: u32,
 }
@@ -25,7 +25,7 @@ impl Session {
     /// Start a ColorDrop on the active layer at doc (x, y) with `color`.
     /// Returns false (no preview) for a hidden, locked, text, path,
     /// adjustment or group layer, or while something else is in progress.
-    pub fn begin_color_drop(&mut self, x: f64, y: f64, color: Rgba, tolerance: f32, grow: u32) -> bool {
+    pub fn begin_color_drop(&mut self, x: f64, y: f64, color: Rgba, tolerance: f32, grow: u32, gap: u32) -> bool {
         if self.color_drop.is_some() || self.stroke.is_some() || self.transform.is_some() || self.filter.is_some() {
             return false;
         }
@@ -37,15 +37,15 @@ impl Session {
             return false;
         };
         self.color_drop = Some(ColorDrop { layer: id, original: l.pixels.clone(), last: None, color, shown: None, fills: 0 });
-        self.update_color_drop(x, y, tolerance, grow);
+        self.update_color_drop(x, y, tolerance, grow, gap);
         true
     }
 
     /// Move the seed or change the threshold: refill from the snapshot.
-    /// Holding still (same seed pixel, threshold and grow) costs nothing.
-    pub fn update_color_drop(&mut self, x: f64, y: f64, tolerance: f32, grow: u32) {
+    /// Holding still (same seed pixel and settings) costs nothing.
+    pub fn update_color_drop(&mut self, x: f64, y: f64, tolerance: f32, grow: u32, gap: u32) {
         let (tolerance, grow) = (tolerance.clamp(0.0, 1.0), grow.min(8));
-        let key = ((x.floor() as i32, y.floor() as i32), tolerance, grow);
+        let key = ((x.floor() as i32, y.floor() as i32), tolerance, grow, gap);
         let Some(cd) = self.color_drop.as_mut() else {
             return;
         };
@@ -59,7 +59,7 @@ impl Session {
             self.restore_color_drop_rect(r);
         }
         let saved = std::mem::replace(&mut self.color, color);
-        let fill = self.bucket(&id, key.0.0, key.0.1, tolerance, grow);
+        let fill = self.bucket(&id, key.0.0, key.0.1, tolerance, grow, gap);
         self.color = saved;
         let Some(b) = fill else {
             return;

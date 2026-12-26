@@ -21,6 +21,9 @@ pub enum ShapeKind {
     /// The Blob Brush (happypaint v0.252.15): a freehand stroke painted as a
     /// filled shape at the brush size, merged with same-colour shapes.
     Blob,
+    /// Joins two shapes and follows them (happypaint v0.254.0); its route
+    /// is `vector::connectors`'.
+    Connector,
 }
 
 impl ShapeKind {
@@ -106,7 +109,7 @@ pub fn drag_shape(kind: ShapeKind, a: Pt, b: Pt, o: DragOpts) -> Option<Shape> {
         return None;
     }
     Some(match kind {
-        ShapeKind::Pencil | ShapeKind::Blob => return None,
+        ShapeKind::Pencil | ShapeKind::Blob | ShapeKind::Connector => return None,
         ShapeKind::Line => {
             let from = if o.from_center { [a[0] - dx, a[1] - dy] } else { a };
             Shape::Line { a: from, b: if o.constrain { snap45(from, b) } else { b } }

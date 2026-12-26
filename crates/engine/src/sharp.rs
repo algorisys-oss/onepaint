@@ -343,7 +343,13 @@ impl Place {
                 crate::text_ops::read_texts(l).iter().flat_map(onepaint_text::outline::outline_specs).map(|s| affine(&s, &m)).collect();
             return render_paths(&specs, None, self.width, self.height, mix);
         }
-        let specs: Vec<PathSpec> = read_paths(l).iter().map(|s| affine(s, &m)).collect();
+        // Line jumps and arrowheads have least sizes in document px.
+        let k = (m.a * m.d - m.b * m.c).abs().sqrt();
+        let paths = read_paths(l);
+        let specs: Vec<PathSpec> = onepaint_vector::connector_jumps::jumped(&paths)
+            .iter()
+            .map(|s| affine(&onepaint_stroke::arrowheads::zoomed(s, k), &m))
+            .collect();
         let tree = onepaint_vector::tree::parse_tree(l.extra.get("vectorTree"));
         render_paths(&specs, tree.as_deref(), self.width, self.height, mix)
     }

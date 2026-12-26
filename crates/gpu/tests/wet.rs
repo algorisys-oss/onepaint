@@ -173,8 +173,17 @@ fn a_wash_fill_dries_the_same_on_the_gpu() {
         s.execute(Command::FillSelection).unwrap();
         s.execute(Command::Deselect).unwrap();
         s.execute(Command::SetColor { rgba: onepaint_color::Rgba::new(0.2, 0.4, 0.9, 1.0) }).unwrap();
-        let o =
-            WashFillOptions { tolerance: 0.1, grow: 0, sample_all: false, water: 0.4, pigment: 0.7, grade: 0.3, soft: 4.8, speed: 10.0 };
+        let o = WashFillOptions {
+            tolerance: 0.1,
+            grow: 0,
+            gap: 0,
+            sample_all: false,
+            water: 0.4,
+            pigment: 0.7,
+            grade: 0.3,
+            soft: 4.8,
+            speed: 10.0,
+        };
         s.execute(Command::WashFill { x: 180, y: 80, options: o }).unwrap();
         let mut now = 0.0;
         for _ in 0..4000 {

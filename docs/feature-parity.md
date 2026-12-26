@@ -23,7 +23,16 @@ Sources, all under `../happypaint/frontend/src/`:
 ## Tools (19)
 - [x] brush
 - [x] eraser
-- [x] fill (flood fill) (tolerance, grow, confined to the selection, alpha lock)
+- [x] fill (flood fill) (tolerance, grow, confined to the selection, alpha lock;
+  Close gaps for Fill, Tone, Wash and ColorDrop; happypaint v0.253.12)
+- [x] Fill ▸ Tone: a screentone layer masked to the area
+- [x] Dip ink: a nib that runs dry, ink bottle, ink well, Q (happypaint v0.256.0)
+- [x] Arrowheads on plain strokes, in SVG and PDF too (happypaint v0.253.13)
+- [x] Connectors: straight, elbow and curved, glue points, labels, line jumps
+  (happypaint v0.254.0, v0.255.0)
+- [x] Brush library tiles that follow the panel; Large, Compact, List (happypaint v0.258.4)
+- [x] Lasso Fill and Lasso Erase, as Fill tool methods (happypaint v0.258.0)
+- [ ] Tone fill: a bucket tap that makes a masked screentone layer (`toneBucket`)
 - [x] eyedropper (the tool, Alt-click and Alt-drag sample the composite, a point or a 3×3 / 5×5 / 11×11 average, happypaint v0.240.4; touch-and-hold comes with gestures)
 - [x] move/transform (scale, rotate, warp, quad homography)
 - [x] pan (the Pan button, H, space-drag, middle-drag, two-finger scroll)

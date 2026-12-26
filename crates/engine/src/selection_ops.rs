@@ -1,7 +1,7 @@
 //! Selection, fill and clear commands (spec 08).
 
 use super::*;
-use onepaint_selection::{Mask, Mode, color_match, combine, rasterize_polygons};
+use onepaint_selection::{Mask, Mode, color_match, color_match_gap, combine, rasterize_polygons};
 
 impl Session {
     /// The committed selection (unfeathered); `None` = nothing selected.
@@ -68,7 +68,14 @@ impl Session {
                 let m = self.region_combined(&region, mode);
                 self.commit_selection(Some(m));
             }
-            Command::SelectByColor { x, y, tolerance, mode, contiguous, sample_all } => {
+            Command::SelectByColor { x, y, tolerance, mode, contiguous, sample_all, gap } => {
+                let pick = |get: &(dyn Fn(u32, u32) -> [f32; 4] + Sync)| {
+                    if contiguous {
+                        color_match_gap(w, h, get, x, y, tolerance, None, gap)
+                    } else {
+                        color_match(w, h, get, x, y, tolerance, false, None)
+                    }
+                };
                 let region = if sample_all && contiguous {
                     // Composite only the tiles the region reaches, as `flatten` would.
                     let doc = self.flatten_doc();
@@ -84,14 +91,14 @@ impl Session {
                         let i = (((py % t) * t + px % t) * 4) as usize;
                         [b[i], b[i + 1], b[i + 2], b[i + 3]]
                     };
-                    color_match(w, h, &get, x, y, tolerance, true, None)
+                    pick(&get)
                 } else if sample_all {
                     let flat = self.flatten();
                     let get = |px: u32, py: u32| {
                         let i = ((py * w + px) * 4) as usize;
                         [flat[i], flat[i + 1], flat[i + 2], flat[i + 3]]
                     };
-                    color_match(w, h, &get, x, y, tolerance, contiguous, None)
+                    pick(&get)
                 } else {
                     let Some(l) = self.doc.layer(&self.active) else {
                         return Ok(());
@@ -100,7 +107,7 @@ impl Session {
                         return Ok(());
                     }
                     let get = |px: u32, py: u32| l.pixels.get(px as i32, py as i32);
-                    color_match(w, h, &get, x, y, tolerance, contiguous, None)
+                    pick(&get)
                 };
                 if let Some(r) = region {
                     let m = self.region_combined(&r, mode);
@@ -131,7 +138,7 @@ impl Session {
                 self.feather = if radius.is_finite() { radius.round().clamp(0.0, FEATHER_MAX) } else { self.feather };
                 self.refresh_clip();
             }
-            Command::Fill { x, y, tolerance, grow } => self.fill(x, y, tolerance, grow.min(8)),
+            Command::Fill { x, y, tolerance, grow, gap } => self.fill(x, y, tolerance, grow.min(8), gap),
             Command::WashFill { x, y, options } => {
                 self.wash_fill(x, y, options);
             }
@@ -166,22 +173,57 @@ impl Session {
     }
 
     /// Paint bucket (happypaint `computeFill`, PE:1559-1691).
-    fn fill(&mut self, x: i32, y: i32, tol: f32, grow: u32) {
+    fn fill(&mut self, x: i32, y: i32, tol: f32, grow: u32, gap: u32) {
         self.ensure_raster();
         let id = self.active.clone();
-        if let Some(b) = self.bucket(&id, x, y, tol, grow) {
+        if let Some(b) = self.bucket(&id, x, y, tol, grow, gap) {
             self.modify_layer(&id, b.rect, |x, y, p| b.paint(x, y, p));
         }
     }
 
+    /// Fill the region a tap picks on the active layer with a screentone: a
+    /// Tone layer above it, masked to the region grown by `grow` px so the
+    /// tone tucks under soft ink lines (happypaint `toneBucket`). Its mask
+    /// is the paint target, so an eraser stroke scrapes highlights.
+    pub(crate) fn tone_fill(&mut self, x: i32, y: i32, tolerance: f32, grow: u32, gap: u32) -> Result<(), EngineError> {
+        let (w, h) = (self.doc.width, self.doc.height);
+        let Some(l) = self.doc.layer(&self.active).filter(|l| l.visible) else { return Ok(()) };
+        let get = |px: u32, py: u32| l.pixels.get(px as i32, py as i32);
+        let Some(region) = color_match_gap(w, h, &get, x, y, tolerance, None, gap) else { return Ok(()) };
+        let region = if grow > 0 { region.dilated(grow) } else { region };
+        let mut params = onepaint_filters::default_params(onepaint_filters::Kind::Tone);
+        params.angle = Some(self.next_tone_angle());
+        self.history.begin_transaction();
+        self.commit_selection(Some(region));
+        let done = self.add_adjustment_layer("tone", params).and_then(|()| self.add_mask());
+        self.commit_selection(None);
+        self.history.end_transaction();
+        done
+    }
+
+    /// The next tone's screen angle: the print offsets, by how many tones the
+    /// drawing has, so overlapping dots don't beat into a moiré.
+    fn next_tone_angle(&self) -> f32 {
+        fn tones(nodes: &[Node]) -> usize {
+            nodes
+                .iter()
+                .map(|n| match n {
+                    Node::Group(g) => tones(&g.children),
+                    Node::Layer(l) => usize::from(l.adjustment.as_ref().is_some_and(|a| a.kind == "tone")),
+                })
+                .sum()
+        }
+        [45.0, 15.0, 75.0, 0.0][tones(&self.doc.root) % 4]
+    }
+
     /// The bucket fill of a layer from a seed. `None` when the layer can't
     /// take it or the seed misses (outside the canvas or the selection).
-    pub(crate) fn bucket(&self, id: &str, x: i32, y: i32, tol: f32, grow: u32) -> Option<Bucket> {
+    pub(crate) fn bucket(&self, id: &str, x: i32, y: i32, tol: f32, grow: u32, gap: u32) -> Option<Bucket> {
         let (w, h) = (self.doc.width, self.doc.height);
         let l = self.doc.layer(id).filter(|l| l.visible && !l.locked)?;
         let base = self.clip.clone();
         let get = |px: u32, py: u32| l.pixels.get(px as i32, py as i32);
-        let region = color_match(w, h, &get, x, y, tol, true, base.as_deref())?;
+        let region = color_match_gap(w, h, &get, x, y, tol, base.as_deref(), gap)?;
         let region = region.grown4(grow, base.as_deref());
         let (bx, by, bw, bh) = region.bounds()?;
         let rect = Rect::new(bx as i32, by as i32, bw as i32, bh as i32);

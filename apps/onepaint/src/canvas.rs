@@ -157,6 +157,37 @@ impl CallbackTrait for CanvasCallback {
     }
 }
 
+/// The inside (even-odd) of a closed outline as a mesh of one-point rows,
+/// kept to `clip`: egui itself only fills convex shapes.
+fn even_odd_mesh(pts: &[Pos2], clip: Rect, color: Color32) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    if pts.len() < 3 {
+        return mesh;
+    }
+    let (lo, hi) = pts.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+    let (top, bottom) = (lo.max(clip.top()).floor(), hi.min(clip.bottom()).ceil());
+    let mut xs: Vec<f32> = Vec::new();
+    for row in 0..(bottom - top).max(0.0) as usize {
+        let y = top + row as f32;
+        let mid = y + 0.5;
+        xs.clear();
+        for (i, a) in pts.iter().enumerate() {
+            let b = pts[(i + 1) % pts.len()];
+            if (a.y <= mid) != (b.y <= mid) {
+                xs.push(a.x + (mid - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+        }
+        xs.sort_by(f32::total_cmp);
+        for s in xs.as_chunks::<2>().0 {
+            let (l, r) = (s[0].max(clip.left()), s[1].min(clip.right()));
+            if r > l {
+                mesh.add_colored_rect(Rect::from_min_max(pos2(l, y), pos2(r, y + 1.0)), color);
+            }
+        }
+    }
+    mesh
+}
+
 fn rgba(c: Color32) -> [f32; 4] {
     let [r, g, b, a] = c.to_srgba_unmultiplied();
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0]
@@ -190,11 +221,12 @@ impl WashSettings {
 
     /// The engine's options (`washFillOptions`): softness up to 24 px, the
     /// front 2..50 px per step, no pigment for a water-only wash.
-    pub fn options(self, tolerance: f32, grow: u32) -> onepaint_engine::WashFillOptions {
+    pub fn options(self, tolerance: f32, grow: u32, gap: u32) -> onepaint_engine::WashFillOptions {
         let s = self.clamped();
         onepaint_engine::WashFillOptions {
             tolerance,
             grow,
+            gap,
             sample_all: s.sample_all,
             water: s.water,
             pigment: if s.water_only { 0.0 } else { s.pigment },
@@ -203,6 +235,23 @@ impl WashSettings {
             speed: 2.0 * 25f32.powf(s.speed),
         }
     }
+}
+
+/// How the Fill tool fills (happypaint `fillMethod`, v0.258.0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FillMethod {
+    /// Flood from a tap (colour or Wash).
+    #[default]
+    Bucket,
+    /// Fill the freehand shape drawn.
+    Lasso,
+    /// Erase inside the freehand shape drawn.
+    LassoErase,
+}
+
+impl FillMethod {
+    pub const ALL: [FillMethod; 3] = [FillMethod::Bucket, FillMethod::Lasso, FillMethod::LassoErase];
+    pub const LABELS: [&'static str; 3] = ["Bucket", "Lasso Fill", "Lasso Erase"];
 }
 
 /// Sticky tool options (happypaint tool-store defaults).
@@ -217,12 +266,22 @@ pub struct ToolOptions {
     pub select_antialias: bool,
     pub fill_tolerance: f32,
     pub fill_grow: u32,
+    /// Close gaps: openings up to this many px in the lines count as closed,
+    /// for Fill, Wash and ColorDrop (0 = off).
+    pub fill_gap: u32,
+    pub fill_method: FillMethod,
+    /// Lasso Fill / Erase opacity, 0..1.
+    pub lasso_opacity: f32,
+    /// Lasso Fill / Erase: a smooth edge; off, a hard pixel edge.
+    pub lasso_antialias: bool,
     /// Eyedropper sample size: 1 = one pixel, else the mean of an n × n
     /// square (happypaint v0.240.4; 5 by default, so a pick on textured
     /// paper isn't thrown by one fleck).
     pub eyedropper_sample: u32,
     /// Fill as a watercolour wash (spec 58 C).
     pub fill_wash: bool,
+    /// Fill with a screentone layer (happypaint v0.258.2); not with Wash.
+    pub fill_tone: bool,
     pub wash: WashSettings,
     pub gradient_reverse: bool,
     pub shape_kind: ShapeKind,
@@ -233,6 +292,7 @@ pub struct ToolOptions {
     pub pencil_smooth: f64,
     /// A pen's pressure shapes Pencil and Blob Brush strokes (v0.252.15).
     pub pencil_pressure: bool,
+    pub connector: crate::connector_ui::Kind,
     pub shape_fill: bool,
     pub background: onepaint_color::Rgba,
     /// Pen: closed paths get a fill in the current colour.
@@ -255,8 +315,13 @@ impl Default for ToolOptions {
             select_antialias: true,
             fill_tolerance: 0.15,
             fill_grow: 1,
+            fill_gap: 0,
+            fill_method: FillMethod::Bucket,
+            lasso_opacity: 1.0,
+            lasso_antialias: true,
             eyedropper_sample: 5,
             fill_wash: false,
+            fill_tone: false,
             wash: WashSettings::default(),
             gradient_reverse: false,
             shape_kind: ShapeKind::Line,
@@ -264,6 +329,7 @@ impl Default for ToolOptions {
             shape_inner: onepaint_stroke::shape::DEFAULT_INNER,
             pencil_smooth: onepaint_engine::vector::pencil::DEFAULT_PENCIL_SMOOTH,
             pencil_pressure: true,
+            connector: Default::default(),
             shape_fill: false,
             background: onepaint_color::Rgba::WHITE,
             pen_fill: false,
@@ -365,9 +431,13 @@ enum Drag {
     Measure {
         start: Pt,
     },
-    /// Brush fill mode: the silhouette being drawn (doc px).
+    /// Brush fill mode, Lasso Fill or Lasso Erase: the silhouette being drawn
+    /// (doc px), with the settings it started with.
     FillShape {
         points: Vec<Pt>,
+        opacity: f32,
+        erase: bool,
+        antialias: bool,
     },
     /// Dragging a distort corner or warp lattice point (`None` = the whole set).
     WarpPoint {
@@ -560,6 +630,8 @@ pub struct Canvas {
     pub lines_editing: bool,
     /// Measure: drags report length and angle.
     pub measuring: bool,
+    /// A fill used the current colour: it joins the recent ones.
+    pub color_used: bool,
     /// The last measurement (doc px), shown until the next one or Escape.
     pub measure: Option<(Pt, Pt)>,
     pub pen: crate::pen::PenState,
@@ -641,6 +713,7 @@ impl Canvas {
             notice: None,
             lines_editing: false,
             measuring: false,
+            color_used: false,
             measure: None,
             pen: Default::default(),
             vector: Default::default(),
@@ -939,6 +1012,27 @@ impl Canvas {
         }
     }
 
+    /// A star-shaped lasso half drawn mid-canvas (`ONEPAINT_LASSO`).
+    pub fn demo_lasso(&mut self, session: &Session, erase: bool) {
+        self.options.fill_method = if erase { FillMethod::LassoErase } else { FillMethod::Lasso };
+        let (w, h) = (f64::from(session.doc().width), f64::from(session.doc().height));
+        let at = |i: u32| {
+            let (a, r) = (f64::from(i) * 0.8 * std::f64::consts::PI, h * 0.3);
+            [w / 2.0 + r * a.sin(), h / 2.0 - r * a.cos()]
+        };
+        self.drag = Drag::FillShape { points: (0..5).map(at).collect(), opacity: 0.8, erase, antialias: true };
+    }
+
+    /// Drop a Lasso Fill, Lasso Erase or fill-mode shape still being drawn;
+    /// the release that follows commits nothing.
+    pub fn cancel_fill_shape(&mut self) -> bool {
+        let drawing = matches!(self.drag, Drag::FillShape { .. });
+        if drawing {
+            self.drag = Drag::None;
+        }
+        drawing
+    }
+
     pub fn cancel_poly(&mut self) -> bool {
         self.poly.take().is_some()
     }
@@ -1064,7 +1158,10 @@ impl Canvas {
         }
         // Alt means something to Select Shape on its shapes and modes.
         let vector_alt = tool == Tool::SelectShape && crate::vselect::alt_is_ours(&self.vector, session, self.doc_pt(p), self.view.scale);
-        if (m.alt && !selecting && !vector_alt) || tool == Tool::Eyedropper {
+        // On a shape's outline the Connector's Alt-click is a glue point.
+        let connecting = tool == Tool::Shape && self.options.shape_kind == ShapeKind::Connector;
+        let glue = connecting && m.alt && crate::connector_ui::alt_is_ours(session, self.doc_pt(p), self.view.scale);
+        if (m.alt && !selecting && !vector_alt && !glue) || tool == Tool::Eyedropper {
             self.pick(session, p);
             return Drag::Pick;
         }
@@ -1117,7 +1214,9 @@ impl Canvas {
             return Drag::None;
         }
         match tool {
-            Tool::Brush if self.options.fill_shape => Drag::FillShape { points: vec![d] },
+            Tool::Brush if self.options.fill_shape => {
+                Drag::FillShape { points: vec![d], opacity: session.current_brush().opacity as f32, erase: false, antialias: true }
+            }
             Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Liquify => {
                 let kind = if self.last_pen_force.is_some() { PointerKind::Pen } else { PointerKind::Mouse };
                 self.pressure = Some(PressureProvider::with_curve(kind, self.pen_curve));
@@ -1179,6 +1278,9 @@ impl Canvas {
                 let o = self.options;
                 let seed = (time_ms as u64 % 0x7fff_ffff) as u32;
                 self.vector.maker = Some(crate::vselect::NewShapeStyle::of(session, self.vector.style, o.shape_fill, o.background, seed));
+                if connecting {
+                    return Drag::Vector(crate::connector_ui::press(session, d, m.alt, self.view.scale, o.connector));
+                }
                 let base = session.paths(session.active());
                 if o.shape_kind.is_freehand() {
                     let (scale, smooth) = (self.view.scale, o.pencil_smooth);
@@ -1206,6 +1308,10 @@ impl Canvas {
                     Some(format!("{what} on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here"));
                 Drag::None
             }
+            Tool::Shape if connecting => {
+                self.notice = Some(crate::connector_ui::NEEDS_VECTOR.into());
+                Drag::None
+            }
             Tool::Shape => Drag::ShapeTool { start: d, shape: None },
             Tool::SelectShape => Drag::Vector(crate::vselect::press(&mut self.vector, session, d, p, m, self.view.scale)),
             // A path text's handles come first; the start wins where they meet.
@@ -1224,19 +1330,37 @@ impl Canvas {
                     Drag::None
                 }
             },
+            Tool::Fill if self.options.fill_method != FillMethod::Bucket => {
+                let o = self.options;
+                let erase = o.fill_method == FillMethod::LassoErase;
+                if erase && session.doc().layer(&active).is_some_and(|l| l.alpha_lock) {
+                    self.notice = Some("Alpha lock is on — Lasso Erase cannot erase this layer".into());
+                    return Drag::None;
+                }
+                Drag::FillShape { points: vec![d], opacity: o.lasso_opacity, erase, antialias: o.lasso_antialias }
+            }
+            Tool::Fill if self.options.fill_tone => {
+                let o = self.options;
+                let (x, y) = (d[0].floor() as i32, d[1].floor() as i32);
+                let _ = session.execute(Command::ToneFill { x, y, tolerance: o.fill_tolerance, grow: o.fill_grow, gap: o.fill_gap });
+                Drag::None
+            }
             Tool::Fill if self.options.fill_wash => {
                 let o = self.options;
-                let options = o.wash.options(o.fill_tolerance, o.fill_grow);
+                self.color_used = true;
+                let options = o.wash.options(o.fill_tolerance, o.fill_grow, o.fill_gap);
                 let _ = session.execute(Command::WashFill { x: d[0].floor() as i32, y: d[1].floor() as i32, options });
                 Drag::None
             }
             Tool::Fill => {
                 let o = self.options;
+                self.color_used = true;
                 let _ = session.execute(Command::Fill {
                     x: d[0].floor() as i32,
                     y: d[1].floor() as i32,
                     tolerance: o.fill_tolerance,
                     grow: o.fill_grow,
+                    gap: o.fill_gap,
                 });
                 Drag::None
             }
@@ -1249,6 +1373,7 @@ impl Canvas {
                     mode,
                     contiguous: o.wand_contiguous,
                     sample_all: o.wand_sample_all,
+                    gap: 0,
                 });
                 Drag::None
             }
@@ -1553,7 +1678,7 @@ impl Canvas {
                             }
                         }
                         Drag::SymAxis => Self::move_symmetry_centre(session, d, self.doc_size),
-                        Drag::FillShape { points } => {
+                        Drag::FillShape { points, .. } => {
                             if points.last().is_none_or(|q| (q[0] - d[0]).hypot(q[1] - d[1]) * self.view.scale >= 1.5) {
                                 points.push(d);
                             }
@@ -1795,9 +1920,9 @@ impl Canvas {
                         Drag::FilterHandle { layer: Some(_), .. } => {
                             let _ = session.execute(Command::SealHistory);
                         }
-                        Drag::FillShape { points } => {
-                            let opacity = session.current_brush().opacity as f32;
-                            let _ = session.execute(Command::FillShape { points, opacity });
+                        Drag::FillShape { points, opacity, erase, antialias } => {
+                            self.color_used |= !erase;
+                            let _ = session.execute(Command::FillShape { points, opacity, erase, antialias });
                         }
                         Drag::Gradient { start } if self.options.gradient_layer => {
                             session.stroke_cancel();
@@ -2443,6 +2568,37 @@ impl Canvas {
         pos2(rect.left() + s[0] as f32, rect.top() + s[1] as f32)
     }
 
+    /// The shape a Lasso Fill or fill-mode stroke will leave, in its colour;
+    /// for Lasso Erase a light veil and a dashed outline. Symmetry copies too.
+    fn fill_shape_preview(&self, ui: &egui::Ui, rect: Rect, session: &Session, pts: &[Pt], opacity: f32, erase: bool) {
+        let (w, h) = (session.doc().width, session.doc().height);
+        let sym = session.guides().symmetry;
+        let copies: Vec<Vec<Pos2>> = if sym.is_on() {
+            let tfs = sym.transforms(w, h);
+            let at = |t: &onepaint_brush::symmetry::SymTransform, p: &Pt| {
+                let (x, y) = t.apply(p[0], p[1]);
+                self.to_screen(rect, [x, y])
+            };
+            tfs.iter().map(|t| pts.iter().map(|p| at(t, p)).collect()).collect()
+        } else {
+            vec![pts.iter().map(|p| self.to_screen(rect, *p)).collect()]
+        };
+        let fill = if erase {
+            Color32::WHITE.gamma_multiply(0.35 * opacity)
+        } else {
+            onepaint_ui_kit::widgets::to_color32(session.color()).gamma_multiply(opacity)
+        };
+        for mut c in copies {
+            ui.painter().add(even_odd_mesh(&c, rect, fill));
+            if erase && let Some(&first) = c.first() {
+                c.push(first);
+                let (dark, light) = (Stroke::new(1.0, Color32::from_black_alpha(217)), Stroke::new(1.0, Color32::from_white_alpha(217)));
+                ui.painter().extend(egui::Shape::dashed_line(&c, dark, 5.0, 4.0));
+                ui.painter().extend(egui::Shape::dashed_line_with_offset(&c, light, &[4.0], &[5.0], 5.0));
+            }
+        }
+    }
+
     fn outline(&self, ui: &egui::Ui, rect: Rect, pts: &[Pt], closed: bool) {
         let mut sp: Vec<Pos2> = pts.iter().map(|&d| self.to_screen(rect, d)).collect();
         if closed && let Some(&f) = sp.first() {
@@ -2540,7 +2696,8 @@ impl Canvas {
         }
         match &self.drag {
             Drag::Shape { start, end, .. } => self.outline(ui, rect, &Self::shape_contour(session.tool(), *start, *end), true),
-            Drag::Lasso { points, .. } | Drag::FillShape { points } => self.outline(ui, rect, points, false),
+            Drag::Lasso { points, .. } => self.outline(ui, rect, points, false),
+            Drag::FillShape { points, opacity, erase, .. } => self.fill_shape_preview(ui, rect, session, points, *opacity, *erase),
             _ => {}
         }
         if let Some((pts, _)) = &self.poly {
@@ -2828,12 +2985,12 @@ mod wash_tests {
     #[test]
     fn wash_settings_map_to_the_engines_options() {
         let s = WashSettings { water: 0.6, pigment: 0.7, grade: 0.0, soft: 0.5, speed: 0.5, water_only: false, sample_all: true };
-        let o = s.options(0.15, 1);
+        let o = s.options(0.15, 1, 0);
         assert_eq!((o.pigment, o.soft, o.speed), (0.7, 12.0, 10.0));
         let only = WashSettings { water_only: true, pigment: 0.9, ..s };
-        assert_eq!(only.options(0.15, 1).pigment, 0.0);
-        assert_eq!(WashSettings { water_only: false, ..only }.options(0.15, 1).pigment, 0.9);
-        let wild = WashSettings { water: 3.0, speed: -1.0, ..s }.options(0.15, 1);
+        assert_eq!(only.options(0.15, 1, 0).pigment, 0.0);
+        assert_eq!(WashSettings { water_only: false, ..only }.options(0.15, 1, 0).pigment, 0.9);
+        let wild = WashSettings { water: 3.0, speed: -1.0, ..s }.options(0.15, 1, 0);
         assert_eq!((wild.water, wild.speed), (1.0, 2.0));
     }
 }

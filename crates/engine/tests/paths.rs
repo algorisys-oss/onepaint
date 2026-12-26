@@ -153,7 +153,7 @@ fn fill_shape_fills_the_silhouette_with_symmetry() {
     s.execute(Command::SetColor { rgba: Rgba::new(0.0, 0.0, 1.0, 1.0) }).unwrap();
     s.execute(Command::SetSymmetry { symmetry: Symmetry { mode: SymmetryMode::Vertical, ..Default::default() } }).unwrap();
     let tri = vec![[10.0, 10.0], [40.0, 10.0], [25.0, 50.0]];
-    s.execute(Command::FillShape { points: tri, opacity: 0.5 }).unwrap();
+    s.execute(Command::FillShape { points: tri, opacity: 0.5, erase: false, antialias: true }).unwrap();
     let id = s.active().to_string();
     let p = px(&s, &id, 25, 20);
     assert!((p[3] - 0.5).abs() < 0.02 && p[2] > 0.45, "half-opacity blue: {p:?}");
@@ -417,4 +417,127 @@ fn any_other_merge_onto_a_vector_layer_makes_pixels() {
     let id = s.active().to_string();
     assert!(!s.is_path_layer(&id), "no shapes left to redraw it without the merged art");
     assert!(px(&s, &id, 75, 75)[3] > 0.4 && px(&s, &id, 20, 20)[3] > 0.9);
+}
+
+mod connectors {
+    use super::*;
+    use onepaint_stroke::connector::*;
+
+    fn end(id: &str, seg: usize) -> Option<ConnectorEnd> {
+        Some(ConnectorEnd { id: id.into(), sub: 0, seg, t: 0.5 })
+    }
+
+    fn named(id: &str, x: f64) -> PathSpec {
+        PathSpec { id: Some(id.into()), ..square(x, 20.0, x + 40.0, 60.0, false, true) }
+    }
+
+    /// Two squares joined by a straight line, on a vector layer.
+    fn joined() -> (Session, String) {
+        let mut s = Session::new(300, 200, None);
+        s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+        let id = s.active().to_string();
+        let k = PathSpec {
+            id: Some("k".into()),
+            subpaths: vec![Subpath { closed: false, anchors: vec![PathAnchor::corner(50.0, 40.0), PathAnchor::corner(200.0, 40.0)] }],
+            stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 2.0, opacity: 1.0, ..Default::default() }),
+            connector: Some(ConnectorSpec { route: ConnectorRoute::Straight, from: end("a", 1), to: end("b", 3), ..Default::default() }),
+            ..Default::default()
+        };
+        set(&mut s, &id, vec![named("a", 10.0), named("b", 200.0), k], false);
+        (s, id)
+    }
+
+    fn set(s: &mut Session, id: &str, specs: Vec<PathSpec>, live: bool) {
+        s.execute(Command::SetPathObjects { id: id.into(), specs, tree: None, live }).unwrap();
+    }
+
+    fn tip(s: &Session, id: &str) -> [f64; 2] {
+        let a = *s.paths(id)[2].subpaths[0].anchors.last().unwrap();
+        [a.x, a.y]
+    }
+
+    fn down(p: &PathSpec, dy: f64) -> PathSpec {
+        affine(p, &Affine { f: dy, ..Default::default() })
+    }
+
+    /// Every frame of a live drag is settled against its start, so a
+    /// connector stays joined and the drag is one undo step.
+    #[test]
+    fn a_live_drag_keeps_the_link() {
+        let (mut s, id) = joined();
+        assert_eq!(tip(&s, &id), [200.0, 40.0]);
+        let base = s.paths(&id);
+        let n = s.history_len();
+        for dy in [5.0, 20.0, 60.0] {
+            let mut specs = base.clone();
+            specs[1] = down(&base[1], dy);
+            set(&mut s, &id, specs, true);
+            assert_eq!(tip(&s, &id), [200.0, 40.0 + dy]);
+        }
+        s.execute(Command::SealHistory).unwrap();
+        assert_eq!(s.history_len(), n + 1);
+        let c = s.paths(&id)[2].connector.clone().unwrap();
+        assert!(c.from.is_some() && c.to.is_some());
+        s.execute(Command::Undo).unwrap();
+        assert_eq!(s.paths(&id), base);
+        // One shape changed on its own takes the connector along too.
+        s.execute(Command::UpdatePathObject { id: id.clone(), index: 1, spec: Some(Box::new(down(&base[1], 30.0))) }).unwrap();
+        assert_eq!(tip(&s, &id), [200.0, 70.0]);
+        // Dragged away on its own, live: it lets go, and stays where it is put.
+        s.execute(Command::SealHistory).unwrap();
+        let base = s.paths(&id);
+        for dy in [10.0, 50.0] {
+            let mut specs = base.clone();
+            specs[2] = down(&base[2], dy);
+            set(&mut s, &id, specs, true);
+        }
+        assert_eq!(tip(&s, &id), [200.0, 120.0]);
+        let c = s.paths(&id)[2].connector.clone().unwrap();
+        assert!(c.from.is_none() && c.to.is_none());
+    }
+
+    #[test]
+    fn a_label_is_one_step_and_saves() {
+        let (mut s, id) = joined();
+        let n = s.history_len();
+        let label = |s: &mut Session, text: &str, size: f64| {
+            s.execute(Command::SetConnectorLabel { id: id.clone(), connector: "k".into(), text: text.into(), size }).unwrap();
+        };
+        label(&mut s, "  Yes \n please ", 14.0);
+        let p = s.paths(&id);
+        assert_eq!((p.len(), s.history_len()), (4, n + 1));
+        assert_eq!(p[2].connector.as_ref().unwrap().label.as_ref().unwrap().text, "Yes please");
+        assert_eq!(p[3].label_for.as_deref(), Some("k"));
+        let mid = |p: &PathSpec| {
+            let b = onepaint_engine::vector::connectors::shape_box(p).unwrap();
+            (b[0] + b[2] / 2.0, b[1] + b[3])
+        };
+        let (x, bottom) = mid(&p[3]);
+        assert!((x - 125.0).abs() < 1e-6 && bottom < 40.0, "centred above the line: {x} {bottom}");
+        let mut t = Session::new(8, 8, None);
+        t.open_happypaint(&s.save_happypaint().unwrap()).unwrap();
+        assert_eq!(t.paths(&id)[2].connector, p[2].connector);
+        label(&mut s, "", 14.0);
+        assert!(s.paths(&id).len() == 3 && s.paths(&id)[2].connector.as_ref().unwrap().label.is_none());
+        assert!(s.execute(Command::SetConnectorLabel { id: id.clone(), connector: "a".into(), text: "x".into(), size: 9.0 }).is_err());
+    }
+
+    /// A jump is drawn: the line leaves the crossing, and the file keeps two points.
+    #[test]
+    fn jumps_are_drawn_not_stored() {
+        let (mut s, id) = joined();
+        let mut specs = s.paths(&id);
+        let mut v = specs[2].clone();
+        v.id = Some("v".into());
+        v.subpaths[0].anchors = vec![PathAnchor::corner(120.0, 0.0), PathAnchor::corner(120.0, 90.0)];
+        v.connector = Some(ConnectorSpec { route: ConnectorRoute::Straight, jumps: true, ..Default::default() });
+        specs.push(v);
+        set(&mut s, &id, specs, false);
+        assert_eq!(s.paths(&id)[3].subpaths[0].anchors.len(), 2);
+        assert!(px(&s, &id, 120, 20)[3] > 0.5, "the line itself");
+        assert_eq!(px(&s, &id, 120, 36)[3], 0.0, "it bulges left of the crossing");
+        assert!((112..118).any(|x| px(&s, &id, x, 40)[3] > 0.3));
+        let svg = s.export_svg().unwrap();
+        assert!(svg.contains('C'), "the export has the arc: {svg}");
+    }
 }

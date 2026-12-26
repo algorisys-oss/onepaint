@@ -296,6 +296,8 @@ pub enum VDrag {
         smooth: f64,
         live: bool,
     },
+    /// The Shape tool's Connector.
+    Connector(Box<crate::connector_ui::Draft>),
     /// The Shape tool on a vector layer: the shape follows the drag.
     NewShape {
         start: Pt,
@@ -628,6 +630,7 @@ pub fn drag(
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::drag(vd, vs, session, d, p, m),
         VDrag::Width { index, base, t, on, live } => crate::vwidth::drag(session, *index, base, *t, *on, d, live),
         VDrag::Say(_) => {}
+        VDrag::Connector(c) => crate::connector_ui::drag(c, vs, session, d),
         VDrag::Pencil { pts, press, blob, base, scale, live, .. } => {
             // Half a screen pixel between kept points.
             if pts.last().is_some_and(|q| (d[0] - q[0]).hypot(d[1] - q[1]) * *scale < 0.5) {
@@ -839,6 +842,7 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
             }
         }
         VDrag::Say(msg) => return Some(msg),
+        VDrag::Connector(c) => crate::connector_ui::release(&c, vs, session),
         VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
             let _ = session.execute(Command::SealHistory);
         }
@@ -1184,6 +1188,7 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         ));
     }
     match vd {
+        VDrag::Connector(c) => crate::connector_ui::overlay(ui, c, &to),
         VDrag::Cut { pts, far: true, straight, .. } => {
             // The cut so far, in red (straight with Alt).
             let line: Vec<Pos2> = match (straight, pts.first(), pts.last()) {
@@ -1288,6 +1293,90 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
     }
 }
 
+/// The arrowhead controls, folded behind Arrows ▾ (the bar is one full
+/// row): each end's kind, swap, the size of both, and ⋯
+/// for each end's own size, offset and flip.
+fn heads(ui: &mut Ui, next: &mut style::VectorStyle) {
+    use onepaint_stroke::arrowheads::{ArrowHeadKind, HEAD_OFFSET_MAX};
+    use onepaint_ui_kit::inline::{chip, dropdown_shown, inline_number};
+    use style::{HEAD_PCT_MAX, HEAD_PCT_MIN};
+    let id = ui.id().with("heads");
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if onepaint_ui_kit::inline::menu_chip(ui, "Arrows", open).on_hover_text("Arrowheads at the line's start and end").clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    if !open {
+        return;
+    }
+    let names: Vec<&str> = std::iter::once("None").chain(ArrowHeadKind::ALL.iter().map(|k| k.label())).collect();
+    let pick = |ui: &mut Ui, label: &str, kind: &mut Option<ArrowHeadKind>| {
+        let at = kind.and_then(|k| ArrowHeadKind::ALL.iter().position(|x| *x == k)).map_or(0, |i| i + 1);
+        if let Some(i) = dropdown_shown(ui, label, names[at], &names, Some(at), true) {
+            *kind = i.checked_sub(1).map(|i| ArrowHeadKind::ALL[i]);
+        }
+    };
+    pick(ui, "Start", &mut next.start.kind);
+    ui.add_enabled_ui(next.start != next.end, |ui| {
+        if onepaint_ui_kit::icons::button(ui, "arrow-left-right", 24.0, false, "Swap the start and end arrowheads").clicked() {
+            std::mem::swap(&mut next.start, &mut next.end);
+        }
+    });
+    pick(ui, "End", &mut next.end.kind);
+    if next.start.kind.is_none() && next.end.kind.is_none() {
+        return;
+    }
+    let mut pct = next.head_scale();
+    if inline_number(ui, "Head", &mut pct, HEAD_PCT_MIN..=HEAD_PCT_MAX, "%", 0)
+        .on_hover_text("Arrowhead size: 100% is 4 × the line width long")
+        .changed()
+    {
+        (next.start.scale, next.end.scale) = (pct, pct);
+    }
+    let id = ui.id().with("head-options");
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if onepaint_ui_kit::icons::button(ui, "ellipsis", 24.0, open, "Arrowhead options: each end's size, offset along the line, and flip")
+        .clicked()
+    {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    if !open {
+        return;
+    }
+    for (name, h) in [("Start", &mut next.start), ("End", &mut next.end)] {
+        let Some(kind) = h.kind else { continue };
+        inline_number(ui, &format!("{name} size"), &mut h.scale, HEAD_PCT_MIN..=HEAD_PCT_MAX, "%", 0);
+        inline_number(ui, &format!("{name} offset"), &mut h.offset, -HEAD_OFFSET_MAX..=HEAD_OFFSET_MAX, "px", 0)
+            .on_hover_text("Move the head along the line: + out past the end, − back over the line");
+        ui.add_enabled_ui(kind.flips(), |ui| {
+            if chip(ui, &format!("Flip {}", name.to_lowercase()), h.flip).on_hover_text("Point the head back into the line").clicked() {
+                h.flip = !h.flip;
+            }
+        });
+    }
+}
+
+/// The bar went from `shown` to `next`: that is now the style for new
+/// shapes, and Select Shape restyles its selection.
+fn apply_style(app: &mut App, shown: style::VectorStyle, next: style::VectorStyle) {
+    if next != shown {
+        let restyles = next.stroke != shown.stroke
+            || next.width != shown.width
+            || next.cap != shown.cap
+            || next.join != shown.join
+            || next.dash != shown.dash
+            || next.start != shown.start
+            || next.end != shown.end;
+        app.settings.vector_style = next.sane();
+        app.settings.save();
+        app.canvas.vector.style = next.sane();
+        if app.session.tool() == Tool::SelectShape && restyles {
+            restyle(app);
+        }
+    }
+}
+
 // ── The style bar ───────────────────────────────────────────────────────
 
 /// The vector style controls (Pen, Shape and Select Shape), and Select
@@ -1335,29 +1424,29 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, from_label, &["Fill from foreground", "Fill from background"], Some(at)) {
         next.fill_from = if i == 1 { FillFrom::Bg } else { FillFrom::Fg };
     }
-    if next != shown {
-        let restyles = next.stroke != shown.stroke
-            || next.width != shown.width
-            || next.cap != shown.cap
-            || next.join != shown.join
-            || next.dash != shown.dash;
-        app.settings.vector_style = next.sane();
-        app.settings.save();
-        app.canvas.vector.style = next.sane();
-        if selecting && restyles {
-            restyle(app);
+    apply_style(app, shown, next);
+    // Arrowheads come after the older controls, so those keep their places.
+    let arrows = |app: &mut App, ui: &mut Ui| {
+        let mut with = next;
+        if next.stroke == StrokeStyle::Plain {
+            heads(ui, &mut with);
         }
-    }
+        apply_style(app, next, with);
+    };
     if !selecting {
+        arrows(app, ui);
         return None;
     }
     crate::vcut::bar(app, ui);
     crate::vwidth::bar(app, ui);
     let has = !app.canvas.vector.sel.is_empty();
     if !has {
+        arrows(app, ui);
         return None;
     }
+    crate::connector_ui::bar(app, ui);
     let colours = crate::vops::fill_picker(app, ui);
+    arrows(app, ui);
     if onepaint_ui_kit::icons::button(
         ui,
         "palette",

@@ -160,7 +160,8 @@ fn left(app: &mut App, ui: &mut Ui, compact: bool) {
         app.color_drop = Some(ColorDropDrag { color: c, last: p, armed_at: now, locked: None, live: false });
     }
     mono(ui, c.to_hex(), t.fg_muted);
-    if tool == Tool::Fill && !compact {
+    let bucket = tool == Tool::Fill && app.canvas.options.fill_method == crate::canvas::FillMethod::Bucket;
+    if bucket && !compact {
         threshold_controls(app, ui);
     }
     if !compact && let Some(n) = app.session.doc().find(app.session.active()) {
@@ -185,6 +186,16 @@ fn left(app: &mut App, ui: &mut Ui, compact: bool) {
     }
 }
 
+pub(crate) const GAP_MAX: f32 = onepaint_engine::MAX_CLOSE_GAP as f32;
+/// Narrower than this, Close gaps would push the bar's left side into its right.
+const GAP_MIN_WINDOW: f32 = 1500.0;
+pub(crate) const GAP_TIP: &str =
+    "Close gaps: openings up to this size in the lines count as closed, so the fill does not leak out (0 = off). Also for ColorDrop";
+
+pub(crate) fn gap_label(v: f32) -> String {
+    if v.round() > 0.0 { format!("{v:.0} px") } else { "Off".into() }
+}
+
 fn threshold_controls(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let mut tol = app.canvas.options.fill_tolerance * 100.0;
@@ -201,6 +212,17 @@ fn threshold_controls(app: &mut App, ui: &mut Ui) {
     });
     app.canvas.options.fill_grow = grow.round().clamp(0.0, 8.0) as u32;
     mono(ui, format!("{} px", app.canvas.options.fill_grow), t.fg_muted);
+    // The options row has this one too; here it needs a wide window.
+    if ui.ctx().content_rect().width() < GAP_MIN_WINDOW {
+        return;
+    }
+    let mut gap = app.canvas.options.fill_gap as f32;
+    ui.allocate_ui(vec2(70.0, 20.0), |ui| {
+        ui.set_width(70.0);
+        widgets::slider(ui, &mut gap, 0.0..=GAP_MAX, None).on_hover_text(GAP_TIP);
+    });
+    app.canvas.options.fill_gap = gap.round().clamp(0.0, GAP_MAX) as u32;
+    mono(ui, gap_label(gap), t.fg_muted);
 }
 
 /// Right to left: the layout runs backwards, so the last item comes first.
@@ -383,7 +405,7 @@ fn more(app: &mut App, ui: &mut Ui) {
     mono(ui, format!("Cursor  {pos}"), t.fg_muted);
     let n = layer_count(&app.session.doc().root);
     mono(ui, format!("{n} layer{}", if n == 1 { "" } else { "s" }), t.fg_muted);
-    if tool == Tool::Fill {
+    if tool == Tool::Fill && app.canvas.options.fill_method == crate::canvas::FillMethod::Bucket {
         ui.horizontal(|ui| threshold_controls(app, ui));
     }
     ui.horizontal(|ui| {
@@ -419,7 +441,7 @@ fn color_drop_tick(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let over = app.canvas.stage.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l.order == Order::Background);
-    let (tol, grow) = (app.canvas.options.fill_tolerance, app.canvas.options.fill_grow);
+    let (tol, grow, gap) = (app.canvas.options.fill_tolerance, app.canvas.options.fill_grow, app.canvas.options.fill_gap);
     if !over {
         // Leaving the canvas drops the preview; re-entering starts afresh.
         if cd.live {
@@ -430,14 +452,14 @@ fn color_drop_tick(app: &mut App, ctx: &egui::Context) {
     } else if let Some((seed, lock_x, base)) = cd.locked {
         let tol = (base + (p.x - lock_x) / CD_PX_PER_TOL).clamp(0.0, 1.0);
         app.canvas.options.fill_tolerance = tol;
-        app.session.update_color_drop(seed[0], seed[1], tol, grow);
+        app.session.update_color_drop(seed[0], seed[1], tol, grow, gap);
     } else {
         let d = app.canvas.screen_doc(p);
         if !cd.live {
-            cd.live = app.session.begin_color_drop(d[0], d[1], cd.color, tol, grow);
+            cd.live = app.session.begin_color_drop(d[0], d[1], cd.color, tol, grow, gap);
             cd.armed_at = now;
         } else {
-            app.session.update_color_drop(d[0], d[1], tol, grow);
+            app.session.update_color_drop(d[0], d[1], tol, grow, gap);
         }
         if p.distance(cd.last) >= CD_MOVE_EPS {
             cd.armed_at = now;

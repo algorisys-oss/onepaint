@@ -12,6 +12,11 @@ use onepaint_filters::gradient::{GradStop, Shape};
 use onepaint_stroke::StrokePoint;
 use serde_json::Value;
 
+/// A whole, non-negative number of pixels; 0 when absent.
+fn px(v: &Value, k: &str) -> u32 {
+    num(v, k).unwrap_or(0.0).max(0.0).round() as u32
+}
+
 fn num(v: &Value, k: &str) -> Option<f64> {
     v.get(k).and_then(Value::as_f64)
 }
@@ -96,7 +101,12 @@ impl Session {
     /// The current tool's brush, the colour, then the stroke's first point.
     fn begin_with(&mut self, tool: Tool, preset: Option<BrushPreset>, color: Option<Rgba>, first: Option<StrokePoint>) {
         self.run(Command::SetTool { tool });
-        if let Some(b) = preset {
+        if let Some(mut b) = preset {
+            // The ink the stroke started with rides in its brush.
+            let ink = b.extra.remove("dipInk").and_then(|v| serde_json::from_value(v).ok());
+            if ink != self.dip_ink() {
+                self.run(Command::SetDipInk { ink });
+            }
             self.run(Command::SetCurrentBrush { preset: Box::new(b) });
         }
         if let Some(rgba) = color {
@@ -170,6 +180,7 @@ impl Session {
                 let options = WashFillOptions {
                     tolerance: f("tolerance", 0.1),
                     grow: f("grow", 0.0).round() as u32,
+                    gap: px(o, "gap"),
                     sample_all: o.get("sampleAll").and_then(Value::as_bool).unwrap_or(false),
                     water: f("water", 0.6),
                     pigment: f("pigment", 0.7),
@@ -216,14 +227,21 @@ impl Session {
                     self.run(Command::SetColor { rgba });
                 }
                 let (tolerance, grow) = (num(a, "tolerance").unwrap_or(0.1) as f32, num(a, "grow").unwrap_or(0.0) as u32);
-                self.run(Command::Fill { x: p[0].floor() as i32, y: p[1].floor() as i32, tolerance, grow });
+                let gap = px(a, "gap");
+                self.run(Command::Fill { x: p[0].floor() as i32, y: p[1].floor() as i32, tolerance, grow, gap });
             }
             "fillShape" => {
                 if let Some(rgba) = a.get("color").and_then(rgb) {
                     self.run(Command::SetColor { rgba });
                 }
                 let pts: Vec<[f64; 2]> = a.get("points").and_then(Value::as_array).into_iter().flatten().filter_map(xy).collect();
-                self.run(Command::FillShape { points: pts, opacity: num(a, "opacity").unwrap_or(1.0) as f32 });
+                self.run(Command::FillShape {
+                    points: pts,
+                    opacity: num(a, "opacity").unwrap_or(1.0) as f32,
+                    // Before v0.258.0 every shape filled, anti-aliased.
+                    erase: a.get("erase").and_then(Value::as_bool).unwrap_or(false),
+                    antialias: a.get("antialias").and_then(Value::as_bool).unwrap_or(true),
+                });
             }
             "gradient" => {
                 let (Some(pa), Some(pb)) = (a.get("a").and_then(xy), a.get("b").and_then(xy)) else { return false };
@@ -348,7 +366,15 @@ impl Session {
                 if let Some(id) = self.hid_of(a, "id") {
                     self.run(Command::SetActiveLayer { id });
                 }
+                self.run(Command::AddRevealMask);
+            }
+            // happypaint overwrites a mask and uses the selection up.
+            "maskFromSelection" => {
+                let Some(id) = self.hid_of(a, "id") else { return false };
+                self.run(Command::SetActiveLayer { id: id.clone() });
+                self.run(Command::DeleteMask { id });
                 self.run(Command::AddMask);
+                self.run(Command::Deselect);
             }
             "deleteMask" => {
                 if let Some(id) = self.hid_of(a, "id") {
@@ -411,6 +437,7 @@ impl Session {
                     mode: sel_mode(a.get("mode").unwrap_or(&Value::Null)),
                     contiguous: a.get("contiguous").and_then(Value::as_bool).unwrap_or(true),
                     sample_all: a.get("sampleAll").and_then(Value::as_bool).unwrap_or(false),
+                    gap: px(a, "gap"),
                 });
             }
             "setSelectionFeather" => self.run(Command::SetFeather { radius: num(a, "radius").unwrap_or(0.0) as f32 }),
@@ -645,6 +672,7 @@ const HANDLED: &[&str] = &[
     "toggleClipped",
     "toggleAlphaLock",
     "addMask",
+    "maskFromSelection",
     "deleteMask",
     "toggleMaskEnabled",
     "toggleMaskActive",

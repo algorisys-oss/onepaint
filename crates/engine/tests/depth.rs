@@ -50,7 +50,7 @@ fn edits_in_an_8bit_document_land_as_8bit_tiles() {
     assert!(s.doc().layer(&id).unwrap().pixels.tile_count() > 0);
     all_stored(&s, Store::Unorm8, Store::Unorm8);
     // Bucket fill, a filter, a mask stroke, a transform and a merge.
-    s.execute(Command::Fill { x: 300, y: 350, tolerance: 0.1, grow: 0 }).unwrap();
+    s.execute(Command::Fill { x: 300, y: 350, tolerance: 0.1, grow: 0, gap: 0 }).unwrap();
     s.execute(Command::BeginFilter { kind: "invert".into() }).unwrap();
     s.execute(Command::UpdateFilter { params: onepaint_filters::Params::default() }).unwrap();
     s.execute(Command::CommitFilter).unwrap();

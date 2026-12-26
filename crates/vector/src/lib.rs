@@ -5,8 +5,11 @@
 pub mod blob_brush;
 pub mod centerline_trace;
 pub mod compound;
+pub mod connector_jumps;
+pub mod connectors;
 pub mod cut;
 pub mod edit;
+pub mod elbow;
 pub mod gradient;
 pub mod image_trace;
 pub mod join;

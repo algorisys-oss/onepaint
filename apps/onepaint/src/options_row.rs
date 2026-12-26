@@ -220,10 +220,12 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         }
         Tool::Shape => {
             use onepaint_stroke::shape::ShapeKind as K;
-            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Pencil, K::Blob];
+            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Pencil, K::Blob, K::Connector];
             let o = &mut app.canvas.options;
             let cur = kinds.iter().position(|k| *k == o.shape_kind).unwrap_or(0);
-            if let Some(i) = crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Pencil", "Blob"], cur) {
+            if let Some(i) =
+                crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Pencil", "Blob", "Connector"], cur)
+            {
                 o.shape_kind = kinds[i];
             }
             if matches!(o.shape_kind, K::Polygon | K::Star) {
@@ -251,8 +253,11 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
             if o.shape_kind.is_freehand() && chip(ui, "Pressure", o.pencil_pressure).on_hover_text(PRESSURE_TIP).clicked() {
                 o.pencil_pressure = !o.pencil_pressure;
             }
+            if o.shape_kind == K::Connector {
+                crate::connector_ui::options(ui, &mut o.connector);
+            }
             // A blob is always a filled shape: Fill does not apply.
-            if !matches!(o.shape_kind, K::Line | K::Blob) && chip(ui, "Fill", o.shape_fill).clicked() {
+            if !matches!(o.shape_kind, K::Line | K::Blob | K::Connector) && chip(ui, "Fill", o.shape_fill).clicked() {
                 o.shape_fill = !o.shape_fill;
             }
             // On a vector layer the shape stays editable, in the vector style.
@@ -357,7 +362,22 @@ fn mixer(app: &mut App, ui: &mut Ui, now: f64) {
 }
 
 fn fill(app: &mut App, ui: &mut Ui) {
+    use crate::canvas::FillMethod;
     let o = &mut app.canvas.options;
+    let cur = FillMethod::ALL.iter().position(|m| *m == o.fill_method).unwrap_or(0);
+    if let Some(i) = crate::chrome::segmented(ui, &FillMethod::LABELS, cur) {
+        o.fill_method = FillMethod::ALL[i];
+    }
+    if o.fill_method != FillMethod::Bucket {
+        let mut op = o.lasso_opacity * 100.0;
+        if inline_slider(ui, "Opacity", &mut op, 1.0..=100.0, SLIDER_W, show_pct).changed() {
+            o.lasso_opacity = op / 100.0;
+        }
+        if chip(ui, "Anti-alias", o.lasso_antialias).on_hover_text("Smooth the shape's edge. Off: a hard pixel edge").clicked() {
+            o.lasso_antialias = !o.lasso_antialias;
+        }
+        return;
+    }
     let mut tol = o.fill_tolerance * 100.0;
     if inline_slider(ui, "Tolerance", &mut tol, 0.0..=100.0, SLIDER_W, show_pct).changed() {
         o.fill_tolerance = tol / 100.0;
@@ -366,8 +386,18 @@ fn fill(app: &mut App, ui: &mut Ui) {
     if inline_slider(ui, "Grow", &mut grow, 0.0..=8.0, 60.0, |v| format!("{v:.0} px")).changed() {
         o.fill_grow = grow.round() as u32;
     }
+    let mut gap = o.fill_gap as f32;
+    let r = inline_slider(ui, "Close gaps", &mut gap, 0.0..=crate::status_bar::GAP_MAX, 60.0, crate::status_bar::gap_label);
+    if r.on_hover_text(crate::status_bar::GAP_TIP).changed() {
+        o.fill_gap = gap.round() as u32;
+    }
+    if chip(ui, "Tone", o.fill_tone).on_hover_text(TONE_TIP).clicked() {
+        o.fill_tone = !o.fill_tone;
+        o.fill_wash = false;
+    }
     if chip(ui, "Wash", o.fill_wash).on_hover_text("A watercolour wash instead of a flat fill").clicked() {
         o.fill_wash = !o.fill_wash;
+        o.fill_tone = false;
     }
     if !o.fill_wash {
         return;
@@ -462,6 +492,9 @@ fn select(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         let _ = app.session.execute(Command::SetFeather { radius: feather as f32 });
     }
 }
+
+pub(crate) const TONE_TIP: &str =
+    "Fill with a screentone layer instead of colour: each fill adds one, masked to the area, with its dots at the next angle";
 
 /// The Pencil and Blob Brush's Pressure toggle (happypaint v0.252.15).
 pub(crate) const PRESSURE_TIP: &str = "A pen's pressure shapes the line: a Plain stroke or a blob gets thinner and wider (light is thin, hard is up to twice the size); a Brush stroke keeps the pressure for its brush. A mouse draws evenly";

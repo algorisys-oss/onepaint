@@ -241,8 +241,9 @@ pub fn offset_spec(spec: &PathSpec, d: f64) -> Option<PathSpec> {
 /// with round ends and corners and no dashes. Empty when there is no
 /// stroke.
 pub fn outline_stroke_specs(spec: &PathSpec) -> Vec<PathSpec> {
-    // An appearance stack outlines every stroke in it, in order (v0.250.0).
-    if onepaint_stroke::appearance::has_appearance(spec) {
+    // An appearance stack outlines every stroke in it, in order (v0.250.0);
+    // arrowheads are already outlines.
+    if onepaint_stroke::appearance::splits(spec) {
         let parts = onepaint_stroke::appearance::paints_of(spec);
         if !parts.iter().any(|p| p.stroke.as_ref().is_some_and(|s| s.size > 0.0)) {
             return Vec::new();
@@ -251,7 +252,11 @@ pub fn outline_stroke_specs(spec: &PathSpec) -> Vec<PathSpec> {
             .iter()
             .flat_map(|p| match p.stroke {
                 Some(_) => outline_stroke_specs(p),
-                None if p.fill.is_some() => vec![PathSpec { symbol: None, ..p.clone() }],
+                // Arrowheads are new shapes: only a real fill keeps the id.
+                None if p.fill.is_some() => {
+                    let id = p.id.clone().filter(|_| p.head == Default::default());
+                    vec![PathSpec { symbol: None, id, head: Default::default(), ..p.clone() }]
+                }
                 None => Vec::new(),
             })
             .collect();

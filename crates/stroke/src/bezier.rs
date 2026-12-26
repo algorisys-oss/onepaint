@@ -1,6 +1,7 @@
 //! Cubic-bezier path geometry for the pen tool and path layers
 //! (happypaint `engine/stroke/bezier-path.ts`, spec 22). Pure; document space.
 
+use crate::connector::{ConnectorSpec, GluePoint};
 use serde::{Deserialize, Serialize};
 
 pub type Pt = [f64; 2];
@@ -151,6 +152,12 @@ pub struct PathStroke {
     /// Points that don't read are dropped.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_pressure")]
     pub pressure: Option<Vec<PressurePoint>>,
+    /// Plain strokes: heads at the ends of an open line (happypaint
+    /// v0.253.13); see `crate::arrowheads`. One that doesn't read is dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub start_head: Option<crate::arrowheads::ArrowHead>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub end_head: Option<crate::arrowheads::ArrowHead>,
     /// Linked to this global swatch (happypaint v0.245.0). `color` still
     /// holds the colour: rendering never reads the link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +183,12 @@ pub struct PressurePoint {
 fn lenient_pressure<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<PressurePoint>>, D::Error> {
     let v = Option::<Vec<serde_json::Value>>::deserialize(d).unwrap_or_default();
     Ok(v.map(|list| list.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect()))
+}
+
+/// A value that doesn't read is dropped.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 fn lenient_widths<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<WidthPoint>>, D::Error> {
@@ -340,6 +353,20 @@ pub struct PathSpec {
     /// that don't read are dropped.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_effects")]
     pub effects: Option<Vec<crate::effects::ShapeEffect>>,
+    /// A line that joins shapes and follows them (happypaint v0.254.0); see
+    /// `onepaint_vector::connectors`. One that doesn't read is dropped, and
+    /// the shape stays as the plain line it last was.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub connector: Option<ConnectorSpec>,
+    /// The id of the connector whose label (its text as outlines) this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_for: Option<String>,
+    /// Glue points: extra places on the outline a connector can attach.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub glue: Option<Vec<GluePoint>>,
+    /// Set only on parts from `crate::appearance::paints_of`; never saved.
+    #[serde(skip)]
+    pub head: crate::arrowheads::HeadRole,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -647,6 +674,15 @@ pub fn bounds(specs: &[PathSpec]) -> Option<[f64; 4]> {
     (x1 >= x0).then_some([x0, y0, x1 - x0, y1 - y0])
 }
 
+/// A stroke scaled by `k`: its width, and how far its arrowheads sit off.
+fn scaled_stroke(s: &PathStroke, k: f64) -> PathStroke {
+    let mut out = PathStroke { size: s.size * k, ..s.clone() };
+    for h in [&mut out.start_head, &mut out.end_head].into_iter().flatten() {
+        h.offset = h.offset.map(|o| o * k);
+    }
+    out
+}
+
 /// Map a path through an affine transform exactly; the stroke width scales by √|det|.
 pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
     let lin = |x: f64, y: f64| [m.a * x + m.c * y, m.b * x + m.d * y];
@@ -690,9 +726,7 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
     let appearance = spec.appearance.as_ref().map(|l| {
         l.iter()
             .map(|e| match e {
-                AppearanceEntry::Stroke { stroke, hidden } => {
-                    AppearanceEntry::Stroke { stroke: PathStroke { size: stroke.size * k, ..stroke.clone() }, hidden: *hidden }
-                }
+                AppearanceEntry::Stroke { stroke, hidden } => AppearanceEntry::Stroke { stroke: scaled_stroke(stroke, k), hidden: *hidden },
                 AppearanceEntry::Fill { fill, hidden } => {
                     let mut f = fill.clone();
                     if let Some(g) = &mut f.gradient {
@@ -706,11 +740,18 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
     });
     PathSpec {
         subpaths,
-        stroke: spec.stroke.clone().map(|s| PathStroke { size: s.size * k, ..s }),
+        stroke: spec.stroke.as_ref().map(|s| scaled_stroke(s, k)),
         fill,
         symbol,
         appearance,
         effects: spec.effects.as_ref().map(|l| crate::effects::affine_effects(l, m)),
+        // A connector's label scales with it.
+        connector: spec.connector.clone().map(|mut c| {
+            if let Some(l) = &mut c.label {
+                l.size *= k;
+            }
+            c
+        }),
         ..spec.clone()
     }
 }

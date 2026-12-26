@@ -16,6 +16,7 @@ pub mod guides;
 pub mod navigator;
 mod step_names;
 pub use command::{Command, WashFillOptions};
+pub use onepaint_selection::MAX_CLOSE_GAP;
 mod drawing_fonts;
 mod frame_ops;
 mod happy_replay;
@@ -568,6 +569,7 @@ pub struct Session {
     selection_version: u64,
     transform: Option<transform::Floating>,
     color_drop: Option<color_drop::ColorDrop>,
+    dip_ink: Option<onepaint_brush::dip_ink::DipInk>,
     filter: Option<filter_ops::FilterSession>,
     /// The layer whose mask strokes paint into (only while it is active).
     mask_target_layer: Option<NodeId>,
@@ -681,6 +683,7 @@ impl Session {
             selection_version: 0,
             transform: None,
             color_drop: None,
+            dip_ink: None,
             filter: None,
             mask_target_layer: None,
             paint: PaintSettings::default(),
@@ -1174,6 +1177,8 @@ impl Session {
         // Masks hold coverage, which no space changes.
         engine.set_space(if to_mask { onepaint_color::Space::Linear } else { self.doc.space() });
         engine.set_symmetry(self.symmetry_transforms());
+        // Never the eraser.
+        engine.set_dip_ink(self.dip_ink.filter(|_| self.tool == Tool::Brush));
         let mut st = ActiveStroke {
             layer: self.active.clone(),
             engine,
@@ -1372,6 +1377,16 @@ impl Session {
         }
     }
 
+    /// The nib's load for the next stroke (`None` = endless ink).
+    pub fn dip_ink(&self) -> Option<onepaint_brush::dip_ink::DipInk> {
+        self.dip_ink
+    }
+
+    /// Ink on the nib now, mid-stroke included.
+    pub fn ink_left(&self) -> Option<f64> {
+        self.stroke.as_ref().and_then(|s| s.engine.ink_left()).or(self.dip_ink.map(|i| i.level))
+    }
+
     /// Flatten the stroke into its layer as one undo step.
     pub fn stroke_end(&mut self) {
         let (n, tool) = (self.history.pushed(), self.tool);
@@ -1397,6 +1412,10 @@ impl Session {
         };
         if let Some(live) = st.live.take() {
             self.mark_dirty(live.rect);
+        }
+        // A cancelled stroke never gets here: it gives its ink back.
+        if let (Some(ink), Some(left)) = (&mut self.dip_ink, st.engine.ink_left()) {
+            ink.level = left;
         }
         if st.end_pt.is_some() {
             self.last_stroke_end = st.end_pt;
@@ -1531,6 +1550,7 @@ impl Session {
                     | Command::ClearMixerPatch
                     | Command::SetLiquify { .. }
                     | Command::SetWetTilt { .. }
+                    | Command::SetDipInk { .. }
                     | Command::SetPaper { .. }
                     | Command::SetPigmentModel { .. }
                     | Command::WashFill { .. }
@@ -1728,6 +1748,12 @@ impl Session {
                 self.set_pigment_model(model);
                 Ok(())
             }
+            Command::SetDipInk { ink } => {
+                self.dip_ink = ink.map(onepaint_brush::dip_ink::DipInk::coerced);
+                Ok(())
+            }
+            Command::SetConnectorLabel { id, connector, text, size } => self.set_connector_label(&id, &connector, &text, size),
+            Command::ToneFill { x, y, tolerance, grow, gap } => self.tone_fill(x, y, tolerance, grow.min(8), gap),
             Command::SetWetTilt { x, y } => {
                 self.set_wet_tilt(x, y);
                 Ok(())
@@ -1778,7 +1804,10 @@ impl Session {
             Command::SetSmartFilters { id, filters } => self.set_smart_filters(&id, filters),
             Command::AddSmartFilter { id, kind, params } => self.add_smart_filter(&id, &kind, params),
             Command::BakeSmartFilters { id } => self.bake_smart_filters(&id),
-            Command::FillShape { points, opacity } => self.fill_shape(points, opacity.clamp(0.0, 1.0)),
+            Command::FillShape { points, opacity, erase, antialias } => {
+                self.fill_shape(&points, opacity.clamp(0.0, 1.0), erase, antialias);
+                Ok(())
+            }
             Command::BeginDistort => {
                 self.begin_warp(false);
                 Ok(())

@@ -1,7 +1,7 @@
-# Parity delta: happypaint v0.253.11 → v0.258.3
+# Parity delta: happypaint v0.253.11 → v0.258.4
 
 Checked against onepaint on 2026-12-26 (24 happypaint commits,
-6f2ed43f..20255ca1). Ticked items are ported.
+6f2ed43f..20255ca1, then 42b2555b). Ticked items are ported.
 
 ## A. Files and bugs that affect onepaint now
 
@@ -81,12 +81,12 @@ Checked against onepaint on 2026-12-26 (24 happypaint commits,
   `compose::blend`), stamp new drawings, add the Spectral/Classic switch in
   Document properties, replay the `pigmentModel` command, and add the Mix
   grid's Pigment space. Based on spectral.js (MIT): add the notice.
-- [ ] **B2. v0.253.13 – v0.255.0: arrowheads.** `startHead` / `endHead` on a
+- [x] **B2. v0.253.13 – v0.255.0: arrowheads.** `startHead` / `endHead` on a
   plain stroke (kind, scale, offset, flip). onepaint keeps the fields but
   draws no heads. Port `arrowheads.ts` through `stroke::appearance`, so
   canvas, SVG, PDF and Outline Stroke all get them; heads and a translucent
   line paint as one group. SVG markers import as heads.
-- [ ] **B3. v0.254.0 – v0.255.0: connectors.** `PathSpec.connector`,
+- [x] **B3. v0.254.0 – v0.255.0: connectors.** `PathSpec.connector`,
   `labelFor` and `glue`. In onepaint a connector shows as a plain line at
   its last route and does not follow its shapes. Line jumps are worked out
   when drawing, so they are missing too. Port `connectors.ts` (attach
@@ -95,11 +95,12 @@ Checked against onepaint on 2026-12-26 (24 happypaint commits,
 
 ## C. New tools and brushes
 
-- [ ] **C1. v0.258.0: Lasso Fill and Lasso Erase.** Methods of the Fill tool.
+- [x] **C1. v0.258.0: Lasso Fill and Lasso Erase.** Methods of the Fill tool.
   Builds on `FillShape`, which needs `erase` and `antialias`; replay must
   read both, or a recorded Lasso Erase paints instead of erasing.
-- [ ] **C2. v0.253.12: Close gaps** for Fill, Tone, Wash and ColorDrop
+- [x] **C2. v0.253.12: Close gaps** for Fill, Tone, Wash and ColorDrop
   (`close-gaps.ts`, a pure function; add `gap` to the command and replay).
+  Done for all four, with Tone fill (`toneBucket`), which onepaint lacked.
 - [x] **C3. v0.255.6: side-of-lead shading** (`tiltShade`: from 0.5, size 3×,
   flow 0.45×) on Pencil, 6B Pencil, Graphite, Charcoal, Chalk, Soft Pastel
   and Pastel C.
@@ -107,8 +108,12 @@ Checked against onepaint on 2026-12-26 (24 happypaint commits,
   wedge tip (v0.255.6; needs A4).
 - [x] **C5. Preset changes:** Soft Airbrush flow 0.35 → 0.20 (v0.255.4); RGBA
   Oil paints the picked colour, with Tip colour off by default (v0.255.2).
-- [ ] **C6. v0.256.0: Dip ink.** An ink nib that runs dry; dip from the
+- [x] **C6. v0.256.0: Dip ink.** An ink nib that runs dry; dip from the
   toolbar bottle, Q, or an ink well on the canvas (`dip-ink.ts`).
+
+- [x] **C7. v0.258.4: brush tiles that fit the panel** (`brush-lib-stage.ts`),
+  with View: Large, Compact or List. The brush ring already had a dark halo
+  in onepaint, so it shows on any colour; no change there.
 
 ## D. Optional
 

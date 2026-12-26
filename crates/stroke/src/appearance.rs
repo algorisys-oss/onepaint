@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 
+use crate::arrowheads::{has_heads, headed_parts};
 use crate::bezier::{AppearanceEntry, PathFill, PathSpec, PathStroke, StrokeKind};
 
 /// Does the shape carry an appearance stack?
@@ -19,18 +20,42 @@ pub fn has_appearance(spec: &PathSpec) -> bool {
     spec.appearance.as_ref().is_some_and(|l| !l.is_empty())
 }
 
+/// Does any stroke of the shape (its own or the stack's) draw arrowheads?
+pub fn any_heads(spec: &PathSpec) -> bool {
+    all_strokes(spec).into_iter().any(|s| has_heads(Some(s)))
+}
+
+/// Does the shape draw as several parts (a stack, or arrowheads)?
+pub fn splits(spec: &PathSpec) -> bool {
+    has_appearance(spec) || any_heads(spec)
+}
+
 /// The shape as single-paint parts, bottom first. Hidden entries are left
 /// out. The parts share the shape's geometry, id and fill rule; a stroke part
 /// has no fill and a fill part no stroke.
 pub fn paints_of(spec: &PathSpec) -> Cow<'_, [PathSpec]> {
-    if !has_appearance(spec) {
+    if !splits(spec) {
         return Cow::Borrowed(std::slice::from_ref(spec));
     }
     Cow::Owned(parts(spec).into_iter().map(|(p, _)| p).collect())
 }
 
-/// The parts, each marked when it is the shape's own paint.
+/// The parts, each marked when it is the shape's own whole paint. Arrowheads
+/// split a stroke part into its line and its heads.
 fn parts(spec: &PathSpec) -> Vec<(PathSpec, bool)> {
+    let out = if has_appearance(spec) { stack_parts(spec) } else { vec![(spec.clone(), true)] };
+    if !any_heads(spec) {
+        return out;
+    }
+    out.into_iter()
+        .flat_map(|(p, own)| {
+            let own = own && !has_heads(p.stroke.as_ref());
+            headed_parts(p).into_iter().map(move |p| (p, own))
+        })
+        .collect()
+}
+
+fn stack_parts(spec: &PathSpec) -> Vec<(PathSpec, bool)> {
     let list = spec.appearance.as_deref().unwrap_or_default();
     // The drop shadow belongs to the whole shape, not to each part (v0.251.0).
     let base = PathSpec { appearance: None, ..crate::effects::without_shadow(spec) };
@@ -129,22 +154,22 @@ pub fn stack_of(spec: &PathSpec) -> Vec<AppearanceEntry> {
 /// drop shadow belongs to the whole stack, so the parts go out without it.
 pub fn expand_appearance(spec: &PathSpec) -> Vec<PathSpec> {
     let baked = if crate::effects::roughen_of(spec).is_some() { crate::corners::bake_corners(spec).into_owned() } else { spec.clone() };
-    if !has_appearance(&baked) {
+    if !splits(&baked) {
         return vec![baked];
     }
     parts(&crate::effects::without_shadow(&baked))
         .into_iter()
         .filter(|(p, _)| p.fill.is_some() || p.stroke.is_some())
-        .map(|(p, own)| if own { p } else { PathSpec { id: None, symbol: None, ..p } })
+        .map(|(p, own)| if own { p } else { PathSpec { id: None, symbol: None, head: Default::default(), ..p } })
         .collect()
 }
 
-/// Whether Expand Appearance changes the shape (a stack or a roughen).
+/// Whether Expand Appearance changes the shape (a stack, arrowheads or a roughen).
 pub fn can_expand(spec: &PathSpec) -> bool {
-    has_appearance(spec) || crate::effects::roughen_of(spec).is_some()
+    splits(spec) || crate::effects::roughen_of(spec).is_some()
 }
 
 /// Whether Expand Appearance drops the shape's drop shadow (it has a stack).
 pub fn expand_drops_shadow(spec: &PathSpec) -> bool {
-    has_appearance(spec) && crate::effects::shadow_of(spec).is_some()
+    splits(spec) && crate::effects::shadow_of(spec).is_some()
 }

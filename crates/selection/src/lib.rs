@@ -4,6 +4,8 @@
 //! Ported from happypaint `engine/selection/selection.ts` and the flood fill in
 //! `engine/paint-engine.ts`; see `docs/specs/08-selection-fill.md`.
 
+mod close_gaps;
+pub use close_gaps::{MAX_CLOSE_GAP, close_gaps_region};
 pub mod saved;
 
 use serde::{Deserialize, Serialize};
@@ -458,6 +460,34 @@ pub fn color_match(
         }
     });
     Some(hits)
+}
+
+/// A contiguous [`color_match`] that treats openings up to `gap` px in the
+/// lines as closed (Close gaps). The selection's edge is not a line: the flood
+/// runs over the colour match alone and is clipped to `within` after. Where
+/// the seed's area is narrower than the gap, this is the plain flood.
+#[allow(clippy::too_many_arguments)]
+pub fn color_match_gap(
+    w: u32,
+    h: u32,
+    get: &(dyn Fn(u32, u32) -> [f32; 4] + Sync),
+    sx: i32,
+    sy: i32,
+    tol: f32,
+    within: Option<&Mask>,
+    gap: u32,
+) -> Option<Mask> {
+    let gap = gap.min(MAX_CLOSE_GAP);
+    if gap > 0 && within.is_none_or(|m| m.coverage(sx, sy) > 0.0) {
+        let hits = color_match(w, h, get, sx, sy, tol, false, None)?;
+        if let Some(mut region) = close_gaps_region(&hits.data, w, h, sx, sy, gap) {
+            for (i, v) in region.iter_mut().enumerate() {
+                *v = if *v != 0 && within.is_none_or(|m| m.data[i] != 0) { 255 } else { 0 };
+            }
+            return Some(Mask::from_vec(w, h, region));
+        }
+    }
+    color_match(w, h, get, sx, sy, tol, true, within)
 }
 
 /// Hit tests in 64² blocks, each run the first time the flood reads it;

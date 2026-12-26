@@ -11,8 +11,10 @@
 //! culled by each shape's bounds, so a redraw of a damaged rectangle is
 //! bit-identical to the same part of a full one.
 
+use crate::connector_jumps::jumped;
 use crate::tree::{ClipLookup, VectorNode};
-use onepaint_stroke::appearance::{has_appearance, paints_of};
+use onepaint_stroke::appearance::{has_appearance, paints_of, splits};
+use onepaint_stroke::arrowheads::{PaintGroup, paint_groups};
 use onepaint_stroke::bezier::{
     FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, Spread, Subpath, cubic_at, segment_controls,
 };
@@ -48,7 +50,7 @@ pub fn plain_stroke_pad(s: &PathStroke) -> f64 {
 /// With an appearance stack, the box of every part (the widest stroke); with
 /// a drop shadow, the shadow's box too (offset plus 1.5·blur + 1).
 pub fn spec_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
-    let own = if has_appearance(spec) { paints_of(spec).iter().filter_map(part_bounds).reduce(union_box) } else { part_bounds(spec) }?;
+    let own = if splits(spec) { paints_of(spec).iter().filter_map(part_bounds).reduce(union_box) } else { part_bounds(spec) }?;
     Some(match shadow_of(spec) {
         Some(sh) => {
             let r = crate::shadow::shadow_reach(&sh);
@@ -271,11 +273,30 @@ fn draw_spec(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, mask: O
     }
 }
 
+/// Draw a shape's parts in order; a translucent line and its arrowheads as
+/// one, through a scratch image.
+fn draw_parts(pm: &mut sk::PixmapMut, parts: &[PathSpec], ts: sk::Transform, mask: Option<&sk::Mask>) {
+    for g in paint_groups(parts) {
+        match g {
+            PaintGroup::Part(p) => draw_spec(pm, p, ts, mask),
+            PaintGroup::Pair(pair, opacity) => {
+                let Some(mut scratch) = sk::Pixmap::new(pm.width(), pm.height()) else { continue };
+                for p in pair.iter() {
+                    draw_spec(&mut scratch.as_mut(), p, ts, None);
+                }
+                let paint = sk::PixmapPaint { opacity: opacity.clamp(0.0, 1.0), ..Default::default() };
+                pm.draw_pixmap(0, 0, scratch.as_ref(), &paint, sk::Transform::identity(), mask);
+            }
+        }
+    }
+}
+
 /// Draw `specs` in order into `pm`, whose pixel (0, 0) shows document
 /// point `origin`, at `scale` pixels per document px. Shapes outside it
 /// are skipped by their bounds. `only` draws just those shapes (by index),
 /// still clipped by the others.
 pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNode]>, origin: [f64; 2], scale: f64, only: Option<&[usize]>) {
+    let specs = &jumped(specs);
     let clips = ClipLookup::new(tree, specs);
     let ts = sk::Transform::from_row(scale as f32, 0.0, 0.0, scale as f32, (-origin[0] * scale) as f32, (-origin[1] * scale) as f32);
     let (w, h) = (pm.width(), pm.height());
@@ -302,15 +323,11 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
         // A drop shadow under every paint at once (v0.251.0).
         if let Some(sh) = shadow_of(spec) {
             crate::shadow::draw_shadow(pm, &sh, ts, scale, mask.as_ref(), &parts, |p, parts, t| {
-                for part in parts {
-                    draw_spec(p, part, t, None);
-                }
+                draw_parts(p, parts, t, None);
             });
         }
         // Each paint of an appearance stack, bottom first (v0.250.0).
-        for part in parts.iter() {
-            draw_spec(pm, part, ts, mask.as_ref());
-        }
+        draw_parts(pm, &parts, ts, mask.as_ref());
     }
 }
 
@@ -324,6 +341,7 @@ pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32;
     if rect[2] <= 0 || rect[3] <= 0 || tile <= 0 {
         return Vec::new();
     }
+    let specs = &jumped(specs);
     // Live corners and Roughen made real once for the whole render, not once
     // per tile and per reader (happypaint caches the outline per shape).
     let baked: Vec<PathSpec>;

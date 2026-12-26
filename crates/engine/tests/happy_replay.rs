@@ -130,3 +130,40 @@ fn group_layers_replays() {
     let g = d.root.iter().find(|n| n.name() == "Inks").expect("the group, renamed through its happypaint id");
     assert_eq!(g.as_group().unwrap().children.len(), 2);
 }
+
+/// happypaint v0.258.0 records a Lasso Erase as a `fillShape` with `erase`;
+/// before it every shape filled, anti-aliased. `gap` is Close gaps (v0.253.12).
+#[test]
+fn lasso_fill_erase_and_close_gaps_replay() {
+    let shape = |x1: f64, y1: f64| json!([{"x": 10, "y": 10}, {"x": x1, "y": 10}, {"x": x1, "y": y1}, {"x": 10, "y": y1}]);
+    let run = |ops: serde_json::Value| {
+        let (mut r, _) = Replay::from_happypaint(&rec(ops)).unwrap();
+        r.step(r.len());
+        r
+    };
+    let px = |r: &Replay, x, y| r.session.doc().layer(r.session.active()).unwrap().pixels.get(x, y)[3];
+    let fill = json!({"t": 0, "op": "fillShape", "args": {"points": shape(60.5, 60.0), "color": [1, 0, 0]}});
+    let erase = json!({"t": 1, "op": "fillShape", "args": {"points": shape(30.0, 60.0), "color": [1, 0, 0], "opacity": 1, "erase": true}});
+    let r = run(json!([{"t": 0, "op": "addLayer", "args": {"id": "a"}}, fill, erase]));
+    assert_eq!((px(&r, 20, 30), px(&r, 45, 30)), (0.0, 1.0));
+    assert!((px(&r, 60, 30) - 0.5).abs() < 0.02, "smooth: {}", px(&r, 60, 30));
+}
+
+/// happypaint's Tone fill replays as its parts: the mask it adds is then
+/// filled from the selection, which it uses up.
+#[test]
+fn a_tone_fill_replays_from_its_parts() {
+    let sq = json!([{"x": 10, "y": 10}, {"x": 60, "y": 10}, {"x": 60, "y": 60}, {"x": 10, "y": 60}]);
+    let ops = json!([
+        {"t": 0, "op": "selectShape", "args": {"points": sq, "mode": "replace"}},
+        {"t": 1, "op": "createAdjustmentLayer", "args": {"kind": "tone", "id": "t1", "params": {"lpi": 60}}},
+        {"t": 2, "op": "addMask", "args": {"id": "t1"}},
+        {"t": 3, "op": "maskFromSelection", "args": {"id": "t1"}},
+    ]);
+    let (mut r, _) = Replay::from_happypaint(&rec(ops)).unwrap();
+    r.step(r.len());
+    let l = r.session.doc().layer(r.session.active()).unwrap();
+    let m = l.mask.as_ref().unwrap();
+    assert_eq!((m.get(30, 30)[0], m.get(80, 80)[0]), (1.0, 0.0));
+    assert!(r.session.selection().is_none());
+}

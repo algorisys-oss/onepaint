@@ -380,11 +380,11 @@ impl Session {
                 let i = ((py * w + px) * 4) as usize;
                 [flat[i], flat[i + 1], flat[i + 2], flat[i + 3]]
             };
-            onepaint_selection::color_match(w, h, &get, x, y, o.tolerance, true, base.as_deref())
+            onepaint_selection::color_match_gap(w, h, &get, x, y, o.tolerance, base.as_deref(), o.gap)
         } else {
             let Some(l) = self.doc.layer(&id) else { return false };
             let get = |px: u32, py: u32| l.pixels.get(px as i32, py as i32);
-            onepaint_selection::color_match(w, h, &get, x, y, o.tolerance, true, base.as_deref())
+            onepaint_selection::color_match_gap(w, h, &get, x, y, o.tolerance, base.as_deref(), o.gap)
         };
         let Some(region) = region else { return false };
         let region = region.grown4(o.grow.min(8), base.as_deref());

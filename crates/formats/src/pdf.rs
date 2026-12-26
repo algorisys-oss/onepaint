@@ -372,8 +372,23 @@ impl Writer {
             return under + &self.spec(&onepaint_stroke::effects::without_shadow(s), m, page);
         }
         // An appearance stack writes each paint in turn (v0.250.0).
-        if onepaint_stroke::appearance::has_appearance(s) {
-            return onepaint_stroke::appearance::paints_of(s).iter().map(|p| self.spec(p, m, page)).collect();
+        // A translucent line and its arrowheads are one transparency group.
+        if onepaint_stroke::appearance::splits(s) {
+            use onepaint_stroke::arrowheads::{PaintGroup, paint_groups};
+            let mut out = String::new();
+            for g in paint_groups(&onepaint_stroke::appearance::paints_of(s)) {
+                match g {
+                    PaintGroup::Part(p) => out.push_str(&self.spec(p, m, page)),
+                    PaintGroup::Pair(pair, o) => {
+                        let body: String = pair.iter().map(|p| self.spec(p, m, page)).collect();
+                        let form = self.form(&body, page.0, page.1, false);
+                        let form = self.xobject(form, "Fm");
+                        let gs = self.ext(format!("/ca {0} /CA {0}", pdf_num(f64::from(o))));
+                        let _ = write!(out, "q\n/{gs} gs\n/{form} Do\nQ\n");
+                    }
+                }
+            }
+            return out;
         }
         // A width profile goes out as its filled outline (v0.248.0).
         if let Some(band) = onepaint_vector::widths::width_stroke_as_fill(s) {
@@ -457,6 +472,7 @@ impl Writer {
 
     /// A vector layer's shapes, each inside its clip paths.
     fn vector(&mut self, specs: &[PathSpec], tree: Option<&[VectorNode]>, m: &Affine, page: (f64, f64)) -> String {
+        let specs = &onepaint_vector::connector_jumps::jumped(specs);
         let look = ClipLookup::new(tree, specs);
         // Draw in tree order (shapes the tree misses on top), else list order.
         let order: Vec<&PathSpec> = match tree {
@@ -818,6 +834,26 @@ mod tests {
         for want in ["0 0 1 RG", "6 w", "0 J", "0 j", "[8 4] 0 d", "/CA 0.5"] {
             assert!(s.contains(want), "{want} in {s}");
         }
+    }
+
+    /// A translucent line and its arrowhead are one group: no dark overlap.
+    #[test]
+    fn a_translucent_arrow_is_one_group() {
+        use onepaint_stroke::arrowheads::{ArrowHead, ArrowHeadKind};
+        let line = PathSpec {
+            subpaths: vec![Subpath { closed: false, anchors: vec![PathAnchor::corner(10.0, 10.0), PathAnchor::corner(90.0, 10.0)] }],
+            stroke: Some(PathStroke {
+                kind: Some(StrokeKind::Plain),
+                size: 4.0,
+                opacity: 0.5,
+                end_head: Some(ArrowHead::new(ArrowHeadKind::Triangle)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let s = pdf(&[vector(vec![line])]);
+        assert!(s.contains("/ca 0.5 /CA 0.5") && s.contains("/Group << /S /Transparency"), "{s}");
+        assert_eq!(s.matches("/Type /ExtGState").count(), 1, "{s}");
     }
 
     #[test]

@@ -24,7 +24,16 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Left", "Saved state, the tool, brush and size, your colour, the layer and the cursor position"),
             ("Colour swatch", "Drag it onto the canvas for ColorDrop (below)"),
-            ("Fill tool", "Threshold and Grow sliders appear next to the colour"),
+            ("Fill tool", "Threshold and Grow sliders appear next to the colour (and Close gaps, in a wide window)"),
+            (
+                "Fill ▸ Lasso Fill / Lasso Erase",
+                "Draw a freehand shape; on release its inside fills with the colour, or is erased. Esc cancels; it stays inside a selection",
+            ),
+            (
+                "Brushes ▸ Large, Compact, List",
+                "The size of the brush tiles; they also shrink as the panel narrows, down to previews with the name as a tooltip",
+            ),
+            ("Fill ▸ Tone", "Each fill adds a screentone layer masked to the area, its dots at the next angle"),
             ("Document", "Size, DPI and bit depth; click for the paper and document settings"),
             ("Dial and degrees", "Drag the dial to rotate the view; click it, or double-click the degrees, to reset"),
             ("− 100% +", "Zoom out, back to 100%, zoom in"),
@@ -147,6 +156,18 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
             (
                 "Blob Brush",
                 "Shape tool ▸ Blob Brush (vector layer): paint filled shapes at the brush size; a stroke over a shape of the same colour merges into it. Pressure tapers it",
+            ),
+            (
+                "Connector",
+                "Shape tool ▸ Connector (vector layer): drag from one shape to another to join them; the line follows when they move. Straight, Elbow (around the shapes in the way) or Curved. Alt+click an outline to add a glue point, or take one away",
+            ),
+            (
+                "Connector label and jumps",
+                "Select a connector: type a Label and drag it along the line; Jumps draws a small arc where it crosses a connector below. Drag a connector away to let go of its shapes",
+            ),
+            (
+                "Arrowheads",
+                "Plain stroke ▸ Arrows ▸ Start and End: an arrow, triangle, diamond, dot, circle or bar, and its size; ⋯ has the offset along the line and Flip",
             ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
@@ -274,6 +295,7 @@ fn shortcuts(ui: &mut Ui, keys: &crate::keymap::Overrides) {
                 ("[ / ]", "Brush size"),
                 ("Shift+click", "Straight line from the last stroke's end (chains)"),
                 ("X", "Swap colours"),
+                ("Q", "Dip the pen (dip-ink mode): full ink again. Also the ink bottle in the tool bar, or the ink well on the canvas"),
                 ("D", "Black & white"),
                 ("Alt+Backspace", "Fill with colour"),
                 ("Ctrl+Backspace", "Fill with background"),

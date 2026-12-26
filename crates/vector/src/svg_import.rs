@@ -7,6 +7,7 @@
 
 use crate::select::geometry_box;
 use crate::tree::{Group, VectorNode};
+use onepaint_stroke::arrowheads::{ArrowHead, ArrowHeadKind, HEAD_SCALE_MAX, HEAD_SCALE_MIN};
 use onepaint_stroke::bezier::{
     Affine, AnchorKind, FillRule, Gradient, GradientKind, GradientStop, LineCap, LineJoin, PathAnchor, PathFill, PathSpec, PathStroke,
     Spread, StrokeKind, Subpath, SymbolLink, XY, affine,
@@ -535,6 +536,8 @@ struct Style {
     dash: Option<Vec<f64>>,
     nonzero: bool,
     hidden: bool,
+    /// Ids of `marker-start` / `marker-end`.
+    markers: [Option<String>; 2],
 }
 
 impl Default for Style {
@@ -551,6 +554,7 @@ impl Default for Style {
             dash: None,
             nonzero: true,
             hidden: false,
+            markers: [None, None],
         }
     }
 }
@@ -651,6 +655,16 @@ fn cascade(parent: &Style, p: &HashMap<String, String>) -> (Style, f32, bool) {
         Some("evenodd") => s.nonzero = false,
         Some("nonzero") => s.nonzero = true,
         _ => {}
+    }
+    // The `marker` shorthand sets both ends, then the longhands; `none`
+    // clears an inherited one.
+    if let Some(v) = get("marker") {
+        s.markers = [url_id(v), url_id(v)];
+    }
+    for (k, name) in ["marker-start", "marker-end"].into_iter().enumerate() {
+        if let Some(v) = get(name) {
+            s.markers[k] = url_id(v);
+        }
     }
     match get("visibility") {
         Some("hidden" | "collapse") => s.hidden = true,
@@ -1073,7 +1087,15 @@ impl<'a, 'i> Walk<'a, 'i, '_> {
             dash: st.dash.clone(),
             ..Default::default()
         });
-        let stroke = stroke.filter(|s| s.opacity > 0.0);
+        let mut stroke = stroke.filter(|s| s.opacity > 0.0);
+        // Markers on an open line become its arrowheads.
+        if let Some(s) = stroke.as_mut().filter(|_| subpaths.iter().any(|s| !s.closed)) {
+            let head = |k: usize| {
+                let marker = st.markers[k].as_ref().and_then(|id| self.ids.get(id)).filter(|n| n.has_tag_name("marker"))?;
+                head_from_marker(*marker, st.stroke_width, k == 0)
+            };
+            (s.start_head, s.end_head) = (head(0), head(1));
+        }
         let fill_rule = st.nonzero.then_some(FillRule::Nonzero);
         let open = subpaths.iter().any(|s| !s.closed);
         let mut out = Vec::new();
@@ -1101,6 +1123,75 @@ impl<'a, 'i> Walk<'a, 'i, '_> {
             })
             .collect()
     }
+}
+
+/// The arrowhead nearest an SVG `<marker>`, read from its first shape: a
+/// circle is a Dot (filled) or Circle, a closed three-point shape a Triangle,
+/// an open V an Arrow, four points a Diamond (or a notched Triangle), a line
+/// or thin box a Bar. A start marker with `orient="auto"` lies along the
+/// line, so a pointed one points back into it: flipped.
+fn head_from_marker(marker: Node<'_, '_>, stroke_width: f64, at_start: bool) -> Option<ArrowHead> {
+    use ArrowHeadKind as K;
+    let mut kind = None;
+    for el in marker.descendants().filter(Node::is_element) {
+        let tag = el.tag_name().name();
+        let p = props(el);
+        let (st, _, none) = cascade(&Style::default(), &p);
+        if st.hidden || none || !matches!(tag, "path" | "polygon" | "polyline" | "circle" | "ellipse" | "rect" | "line") {
+            continue;
+        }
+        let filled = st.fill != Paint::None;
+        let round = if filled { K::Dot } else { K::Circle };
+        kind = Some(match tag {
+            "circle" | "ellipse" => round,
+            "line" => K::Bar,
+            "rect" => {
+                let side = |k: &str| p.get(k).and_then(|v| length(v, 0.0)).unwrap_or(0.0);
+                let (w, h) = (side("width"), side("height"));
+                if w.min(h) <= w.max(h) * 0.5 { K::Bar } else { K::Diamond }
+            }
+            _ => {
+                let subs = shape_to_path_data(tag, &p).map(|d| parse_path_data(&d)).unwrap_or_default();
+                let Some(sub) = subs.iter().find(|s| s.anchors.len() >= 2) else { continue };
+                let mut pts: Vec<[f64; 2]> = sub.anchors.iter().map(|a| [a.x, a.y]).collect();
+                // A closing point on the first one is not another corner.
+                let (a, z) = (pts[0], pts[pts.len() - 1]);
+                if pts.len() > 2 && (a[0] - z[0]).hypot(a[1] - z[1]) < 1e-6 {
+                    pts.pop();
+                }
+                let curved = sub.anchors.iter().any(|a| a.in_handle() != [0.0; 2] || a.out_handle() != [0.0; 2]);
+                match pts.len() {
+                    _ if curved => round,
+                    2 => K::Bar,
+                    3 if filled && (sub.closed || tag == "polygon") => K::Triangle,
+                    3 => K::Arrow,
+                    4 if !notched(&pts) => K::Diamond,
+                    _ => K::Triangle,
+                }
+            }
+        });
+        break;
+    }
+    let mut head = ArrowHead::new(kind?);
+    // markerWidth is in stroke widths by default; a head is 4 units long, a
+    // unit being the width (at least 2 px).
+    let mw = marker.attribute("markerWidth").and_then(|v| length(v, 0.0)).filter(|v| *v > 0.0).unwrap_or(3.0);
+    let px = if marker.attribute("markerUnits") == Some("userSpaceOnUse") { mw } else { mw * stroke_width };
+    let k = (px / (4.0 * stroke_width.max(2.0))).clamp(HEAD_SCALE_MIN, HEAD_SCALE_MAX);
+    let k = (k * 100.0).round() / 100.0;
+    head.scale = ((k - 1.0).abs() > 0.05).then_some(k);
+    head.flip = (at_start && marker.attribute("orient") == Some("auto") && head.kind.flips()).then_some(true);
+    Some(head)
+}
+
+/// Is one of four points inside the triangle of the others?
+fn notched(pts: &[[f64; 2]]) -> bool {
+    pts.iter().enumerate().any(|(i, p)| {
+        let t: Vec<[f64; 2]> = pts.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, q)| *q).collect();
+        let side = |u: [f64; 2], v: [f64; 2]| (v[0] - u[0]) * (p[1] - u[1]) - (v[1] - u[1]) * (p[0] - u[0]);
+        let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+        s.iter().all(|v| *v > 0.0) || s.iter().all(|v| *v < 0.0)
+    })
 }
 
 fn label(n: Node<'_, '_>) -> Option<String> {

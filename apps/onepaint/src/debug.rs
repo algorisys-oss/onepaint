@@ -41,6 +41,8 @@
 //! - `ONEPAINT_PAPER=khadi` starts on a new canvas of that paper, its Background the sheet colour (spec 57).
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
+//!   (`ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
 //! - `ONEPAINT_EXIT=1` closes the app after the screenshot.
 
 use crate::{App, Popover};
@@ -182,6 +184,12 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         && let Some(t) = onepaint_engine::Tool::ALL.into_iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(&name))
     {
         app.set_tool(t);
+    }
+    if frame >= 5
+        && let Ok(kind) = std::env::var("ONEPAINT_LASSO")
+    {
+        app.set_tool(onepaint_engine::Tool::Fill);
+        app.canvas.demo_lasso(&app.session, kind == "erase");
     }
     // ONEPAINT_MENU=view: that menu open in the menu bar (and ONEPAINT_SUBMENU=0..: a submenu of Adjust).
     if frame >= 2
@@ -352,7 +360,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     if frame == 4 && std::env::var("ONEPAINT_WASH").is_ok() {
         let (w, h) = (app.session.doc().width as f64, app.session.doc().height as f64);
         app.set_color(Rgba::from_hex("#3b6fb6").unwrap_or_default());
-        let options = crate::canvas::WashSettings { water: 0.7, pigment: 0.6, grade: 0.4, ..Default::default() }.options(0.15, 1);
+        let options = crate::canvas::WashSettings { water: 0.7, pigment: 0.6, grade: 0.4, ..Default::default() }.options(0.15, 1, 0);
         let _ = app.session.execute(Command::WashFill { x: (w * 0.5) as i32, y: (h * 0.42) as i32, options });
         // Let it spread and settle for a few seconds.
         for i in 1..=200 {
@@ -618,6 +626,43 @@ fn dock_demo(app: &mut App, mode: &str) {
 
 /// A vector layer: a gradient rectangle under a plain stroke, an ellipse
 /// and a dashed line, two of them selected (or the ellipse's points).
+/// The scene's rectangle and ellipse with a wall between them, joined by an
+/// elbow connector with an arrowhead, and a second connector jumping it.
+fn connectors(mut specs: Vec<onepaint_stroke::bezier::PathSpec>, w: f64, h: f64) -> Vec<onepaint_stroke::bezier::PathSpec> {
+    use onepaint_engine::vector::connectors::{closest_pair, route_connector};
+    use onepaint_stroke::arrowheads::{ArrowHead, ArrowHeadKind};
+    use onepaint_stroke::bezier::{PathAnchor, PathSpec, PathStroke, StrokeKind, Subpath};
+    use onepaint_stroke::connector::{ConnectorRoute, ConnectorSpec};
+    specs.truncate(2);
+    for (s, id) in specs.iter_mut().zip(["a", "b"]) {
+        s.id = Some(id.into());
+    }
+    let line = |id: &str, pts: [[f64; 2]; 2], c: ConnectorSpec| PathSpec {
+        id: Some(id.into()),
+        subpaths: vec![Subpath { closed: false, anchors: pts.map(|p| PathAnchor::corner(p[0], p[1])).to_vec() }],
+        stroke: Some(PathStroke {
+            kind: Some(StrokeKind::Plain),
+            size: 5.0,
+            color: [0.1, 0.1, 0.12],
+            opacity: 1.0,
+            end_head: Some(ArrowHead::new(ArrowHeadKind::Triangle)),
+            ..Default::default()
+        }),
+        connector: Some(c),
+        ..Default::default()
+    };
+    let [from, to] = closest_pair(&specs[0], "a", &specs[1], "b").map_or([None, None], |e| e.map(Some));
+    let k1 = ConnectorSpec { from, to, radius: Some(20.0), ..Default::default() };
+    let k1 = line("k1", [[0.0, 0.0], [w, h]], k1);
+    let k1 = route_connector(&k1, &specs, 2).unwrap_or(k1);
+    let k2 = ConnectorSpec { route: ConnectorRoute::Straight, jumps: true, ..Default::default() };
+    let mid =
+        k1.subpaths[0].anchors.windows(2).map(|p| [(p[0].x + p[1].x) / 2.0, (p[0].y + p[1].y) / 2.0]).nth(1).unwrap_or([w / 2.0, h / 2.0]);
+    let k2 = line("k2", [[mid[0] - w * 0.2, mid[1] - h * 0.02], [mid[0] + w * 0.2, mid[1] + h * 0.02]], k2);
+    specs.extend([k1, k2]);
+    specs
+}
+
 fn vector_scene(app: &mut App, mode: &str) {
     let nodes = mode == "nodes";
     use onepaint_stroke::bezier::{Affine, Gradient, GradientKind, GradientStop, LineCap, PathFill, PathSpec, PathStroke, StrokeKind};
@@ -663,6 +708,7 @@ fn vector_scene(app: &mut App, mode: &str) {
             ..Default::default()
         },
     ];
+    let specs = if mode == "connect" { connectors(specs, w, h) } else { specs };
     let _ = app.session.execute(Command::CreateVectorLayer { name: None });
     let id = app.session.active().to_string();
     let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
@@ -672,6 +718,11 @@ fn vector_scene(app: &mut App, mode: &str) {
     app.canvas.vector.nodes = nodes;
     app.canvas.vector.set_layer(&id);
     match mode {
+        "connect" => {
+            let _ =
+                app.session.execute(Command::SetConnectorLabel { id: id.clone(), connector: "k1".into(), text: "Yes".into(), size: 40.0 });
+            app.canvas.vector.sel = vec![2];
+        }
         "aim" => {
             app.canvas.vector.sel = vec![0];
             app.canvas.vector.aiming = true;

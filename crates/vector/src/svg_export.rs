@@ -261,8 +261,19 @@ pub fn path_element(spec: &PathSpec, mut defs: Option<&mut Defs>) -> String {
         return format!(r#"<g filter="url(#{id})">{inner}</g>"#);
     }
     // An appearance stack writes one element per paint in a group (v0.250.0).
-    if onepaint_stroke::appearance::has_appearance(spec) {
-        let parts: String = onepaint_stroke::appearance::paints_of(spec).iter().map(|p| path_element(p, defs.as_deref_mut())).collect();
+    // Arrowheads likewise: the line cut back, then the heads filled.
+    if onepaint_stroke::appearance::splits(spec) {
+        use onepaint_stroke::arrowheads::{PaintGroup, paint_groups};
+        let mut parts = String::new();
+        for g in paint_groups(&onepaint_stroke::appearance::paints_of(spec)) {
+            match g {
+                PaintGroup::Part(p) => parts.push_str(&path_element(p, defs.as_deref_mut())),
+                PaintGroup::Pair(pair, o) => {
+                    let inner: String = pair.iter().map(|p| path_element(p, defs.as_deref_mut())).collect();
+                    let _ = write!(parts, r#"<g opacity="{}">{inner}</g>"#, num(f64::from(o)));
+                }
+            }
+        }
         return if parts.is_empty() { parts } else { format!("<g>{parts}</g>") };
     }
     // A width profile (v0.248.0) goes out as its outline, filled: SVG strokes
@@ -485,6 +496,7 @@ fn tree_paths(specs: &[PathSpec], tree: &[VectorNode], defs: &mut Defs) -> Strin
 
 /// A vector layer's contents.
 pub fn vector_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, defs: &mut Defs) -> String {
+    let specs = &crate::connector_jumps::jumped(specs);
     match tree {
         Some(t) if has_groups(Some(t)) => tree_paths(specs, t, defs),
         _ => flat_paths(specs, defs),

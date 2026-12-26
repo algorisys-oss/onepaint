@@ -24,7 +24,11 @@ const KEYWORDS: &[(&str, &[&str])] = &[
     ("pan", &["hand", "scroll"]),
     ("smudge", &["blend", "finger"]),
     ("eraser", &["rubber", "erase"]),
-    ("lasso", &["freehand select"]),
+    ("lasso select", &["freehand select"]),
+    ("lasso fill", &["fill shape", "freehand fill", "flat", "silhouette"]),
+    ("lasso erase", &["erase shape", "freehand erase", "cut out"]),
+    ("connector", &["arrow", "flowchart", "diagram", "join", "elbow", "link"]),
+    ("dip", &["ink", "nib", "quill"]),
     ("wand", &["select colour", "select color"]),
     ("print preview", &["cmyk", "soft proof", "proof"]),
     ("hue", &["colour", "color", "saturation"]),
@@ -120,7 +124,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, top: egui::Pos2) {
                         menus::run(app, p, ctx);
                     }
                 }
-                Target::Action(a) => app.queued_actions.push(a),
+                Target::Action(a) => {
+                    // G keeps the Fill tool's method; its row here names the bucket.
+                    if a == Action::ToolFill {
+                        app.canvas.options.fill_method = crate::canvas::FillMethod::Bucket;
+                    }
+                    app.queued_actions.push(a);
+                }
             }
             ctx.request_repaint();
         }

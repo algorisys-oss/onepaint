@@ -147,7 +147,7 @@ fn a_recorded_wet_session_replays_exactly() {
 }
 
 fn wash_opts(pigment: f32) -> WashFillOptions {
-    WashFillOptions { tolerance: 0.1, grow: 0, sample_all: false, water: 0.6, pigment, grade: 0.0, soft: 4.8, speed: 10.0 }
+    WashFillOptions { tolerance: 0.1, grow: 0, gap: 0, sample_all: false, water: 0.6, pigment, grade: 0.0, soft: 4.8, speed: 10.0 }
 }
 
 /// The left half painted black: the "line art" a wash fills beside.

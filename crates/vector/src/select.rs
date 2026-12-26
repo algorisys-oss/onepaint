@@ -19,9 +19,9 @@ fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
 }
 
 /// Point in polygon over several contours, by the fill rule.
-fn inside(p: Pt, contours: &[Vec<Pt>], rule: FillRule) -> bool {
+pub(crate) fn inside(p: Pt, contours: &[Vec<Pt>], rule: FillRule) -> bool {
     let (mut crossings, mut winding) = (0u32, 0i32);
-    for c in contours {
+    for c in contours.iter().filter(|c| !c.is_empty()) {
         let mut j = c.len() - 1;
         for i in 0..c.len() {
             let (a, b) = (c[i], c[j]);

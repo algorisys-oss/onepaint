@@ -31,6 +31,7 @@ impl Session {
     fn layers_added(&self, cmd: &Command) -> usize {
         match cmd {
             Command::AddLayer
+            | Command::ToneFill { .. }
             | Command::AddAdjustmentLayer { .. }
             | Command::LayerViaCopy { .. }
             | Command::CreateVectorLayer { .. }

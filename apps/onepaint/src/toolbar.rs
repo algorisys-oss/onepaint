@@ -29,6 +29,8 @@ enum Item {
     Redo,
     ClearLayer,
     Zen,
+    /// What is left on the nib, in dip-ink mode (last, so nothing shifts).
+    Ink,
     Sep,
 }
 
@@ -67,6 +69,7 @@ const ITEMS: &[Item] = &[
     Item::Sep,
     Item::ClearLayer,
     Item::Zen,
+    Item::Ink,
 ];
 
 pub const PAN_LABEL: &str = "Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button";
@@ -90,8 +93,8 @@ pub fn tool_buttons() -> Vec<(Tool, &'static str)> {
 
 /// The items this frame: undo and redo only when the side sliders are off.
 fn items(app: &App) -> Vec<Item> {
-    let sliders = app.settings.side_sliders;
-    ITEMS.iter().copied().filter(|i| !(sliders && matches!(i, Item::Undo | Item::Redo))).collect()
+    let (sliders, ink) = (app.settings.side_sliders, crate::dip_ink_ui::shown(app));
+    ITEMS.iter().copied().filter(|i| !(sliders && matches!(i, Item::Undo | Item::Redo)) && (*i != Item::Ink || ink)).collect()
 }
 
 fn button_count(items: &[Item]) -> usize {
@@ -328,7 +331,8 @@ fn strip(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32) -> R
             egui::ScrollArea::horizontal().id_salt("toolbar-strip").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    for it in &items(app) {
+                    // The ink well stands in for the gauge here.
+                    for it in items(app).iter().filter(|i| **i != Item::Ink) {
                         if *it == Item::Sep {
                             widgets::vline(ui, 24.0);
                         } else {
@@ -394,6 +398,7 @@ fn item(app: &mut App, ui: &mut Ui, it: Item, view: Rect) {
                 app.hide_ui = !app.hide_ui;
             }
         }
+        Item::Ink => crate::dip_ink_ui::button(app, ui, BTN),
         Item::Sep => {}
     }
 }

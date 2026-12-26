@@ -7,6 +7,7 @@ mod adjust;
 mod align_ui;
 mod artboard_tool;
 mod diagnostics;
+mod dip_ink_ui;
 mod history_ui;
 mod navigator_ui;
 mod side_sliders;
@@ -27,6 +28,7 @@ mod brush_studio;
 mod canvas;
 mod chrome;
 mod clip;
+mod connector_ui;
 mod debug;
 mod dock;
 mod each_ui;
@@ -414,6 +416,7 @@ pub struct App {
     pub window_width: f32,
     /// The size and opacity sliders' drag and typed entry.
     pub side: side_sliders::UiState,
+    pub ink: dip_ink_ui::State,
     pub pick_anchor: Option<String>,
     /// Align to the selection's bounds rather than the canvas.
     pub align_to_selection: bool,
@@ -563,6 +566,7 @@ impl App {
             window_width: f32::INFINITY,
             workspaces: workspace::Workspaces::load(if cfg!(test) || scripted { None } else { workspace::default_path() }),
             side: Default::default(),
+            ink: Default::default(),
             pick_anchor: None,
             align_to_selection: false,
             xform_link_aspect: false,
@@ -1689,6 +1693,14 @@ impl App {
                     self.set_tool(tool);
                 }
             }
+            for (action, method) in
+                [(Action::ToolLassoFill, canvas::FillMethod::Lasso), (Action::ToolLassoErase, canvas::FillMethod::LassoErase)]
+            {
+                if on(action) {
+                    self.canvas.options.fill_method = method;
+                    self.set_tool(Tool::Fill);
+                }
+            }
             if on(Action::ToggleSettings) {
                 self.popover = if self.popover == Some(Popover::Settings) { None } else { Some(Popover::Settings) };
             }
@@ -1715,6 +1727,16 @@ impl App {
             }
             if on(Action::ToolPen) {
                 self.set_tool(Tool::Pen);
+            }
+            if on(Action::ToolConnector) {
+                self.set_tool(Tool::Shape);
+                self.canvas.options.shape_kind = onepaint_stroke::shape::ShapeKind::Connector;
+            }
+            if on(Action::DipInk) {
+                dip_ink_ui::dip(self);
+                if dip_ink_ui::shown(self) {
+                    self.notify("Nib dipped: full of ink", now);
+                }
             }
             if on(Action::ToolPencil) {
                 self.set_tool(Tool::Shape);
@@ -1792,7 +1814,7 @@ impl App {
             if sc(Modifiers::NONE, Key::Tab) {
                 self.hide_ui = !self.hide_ui;
             }
-            if sc(Modifiers::NONE, Key::Escape) && !self.canvas.cancel_poly() {
+            if sc(Modifiers::NONE, Key::Escape) && !self.canvas.cancel_fill_shape() && !self.canvas.cancel_poly() {
                 if self.canvas.persp_editing || self.canvas.sym_editing || self.canvas.lines_editing || self.canvas.measuring {
                     self.canvas.persp_editing = false;
                     self.canvas.sym_editing = false;
@@ -1935,7 +1957,9 @@ impl eframe::App for App {
         // A click that closes a menu doesn't paint.
         self.canvas.swallow_press = self.side.entry_open() || onepaint_ui_kit::menu_bar::is_open(&ctx);
         self.canvas.scrollbars = self.settings.scrollbars && !self.hide_ui;
+        dip_ink_ui::before_canvas(self);
         self.canvas.show(ui, rect, &mut self.session, space, r, self.gpu_ok, self.gpu_compose);
+        dip_ink_ui::after_canvas(self);
         if let Some(msg) = self.canvas.notice.take() {
             self.notify(msg, ui.input(|i| i.time));
         }
@@ -1951,7 +1975,7 @@ impl eframe::App for App {
                 t.fg_muted,
             );
         }
-        if was_stroking && !self.session.is_stroking() {
+        if std::mem::take(&mut self.canvas.color_used) || (was_stroking && !self.session.is_stroking()) {
             self.push_recent();
         }
         // A session opened or replaced anywhere starts at the default budget.
@@ -4216,6 +4240,88 @@ pub(crate) mod tests {
         h.run();
         assert!(alpha_at(&h, [600.0, 350.0]) > 0.9, "inside filled");
         assert_eq!(alpha_at(&h, [450.0, 350.0]), 0.0);
+    }
+
+    /// Drag a shape around (600, 350); `end` releases it.
+    fn lasso(h: &mut Harness<'_, App>, end: bool) {
+        h.event(Event::PointerMoved(pos2(500.0, 300.0)));
+        h.step();
+        press(h, pos2(500.0, 300.0), true);
+        for p in [pos2(600.0, 300.0), pos2(700.0, 300.0), pos2(650.0, 400.0), pos2(550.0, 400.0)] {
+            h.event(Event::PointerMoved(p));
+            h.step();
+        }
+        if end {
+            press(h, pos2(550.0, 400.0), false);
+            h.run();
+        }
+    }
+
+    #[test]
+    fn lasso_fill_and_lasso_erase_from_the_fill_tool() {
+        let mut h = harness();
+        h.run();
+        h.state_mut().set_tool(Tool::Fill);
+        h.run();
+        h.get_by_label("Lasso Fill").click();
+        h.run();
+        assert!(h.query_by_label("Tolerance").is_none(), "bucket-only controls are hidden");
+        // Esc mid-shape drops it, and the release after it commits nothing.
+        let n = h.state().session.history_len();
+        lasso(&mut h, false);
+        key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+        press(&mut h, pos2(550.0, 400.0), false);
+        h.run();
+        assert_eq!((h.state().session.history_len(), alpha_at(&h, [600.0, 350.0])), (n, 0.0));
+
+        lasso(&mut h, true);
+        assert!(alpha_at(&h, [600.0, 350.0]) > 0.99);
+        assert_eq!(alpha_at(&h, [450.0, 350.0]), 0.0);
+        h.get_by_label("Lasso Erase").click();
+        h.run();
+        h.state_mut().canvas.options.lasso_opacity = 0.5;
+        lasso(&mut h, true);
+        assert!((alpha_at(&h, [600.0, 350.0]) - 0.5).abs() < 0.01);
+        assert_eq!(h.state().recent.first(), Some(&h.state().session.color()), "the fill's colour is a recent one");
+        assert_eq!(h.state().session.history_len(), n + 2, "one step each");
+        // Alpha lock blocks erasing, and says so.
+        let id = h.state().session.active().to_string();
+        let props = onepaint_engine::LayerProps { alpha_lock: Some(true), ..Default::default() };
+        let _ = h.state_mut().session.execute(Command::SetLayerProps { id, props });
+        let n = h.state().session.history_len();
+        lasso(&mut h, true);
+        assert_eq!(h.state().session.history_len(), n);
+    }
+
+    #[test]
+    fn close_gaps_is_on_the_fill_row_and_reaches_the_fill() {
+        let mut h = harness();
+        h.run();
+        h.state_mut().set_tool(Tool::Fill);
+        h.run();
+        assert!(h.query_all_by_label_contains("Close gaps").next().is_some());
+        // A box of lines with a 6 px opening on its right.
+        let c = h.state().canvas.win_to_doc([600.0, 350.0]).map(f64::round);
+        let boxed = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            let pts = onepaint_selection::rect_polygon([c[0] + x0, c[1] + y0], [c[0] + x1, c[1] + y1]);
+            Command::FillShape { points: pts, opacity: 1.0, erase: false, antialias: false }
+        };
+        for b in [
+            boxed(-60.0, -60.0, 60.0, -56.0),
+            boxed(-60.0, 56.0, 60.0, 60.0),
+            boxed(-60.0, -60.0, -56.0, 60.0),
+            boxed(56.0, -60.0, 60.0, -3.0),
+            boxed(56.0, 3.0, 60.0, 60.0),
+        ] {
+            h.state_mut().session.execute(b).unwrap();
+        }
+        h.state_mut().set_color(Rgba::new(1.0, 0.0, 0.0, 1.0));
+        h.state_mut().canvas.options.fill_gap = 10;
+        click(&mut h, pos2(600.0, 350.0));
+        let s = &h.state().session;
+        let px = |dx: f64| s.doc().layer(s.active()).unwrap().pixels.get((c[0] + dx) as i32, c[1] as i32);
+        assert!(px(20.0)[0] > 0.99 && px(20.0)[3] > 0.99, "{:?}", px(20.0));
+        assert_eq!(px(80.0)[3], 0.0, "no leak");
     }
 
     #[test]

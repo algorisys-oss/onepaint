@@ -354,6 +354,9 @@ fn stack_row(app: &mut App, ui: &mut Ui, spec: &PathSpec, k: usize, e: &Appearan
             }
         }
     });
+    if let AppearanceEntry::Stroke { stroke, .. } = e {
+        head_row(app, ui, k, e, stroke, now);
+    }
     ui.horizontal(|ui| {
         ui.add_enabled_ui(k < last, |ui| {
             if inline::chip(ui, "Up", false).on_hover_text("Move up (toward the front)").clicked() {
@@ -371,6 +374,27 @@ fn stack_row(app: &mut App, ui: &mut Ui, spec: &PathSpec, k: usize, e: &Appearan
                 app.appearance.pick = None;
             }
         });
+    });
+}
+
+/// A stroke row's arrowheads; changing a kind keeps its size and offset.
+fn head_row(app: &mut App, ui: &mut Ui, k: usize, e: &AppearanceEntry, s: &PathStroke, now: f64) {
+    use onepaint_stroke::arrowheads::{ArrowHead, ArrowHeadKind};
+    let names: Vec<&str> = std::iter::once("None").chain(ArrowHeadKind::ALL.iter().map(|k| k.label())).collect();
+    ui.horizontal(|ui| {
+        for (label, at_end, head) in [("Start", false, s.start_head), ("End", true, s.end_head)] {
+            let at = head.and_then(|h| ArrowHeadKind::ALL.iter().position(|x| *x == h.kind)).map_or(0, |i| i + 1);
+            let Some(i) = inline::dropdown(ui, label, &names, at, true) else { continue };
+            let next = i.checked_sub(1).map(|i| ArrowHead { kind: ArrowHeadKind::ALL[i], ..head.unwrap_or_default() });
+            edit_stack(app, false, now, |st| {
+                at_index(st, k, e, |x| {
+                    if let AppearanceEntry::Stroke { stroke, .. } = x {
+                        *(if at_end { &mut stroke.end_head } else { &mut stroke.start_head }) = next;
+                    }
+                    true
+                })
+            });
+        }
     });
 }
 

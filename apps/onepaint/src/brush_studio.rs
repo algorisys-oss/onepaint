@@ -380,7 +380,7 @@ fn actions(app: &mut App, ui: &mut Ui) {
 fn extra_labels(section: &str) -> &'static [&'static str] {
     match section {
         "General" => &["Blend", "Tip", "Wash"],
-        "Stroke" => &["Stabilizer"],
+        "Stroke" => &["Stabilizer", "Dip ink", "Ink per dip", "Ink well"],
         "Pressure" => &["Size ← Pressure", "Flow ← Pressure", "Hardness ← Pressure", "curve"],
         "Grain" => &["Random", "texture", "paper"],
         "Wet" => &["Blender", "Oil", "Pigment", "mixer"],
@@ -485,6 +485,7 @@ fn section(app: &mut App, ui: &mut Ui, name: &str, params: &[Param], b: &mut Bru
             });
             ui.add_space(4.0);
         }
+        "Stroke" if onepaint_brush::dip_ink::is_ink_brush(&b.id) => crate::dip_ink_ui::settings(app, ui),
         "Stroke" => {}
         "Wet" => {
             let mut on = studio::is_blender(b);

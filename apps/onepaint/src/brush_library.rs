@@ -6,6 +6,72 @@ use onepaint_brush::{BrushPreset, set_user_library, user_library};
 use onepaint_formats::brushes::{self, BrushImport};
 use std::path::PathBuf;
 
+/// How the library's tiles show (happypaint v0.258.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    #[default]
+    Large,
+    Compact,
+    List,
+}
+
+/// What a tile has room for at the panel's width (`brush-lib-stage.ts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The preview and the whole name.
+    Full,
+    /// A shorter preview; long names end in "…".
+    Short,
+    /// The preview only; the name is the tooltip.
+    Icons,
+}
+
+/// A tile's measures: its least width (0: the whole row), height, preview
+/// height, text size, whether it is named, and for a list row the width of
+/// the preview beside the name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub min_w: f32,
+    pub h: f32,
+    pub thumb: f32,
+    pub font: f32,
+    pub name: bool,
+    pub side: Option<f32>,
+}
+
+impl Stage {
+    pub fn of(width: f32, view: View) -> Self {
+        let (short, icons) = match view {
+            View::Large => (300.0, 240.0),
+            View::Compact => (f32::INFINITY, 200.0),
+            View::List => (200.0, 0.0),
+        };
+        if width < icons {
+            Self::Icons
+        } else if width < short {
+            Self::Short
+        } else {
+            Self::Full
+        }
+    }
+
+    pub fn tile(self, view: View) -> Tile {
+        let name = self != Self::Icons;
+        let (min_w, thumb, font) = match (view, self) {
+            (View::List, _) => {
+                let side = Some(if self == Self::Full { 72.0 } else { 40.0 });
+                return Tile { min_w: 0.0, h: 30.0, thumb: 22.0, font: 12.0, name: true, side };
+            }
+            (View::Compact, _) => (64.0, 24.0, 10.5),
+            (View::Large, Self::Full) => (140.0, 40.0, 12.0),
+            (View::Large, Self::Short) => (100.0, 30.0, 11.5),
+            (View::Large, Self::Icons) => (72.0, 30.0, 11.5),
+        };
+        Tile { min_w, h: thumb + if name { 20.0 } else { 4.0 }, thumb, font, name, side: None }
+    }
+}
+
 pub fn default_dir() -> Option<PathBuf> {
     directories::ProjectDirs::from("art", "onepaint", "onepaint").map(|d| d.data_dir().join("brushes"))
 }
@@ -96,6 +162,24 @@ mod tests {
     use crate::{App, Popover};
     use egui::vec2;
     use egui_kittest::Harness;
+
+    /// Ported from happypaint `brush-lib-stage.test.ts`.
+    #[test]
+    fn tiles_step_down_as_the_panel_narrows() {
+        use Stage::{Full, Icons, Short};
+        for (w, v, want) in [
+            (360.0, View::Large, Full),
+            (260.0, View::Large, Short),
+            (200.0, View::Large, Icons),
+            (360.0, View::Compact, Short),
+            (170.0, View::Compact, Icons),
+            (360.0, View::List, Full),
+            (150.0, View::List, Short),
+        ] {
+            assert_eq!(Stage::of(w, v), want, "{v:?} at {w}");
+        }
+        assert!(Short.tile(View::List).name && !Icons.tile(View::Large).name);
+    }
     use egui_kittest::kittest::Queryable;
     use onepaint_brush::IMPORTED_CATEGORY;
 

@@ -1,5 +1,6 @@
 //! The chrome: the header (spec 65), the tool bar, popovers and toasts.
 
+use crate::brush_library::Tile;
 use crate::layout::PanelId;
 use crate::{App, Popover, dock};
 use egui::{Align2, Area, Id, Order, RichText, Sense, Ui, pos2, vec2};
@@ -19,6 +20,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let res = crate::dock::reserved(app, screen);
     let stage = egui::Rect::from_min_max(pos2(screen.left() + res.left, screen.top()), pos2(screen.right() - res.right, stage_bottom));
     crate::side_sliders::show(app, ctx, stage);
+    crate::dip_ink_ui::well(app, ctx, screen, stage);
     crate::status_bar::show(app, ctx, full);
     crate::dock::show(app, ctx, screen, stage_bottom);
     let toolbar = crate::toolbar::show(app, ctx, screen, stage_bottom, screen.left());
@@ -459,13 +461,13 @@ fn new_doc_options(app: &mut App, ui: &mut Ui) {
 }
 
 fn brushes(app: &mut App, ui: &mut Ui) {
+    use crate::brush_library::{Stage, View};
     let t = Tokens::get(ui.ctx());
     crate::dock::fit_width(ui, 340.0);
     if !crate::dock::is_hosted(ui) {
         widgets::section_label(ui, if app.session.tool() == Tool::Eraser { "Eraser" } else { "Brushes" });
     }
     ui.add_space(4.0);
-    let current = app.session.current_brush().id.clone();
     let eraser = app.session.tool() == Tool::Eraser;
     // Search (happypaint's library): name or category, over every brush.
     let r = ui.add(egui::TextEdit::singleline(&mut app.brush_query).desired_width(f32::INFINITY).hint_text("Search brushes…"));
@@ -474,8 +476,14 @@ fn brushes(app: &mut App, ui: &mut Ui) {
     }
     let query = app.brush_query.trim().to_lowercase();
     let searching = !query.is_empty();
-    // Library actions sit under the search box (happypaint v0.205.1).
-    if !eraser {
+    let stage = Stage::of(ui.available_width(), app.settings.brush_view);
+    // Library actions sit under the search box (happypaint v0.205.1); in a
+    // panel narrowed to previews they would fill it.
+    if !eraser && stage == Stage::Icons {
+        egui::CollapsingHeader::new(RichText::new("More").font(theme::medium(11.0)))
+            .id_salt("brush-tools")
+            .show(ui, |ui| brush_files(app, ui));
+    } else if !eraser {
         brush_files(app, ui);
     }
     // The Eraser's scope: its own brushes, or any brush (it stays an eraser);
@@ -551,8 +559,7 @@ fn brushes(app: &mut App, ui: &mut Ui) {
         ids.iter().filter_map(|id| every.iter().find(|p| &p.id == id).cloned()).collect()
     };
     let section = if eraser { if all { "All brushes" } else { "Erasers" }.to_string() } else { category.clone() };
-    let mut delete = None;
-    let mut picked = None;
+    let mut out = BrushPick::default();
     let mut fold = None;
     // Fit the list below the top bar so the popover never overlaps it: the
     // footer below takes ~260 px (Size, Opacity, Flow, Angle, studio).
@@ -570,15 +577,21 @@ fn brushes(app: &mut App, ui: &mut Ui) {
         egui::ScrollArea::vertical().max_height(room)
     };
     scroll.show(ui, |ui| {
+        // In the scrolling part: pinned, it would take the list's room in a
+        // short docked panel.
+        let views = [View::Large, View::Compact, View::List];
+        let cur = views.iter().position(|v| *v == app.settings.brush_view).unwrap_or(0);
+        if let Some(i) = segmented(ui, &["Large", "Compact", "List"], cur) {
+            app.settings.brush_view = views[i];
+            app.settings.save();
+        }
         // A search shows every match, folded sections included.
         if !recent.is_empty() {
             if widgets::fold_header(ui, "Recent", recent_open).clicked() {
                 fold = Some("Recent".to_string());
             }
             if recent_open {
-                for p in &recent {
-                    brush_row(app, ui, p, &current, &mut picked, &mut delete);
-                }
+                brush_tiles(app, ui, &recent, stage.tile(app.settings.brush_view), &mut out);
             }
         }
         let open = if searching {
@@ -590,9 +603,7 @@ fn brushes(app: &mut App, ui: &mut Ui) {
             list_open
         };
         if open {
-            for p in &list {
-                brush_row(app, ui, p, &current, &mut picked, &mut delete);
-            }
+            brush_tiles(app, ui, &list, stage.tile(app.settings.brush_view), &mut out);
         }
         if hosted {
             brush_footer(app, ui);
@@ -608,12 +619,12 @@ fn brushes(app: &mut App, ui: &mut Ui) {
         }
         app.settings.save();
     }
-    if let Some(id) = picked {
+    if let Some(id) = out.picked {
         let _ = app.session.execute(Command::SetBrush { preset_id: id.clone() });
         crate::brush_library::push_recent(app.settings.brush_recent.entry(recent_key.to_string()).or_default(), &id);
         app.settings.save();
     }
-    if let Some(p) = delete {
+    if let Some(p) = out.delete {
         let now = ui.input(|i| i.time);
         match app.brush_library.remove(&p.id) {
             Ok(_) => app.notify(format!("Deleted {}", p.name), now),
@@ -650,37 +661,69 @@ fn brush_footer(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// One brush in the library: name, category and a stroke preview. A click
-/// picks it; a user brush has Delete on its context menu.
-fn brush_row(
-    app: &mut App,
-    ui: &mut Ui,
-    p: &onepaint_brush::BrushPreset,
-    current: &str,
-    picked: &mut Option<String>,
-    delete: &mut Option<onepaint_brush::BrushPreset>,
-) {
+/// What a frame of the brush library asks for: the brush picked, and the
+/// user brush to delete.
+#[derive(Default)]
+struct BrushPick {
+    picked: Option<String>,
+    delete: Option<onepaint_brush::BrushPreset>,
+}
+
+/// Brushes as tiles, as many columns as the width holds.
+fn brush_tiles(app: &mut App, ui: &mut Ui, list: &[onepaint_brush::BrushPreset], tile: Tile, out: &mut BrushPick) {
+    const GAP: f32 = 4.0;
+    let w = ui.available_width();
+    let cols = if tile.min_w <= 0.0 { 1 } else { (((w + GAP) / (tile.min_w + GAP)).floor() as usize).max(1) };
+    let size = vec2(((w - GAP * (cols - 1) as f32) / cols as f32).floor(), tile.h);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        for row in list.chunks(cols) {
+            ui.horizontal(|ui| row.iter().for_each(|p| brush_tile(app, ui, p, tile, size, out)));
+        }
+    });
+}
+
+/// One brush in the library: its stroke preview and, room allowing, its
+/// name. A click picks it; a user brush has Delete on its context menu.
+fn brush_tile(app: &mut App, ui: &mut Ui, p: &onepaint_brush::BrushPreset, tile: Tile, size: egui::Vec2, out: &mut BrushPick) {
     let t = Tokens::get(ui.ctx());
-    let sel = p.id == current;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
+    let sel = p.id == app.session.current_brush().id;
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, sel, &p.name));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     if sel {
         ui.painter().rect_filled(rect, t.radius, t.accent_soft);
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, t.radius, t.hover);
     }
-    ui.painter().text(rect.left_top() + vec2(10.0, 8.0), Align2::LEFT_TOP, &p.name, theme::medium(12.5), if sel { t.accent } else { t.fg });
-    ui.painter().text(rect.right_top() + vec2(-10.0, 9.0), Align2::RIGHT_TOP, &p.category, theme::medium(10.5), t.fg_faint);
+    let (at, room) = match tile.side {
+        Some(w) => (rect.left_center() + vec2(w + 14.0, 0.0), rect.width() - w - 20.0),
+        None => (rect.left_top() + vec2(6.0, 11.0), rect.width() - 12.0),
+    };
+    let mut cut = false;
+    if tile.name {
+        let mut job = egui::text::LayoutJob::simple_singleline(p.name.clone(), theme::medium(tile.font), if sel { t.accent } else { t.fg });
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let g = ui.painter().layout_job(job);
+        cut = g.elided;
+        ui.painter().galley(at - vec2(0.0, g.size().y / 2.0), g, t.fg);
+    }
+    let img = match tile.side {
+        Some(w) => egui::Rect::from_min_size(rect.left_center() + vec2(6.0, -tile.thumb / 2.0), vec2(w, tile.thumb)),
+        None => egui::Rect::from_min_max(rect.left_bottom() + vec2(4.0, -tile.thumb - 1.0), rect.right_bottom() - vec2(4.0, 1.0)),
+    };
     let tex = app.thumbs.brush(ui.ctx(), p);
-    let img = egui::Rect::from_min_size(rect.left_top() + vec2(6.0, 18.0), vec2(rect.width() - 12.0, 44.0));
     egui::Image::new(&tex).tint(t.fg).paint_at(ui, img);
+    let resp = if cut || !tile.name { resp.on_hover_text(&p.name) } else { resp };
     if resp.clicked() {
-        *picked = Some(p.id.clone());
+        out.picked = Some(p.id.clone());
     }
     if onepaint_brush::is_user_preset(&p.id) {
         resp.context_menu(|ui| {
             if ui.button("Delete brush").clicked() {
-                *delete = Some(p.clone());
+                out.delete = Some(p.clone());
                 ui.close();
             }
         });
@@ -1602,6 +1645,20 @@ pub(crate) fn brush_angle(app: &mut App, ui: &mut Ui) {
 fn fill_options(app: &mut App, ui: &mut Ui) {
     crate::dock::fit_width(ui, 260.0);
     widgets::section_label(ui, "Fill");
+    use crate::canvas::FillMethod;
+    let o = &mut app.canvas.options;
+    let cur = FillMethod::ALL.iter().position(|m| *m == o.fill_method).unwrap_or(0);
+    if let Some(i) = segmented(ui, &FillMethod::LABELS, cur) {
+        o.fill_method = FillMethod::ALL[i];
+    }
+    if o.fill_method != FillMethod::Bucket {
+        let mut op = o.lasso_opacity * 100.0;
+        if widgets::slider_row(ui, "Opacity", &mut op, 1.0..=100.0, |v| format!("{v:.0}%")).changed() {
+            o.lasso_opacity = op / 100.0;
+        }
+        widgets::toggle(ui, &mut o.lasso_antialias, "Anti-alias");
+        return;
+    }
     let mut tol = app.canvas.options.fill_tolerance * 100.0;
     if widgets::slider_row(ui, "Tolerance", &mut tol, 0.0..=100.0, |v| format!("{v:.0}")).changed() {
         app.canvas.options.fill_tolerance = tol / 100.0;
@@ -1610,9 +1667,19 @@ fn fill_options(app: &mut App, ui: &mut Ui) {
     if widgets::slider_row(ui, "Grow", &mut grow, 0.0..=8.0, |v| format!("{v:.0} px")).changed() {
         app.canvas.options.fill_grow = grow.round() as u32;
     }
+    let mut gap = app.canvas.options.fill_gap as f32;
+    let r = widgets::slider_row(ui, "Close gaps", &mut gap, 0.0..=crate::status_bar::GAP_MAX, crate::status_bar::gap_label);
+    if r.on_hover_text(crate::status_bar::GAP_TIP).changed() {
+        app.canvas.options.fill_gap = gap.round() as u32;
+    }
     // A watercolour wash instead of a flat fill (spec 58 C).
     let o = &mut app.canvas.options;
-    widgets::toggle(ui, &mut o.fill_wash, "Wash");
+    if widgets::toggle(ui, &mut o.fill_tone, "Tone").on_hover_text(crate::options_row::TONE_TIP).changed() && o.fill_tone {
+        o.fill_wash = false;
+    }
+    if widgets::toggle(ui, &mut o.fill_wash, "Wash").changed() && o.fill_wash {
+        o.fill_tone = false;
+    }
     if !o.fill_wash {
         return;
     }
@@ -1742,9 +1809,9 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     crate::dock::fit_width(ui, 300.0);
     widgets::section_label(ui, "Shape");
-    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star, K::Pencil, K::Blob];
+    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star, K::Pencil, K::Blob, K::Connector];
     let cur = kinds.iter().position(|k| *k == app.canvas.options.shape_kind).unwrap_or(0);
-    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon", "Star", "Pencil", "Blob"], cur) {
+    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon", "Star", "Pencil", "Blob", "Connector"], cur) {
         app.canvas.options.shape_kind = kinds[i];
     }
     if matches!(app.canvas.options.shape_kind, K::Polygon | K::Star) {
@@ -1772,8 +1839,11 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
     if app.canvas.options.shape_kind.is_freehand() {
         widgets::toggle(ui, &mut app.canvas.options.pencil_pressure, "Pressure").on_hover_text(crate::options_row::PRESSURE_TIP);
     }
+    if app.canvas.options.shape_kind == K::Connector {
+        ui.horizontal(|ui| crate::connector_ui::options(ui, &mut app.canvas.options.connector));
+    }
     // A blob is always a filled shape: Fill does not apply.
-    if !matches!(app.canvas.options.shape_kind, K::Line | K::Blob) {
+    if !matches!(app.canvas.options.shape_kind, K::Line | K::Blob | K::Connector) {
         widgets::toggle(ui, &mut app.canvas.options.shape_fill, "Fill");
     }
     ui.label(

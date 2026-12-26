@@ -628,7 +628,8 @@ fn the_brushes_panel_keeps_its_header_while_scrolling() {
         h.run();
         let after = h.get_by_label("Import brushes…").rect();
         assert_eq!(after.top(), pinned.top(), "{placement:?}: the actions stay put");
-        assert!(h.get_by_label("Brush studio…").rect().top() < studio.top(), "{placement:?}: the body scrolled");
+        let now = h.get_by_label("Brush studio…").rect();
+        assert!(now.top() < studio.top(), "{placement:?}: the body scrolled, {studio} → {now}, wheel at {over}");
     }
 }
 
@@ -2873,4 +2874,172 @@ fn document_properties_switch_the_pigment_model() {
         h.run();
         assert_eq!(h.state().session.doc().pigment_model(), model);
     }
+}
+
+/// happypaint v0.254.0: the Connector joins two shapes, one undo step, and
+/// follows them; Alt-click makes a glue point; the bar edits the link.
+#[test]
+fn a_connector_joins_two_shapes_and_follows() {
+    use egui::accesskit::Role;
+    use onepaint_stroke::connector::ConnectorRoute;
+    use onepaint_stroke::shape::ShapeKind;
+    let mut h = harness_sized(2200.0, 900.0);
+    h.run();
+    let c = h.state().canvas.screen_rect.center();
+    h.state_mut().set_tool(Tool::Shape);
+    h.state_mut().canvas.options.shape_kind = ShapeKind::Connector;
+    h.run();
+    press(&mut h, c, true, Default::default());
+    press(&mut h, c, false, Default::default());
+    let toast = h.state().toast.clone().map(|t| t.0).unwrap_or_default();
+    assert!(toast.contains("vector layer"), "{toast}");
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut().canvas.options.shape_kind = ShapeKind::Rect;
+    h.run();
+    let (l, r) = (c - vec2(250.0, 0.0), c + vec2(250.0, 0.0));
+    for m in [l, r] {
+        drag(&mut h, m - vec2(50.0, 30.0), m + vec2(50.0, 30.0));
+        h.run();
+    }
+    h.state_mut().canvas.options.shape_kind = ShapeKind::Connector;
+    h.run();
+    let n = h.state().session.history_len();
+    let edge = l + vec2(50.0, 0.0);
+    let far = r - vec2(50.0, 0.0);
+    drag(&mut h, edge, far);
+    h.run();
+    let p = h.state().session.paths(&id);
+    assert_eq!((p.len(), h.state().session.history_len()), (3, n + 1), "one undo step");
+    let k = p[2].connector.clone().unwrap();
+    assert_eq!(k.route, ConnectorRoute::Elbow);
+    let ids = [&k.from, &k.to].map(|e| e.as_ref().map(|e| e.id.clone()));
+    assert_eq!(ids, [p[0].id.clone(), p[1].id.clone()]);
+    // A tap on nothing adds nothing.
+    let bare = c + vec2(0.0, 250.0);
+    drag(&mut h, bare, bare);
+    assert_eq!(h.state().session.history_len(), n + 1);
+    // Alt-click on the outline: a glue point, not a picked colour.
+    let on = l + vec2(20.0, 30.0);
+    press(&mut h, on, true, egui::Modifiers::ALT);
+    press(&mut h, on, false, egui::Modifiers::ALT);
+    h.run();
+    assert_eq!(h.state().session.paths(&id)[0].glue.as_ref().map(Vec::len), Some(1));
+    // Move the right shape: the connector's end goes with it, one step.
+    h.state_mut().set_tool(Tool::SelectShape);
+    h.run();
+    let n = h.state().session.history_len();
+    let end = |h: &Harness<'_, App>| h.state().session.paths(&id)[2].subpaths[0].anchors.last().map(|a| a.y).unwrap();
+    let y = end(&h);
+    drag(&mut h, r - vec2(20.0, 30.0), r + vec2(-20.0, 70.0));
+    h.run();
+    let p = h.state().session.paths(&id);
+    let k = p[2].connector.clone().unwrap();
+    assert!(end(&h) > y + 50.0, "{y} → {}", end(&h));
+    assert!(k.from.is_some() && k.to.is_some(), "still joined after a live drag");
+    assert_eq!(h.state().session.history_len(), n + 1);
+    // The bar: Jumps, and a label.
+    h.state_mut().canvas.vector.select(&id, vec![2]);
+    h.run();
+    h.get_by_label("Jumps").click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Label").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Label").type_text("Yes");
+    h.run();
+    key(&mut h, egui::Key::Enter, Default::default());
+    h.run();
+    let p = h.state().session.paths(&id);
+    let k = p[2].connector.clone().unwrap();
+    assert!(k.jumps && k.label.is_some_and(|l| l.text == "Yes"));
+    assert_eq!(p[3].label_for, p[2].id);
+}
+
+/// happypaint v0.256.0: the nib runs down over strokes; the bottle and Q dip.
+#[test]
+fn dip_ink_runs_down_and_dips() {
+    let mut h = harness();
+    h.run();
+    let ink = onepaint_brush::presets().into_iter().find(|b| onepaint_brush::dip_ink::is_ink_brush(&b.id)).unwrap();
+    h.state_mut().session.execute(Command::SetBrushPreset { preset: Box::new(ink) }).unwrap();
+    h.run();
+    assert!(h.query_by_label("Dip the pen, ink 100%").is_none(), "off by default");
+    h.state_mut().settings.dip_ink.on = true;
+    h.state_mut().settings.dip_ink.well = true;
+    h.run();
+    assert!(h.query_by_label("Dip the pen, ink 100%").is_some());
+    let c = h.state().canvas.screen_rect.center();
+    drag(&mut h, c - vec2(200.0, 0.0), c + vec2(200.0, 0.0));
+    h.run();
+    let left = h.state().ink.level;
+    assert!(left < 1.0, "{left}");
+    key(&mut h, egui::Key::Q, Default::default());
+    h.run();
+    assert_eq!(h.state().ink.level, 1.0);
+    // The well: a tap dips and paints nothing; a drag moves it.
+    h.state_mut().ink.level = 0.4;
+    h.run();
+    let n = h.state().session.history_len();
+    let w = h.get_by_label("Ink well, ink 40%").rect().center();
+    drag(&mut h, w, w);
+    h.run();
+    assert_eq!(h.state().ink.level, 1.0);
+    drag(&mut h, w, w + vec2(60.0, -90.0));
+    h.run();
+    let at = h.get_by_label("Ink well, ink 100%").rect().center();
+    assert!((at - w - vec2(60.0, -90.0)).length() < 2.0, "{w} → {at}");
+    assert_eq!(h.state().session.history_len(), n);
+    // The eraser never runs dry.
+    h.state_mut().set_tool(Tool::Eraser);
+    h.run();
+    assert!(h.state().session.dip_ink().is_none() && h.query_by_label("Dip the pen, ink 100%").is_none());
+}
+
+/// happypaint v0.258.2: Fill ▸ Tone adds a masked screentone layer.
+#[test]
+fn tone_fill_adds_a_screentone_layer() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().set_tool(Tool::Fill);
+    h.run();
+    h.get_by_label("Wash").click();
+    h.run();
+    h.get_by_label("Tone").click();
+    h.run();
+    let o = h.state().canvas.options;
+    assert!(o.fill_tone && !o.fill_wash, "one or the other");
+    let layers = |h: &Harness<'_, App>| onepaint_engine::layer_limit::layer_count(&h.state().session.doc().root);
+    let (was, n) = (layers(&h), h.state().session.history_len());
+    let c = h.state().canvas.screen_rect.center();
+    drag(&mut h, c, c);
+    h.run();
+    assert_eq!((layers(&h), h.state().session.history_len()), (was + 1, n + 1));
+}
+
+/// The arrowhead controls set the style new Plain strokes get.
+#[test]
+fn the_style_bar_sets_arrowheads() {
+    use egui::accesskit::Role;
+    use onepaint_engine::vector::style::StrokeStyle;
+    let mut h = harness_sized(2200.0, 900.0);
+    h.run();
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let id = h.state().session.active().to_string();
+    h.state_mut().settings.vector_style.stroke = StrokeStyle::Plain;
+    h.state_mut().set_tool(Tool::SelectShape);
+    h.run();
+    h.get_by_label("Arrows").click();
+    h.run();
+    let end = h.get_by_role_and_label(Role::ComboBox, "End").rect();
+    h.get_by_role_and_label(Role::ComboBox, "End").click();
+    h.run();
+    crate::tests::click_near(&mut h, "Triangle", end);
+    h.run();
+    h.state_mut().set_tool(Tool::Shape);
+    h.run();
+    let c = h.state().canvas.screen_rect.center();
+    drag(&mut h, c - vec2(100.0, 0.0), c + vec2(100.0, 40.0));
+    h.run();
+    let st = h.state().session.paths(&id)[0].stroke.clone().unwrap();
+    assert!(st.start_head.is_none() && st.end_head.is_some());
 }

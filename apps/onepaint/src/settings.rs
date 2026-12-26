@@ -64,6 +64,8 @@ pub struct Settings {
     pub quick_shape_hold_ms: f64,
     /// Also for mouse and trackpad strokes.
     pub quick_shape_mouse: bool,
+    /// Dip ink (happypaint v0.256.0).
+    pub dip_ink: crate::dip_ink_ui::Prefs,
     /// Raw pen pressure → pressure, for every brush, before each brush's own
     /// curve (happypaint v0.212.0). Coerced into range on load.
     pub pen_curve: onepaint_input::PenCurve,
@@ -108,6 +110,8 @@ pub struct Settings {
     /// Brushes picked from the library, newest first, per tool (happypaint
     /// `happypaint-brush-recent`, v0.205.1).
     pub brush_recent: std::collections::BTreeMap<String, Vec<String>>,
+    /// The brush library's tiles (happypaint v0.258.4).
+    pub brush_view: crate::brush_library::View,
     /// Folded brush-library sections (`happypaint-brush-sections-collapsed`).
     pub brush_folded: Vec<String>,
     pub timeline_metric: TimelineMetric,
@@ -146,6 +150,7 @@ impl Default for Settings {
             quick_shape_hold_ms: DEFAULT_QUICKSHAPE_HOLD_MS,
             quick_shape_mouse: true,
             pen_curve: Default::default(),
+            dip_ink: Default::default(),
             brush_cursor: CursorStyle::Ring,
             cursor_use_color: false,
             cursor_thickness: 1,
@@ -165,6 +170,7 @@ impl Default for Settings {
             smart_guides: true,
             artboard_move_art: true,
             brush_recent: Default::default(),
+            brush_view: Default::default(),
             brush_folded: Vec::new(),
             keybindings: Default::default(),
             timeline_metric: TimelineMetric::Frames,
@@ -214,6 +220,7 @@ impl Settings {
         self.mix = std::mem::take(&mut self.mix).sanitized();
         self.side_sliders_float = self.side_sliders_float.coerced();
         self.pen_curve = self.pen_curve.coerced();
+        self.dip_ink = self.dip_ink.coerced();
         self.quick_shape_hold_ms = if self.quick_shape_hold_ms.is_finite() {
             self.quick_shape_hold_ms.round().clamp(400.0, 2000.0)
         } else {

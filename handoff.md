@@ -8,12 +8,21 @@ Current run (2026-12-26; user: "check happypaint for latest changes", then
 are left out.
 - Done: A1-A10, B1 (spectral pigment, model 2), C3-C5. The user asked to
   ship them (2026-12-26): committed with all gates green and released as
-  v0.1.4 (check `gh release list`; v0.1.3 never published, no macOS runner).
+  v0.1.4 (published, all three platforms; v0.1.3 never was, no macOS runner).
 - B1 in short: `Document::pigment_model()` (`extra.pigmentModel`, absent =
   classic) → `BlendMode::for_pigment` for glazes, `Smudge::set_pigment_model`,
   `FluidSim.pigment`, `path_ops::Mix` for shapes; `Command::SetPigmentModel`.
-- Next: C1, C2, B2, B3 (the largest), C6.
-- happypaint has no commits past v0.258.3 (20255ca1) as of 2026-12-26 19:30.
+- User then: "keep porting and then ship it" (as v0.1.5). Written after
+  v0.1.4: C1 Lasso Fill / Erase, C2 Close gaps, Tone fill
+  (`Command::ToneFill`), B2 arrowheads (`stroke::arrowheads`), B3 connectors
+  (`stroke::connector`, `vector::{connectors, elbow, connector_jumps}`,
+  settled in `engine::path_ops`, UI in `connector_ui.rs`), C6 dip ink
+  (`brush::dip_ink`, `dip_ink_ui.rs`), C7 brush tiles (v0.258.4,
+  `brush_library::Stage`). `ONEPAINT_VECTOR=connect` shows connectors.
+- Gates green 2026-12-26 (1847 tests, clippy, fmt, doc tests); committed and
+  being released as v0.1.5. Nothing is left from the delta but the optional
+  drawing sounds.
+- happypaint's latest is v0.258.4 (42b2555b), 2026-12-26.
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.
 - `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.
