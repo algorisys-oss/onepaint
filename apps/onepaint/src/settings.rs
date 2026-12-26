@@ -584,9 +584,21 @@ fn shortcuts(ui: &mut Ui, ov: &mut crate::keymap::Overrides, capture: &mut Optio
                 continue;
             }
             ui.label(RichText::new(cat.label()).font(theme::semibold(12.5)).color(t.fg));
+            // What the widest key button, its reset and the gaps leave: a
+            // grid cell grows to its text, so a long name would widen the dialog.
+            let keys = |a: &Action| {
+                let text = combos_for(*a, ov).first().map_or_else(String::new, |c| format_combo(c));
+                ui.painter().layout_no_wrap(text, theme::mono(11.0), t.fg).size().x + 2.0 * ui.spacing().button_padding.x
+            };
+            let keys = shown.iter().map(keys).fold(96.0, f32::max);
+            let reset = 20.0 + 2.0 * ui.spacing().button_padding.x;
+            let name_width = (ui.available_width() - keys - reset - 2.0 * ui.spacing().item_spacing.x - 8.0).max(80.0);
             egui::Grid::new(("keys", cat.label())).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 for a in shown {
-                    ui.label(RichText::new(a.label()).color(t.fg_muted));
+                    ui.scope(|ui| {
+                        ui.set_max_width(name_width);
+                        ui.add(egui::Label::new(RichText::new(a.label()).color(t.fg_muted)).wrap());
+                    });
                     ui.horizontal(|ui| {
                         if dups.contains(&a) {
                             ui.label(RichText::new("duplicate").font(theme::medium(10.0)).color(t.danger))

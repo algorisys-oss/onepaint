@@ -3097,3 +3097,16 @@ fn drawing_sounds_have_a_switch_and_a_volume_in_settings() {
     assert!(h.state().settings.drawing_sounds.on);
     assert!(h.query_all_by_label_contains("Sound volume").count() > 0);
 }
+
+/// A long action name wraps in the shortcut list; it used to stretch the
+/// dialog over the whole window.
+#[test]
+fn settings_stay_as_wide_as_their_two_columns() {
+    let mut h = harness_sized(1400.0, 800.0);
+    h.run();
+    h.state_mut().popover = Some(Popover::Settings);
+    h.run();
+    let left = h.get_by_label("Auto-save").rect().left();
+    let right = h.query_all_by_label_contains(" shortcut").map(|n| n.rect().right()).fold(0.0, f32::max);
+    assert!(right > left && right - left <= 702.0, "{} px", right - left);
+}
