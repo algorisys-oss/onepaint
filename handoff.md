@@ -29,9 +29,12 @@ are left out.
   three systems. That workflow has not run with it yet: Windows was only
   type-checked, macOS not at all. Nobody has listened to the sounds yet.
 - Settings no longer stretches over the window (long shortcut names wrap).
-- Browser build (user asked if it is possible): `engine` stops on `uuid`
-  needing its `js` feature on wasm; `compose`, `vector` and `gpu` timed out
-  before giving an answer. Not started; wait for the user.
+- Browser build (user asked if it is possible; not started, wait for the
+  user). Type-checked for wasm32 in a throwaway copy, 2026-12-27: `engine`,
+  `gpu` and `ui_kit` compile once `uuid` has its `js` feature and
+  `formats/video.rs` (openh264, C++) is stubbed. It was not run. The app
+  itself stops on `arboard` and `getrandom` first; its files, dialogs,
+  threads and network code are desktop-only too.
 - User, 2026-12-27: happypaint will be sunset in favour of onepaint, which
   may take its name later. No action now.
 - happypaint's latest is v0.258.4 (42b2555b), 2026-12-26.
