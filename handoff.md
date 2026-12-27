@@ -74,9 +74,11 @@ are left out.
   Drawing: guard tests `an_idle_window_draws_no_frames`,
   `hovering_does_not_composite_the_drawing_again`; the selection outline now
   rests while another window has the keyboard. These go into v0.1.7.
-- Trial build 52094728100 (2026-12-27): Linux, five distributions and Windows
-  passed; macOS found no runner and was started again. Ship only once macOS
-  has passed too, since its `.dmg` steps have never run.
+- Trial build 52094728100 (2026-12-27): passed on macOS, Windows and five Linux
+  distributions. It built the packaging commit; the format check and redraw
+  commit after it touches no packaging.
+- Benches 2026-12-27, busy machine, 8192² × 100 layers: pan and rotate 2 ms;
+  dragging a layer's opacity 30-32 ms a frame, over the 16.7 ms target.
 - happypaint has unreleased v0.260.0 work (vector properties panel, shape
   opacity and blend mode): not ported. User, 2026-12-27: "lets wait
   happypaint to complete its work". So v0.1.7 is on hold too: do not tag or
