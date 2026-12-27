@@ -290,6 +290,30 @@ pub fn expand_to_units(tree: Option<&[VectorNode]>, paths: &[PathSpec], indices:
     (0..paths.len()).filter(|&i| unit_at(i).is_some_and(|u| want.contains(&u))).collect()
 }
 
+/// Group Select (happypaint v0.259.1): the smallest group that holds every
+/// shape of `indices` and more besides, the next step out from the
+/// selection. `None` when no group holds more.
+pub fn group_above(tree: Option<&[VectorNode]>, paths: &[PathSpec], indices: &[usize]) -> Option<Vec<usize>> {
+    let want: HashSet<&str> = indices.iter().filter_map(|&i| paths.get(i)?.id.as_deref()).collect();
+    if want.is_empty() {
+        return None;
+    }
+    fn walk(nodes: &[VectorNode], want: &HashSet<&str>, best: &mut Option<HashSet<String>>) {
+        for n in nodes {
+            let VectorNode::Group { children, .. } = n else { continue };
+            let ids: HashSet<String> = flatten_ids(children).into_iter().collect();
+            if ids.len() > want.len() && want.iter().all(|w| ids.contains(*w)) && best.as_ref().is_none_or(|b| ids.len() < b.len()) {
+                *best = Some(ids);
+            }
+            walk(children, want, best);
+        }
+    }
+    let mut best = None;
+    walk(tree?, &want, &mut best);
+    let found = best?;
+    Some((0..paths.len()).filter(|&i| paths[i].id.as_ref().is_some_and(|id| found.contains(id))).collect())
+}
+
 /// The selected shapes split into the objects that transform as one
 /// (Transform Each, `unitsOf`): a whole group of the scope, a symbol
 /// copy's parts, or a single shape. Index lists in order; each object once.

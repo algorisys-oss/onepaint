@@ -4,7 +4,7 @@
 use super::*;
 use onepaint_compose::{StrokeMode, apply_stroke_px, apply_stroke_px_at};
 use onepaint_selection::{Mask, Mode, rasterize_polygons};
-use onepaint_stroke::bezier::{PathSpec, area_contours, flatten_subpath, simulated_pressure};
+use onepaint_stroke::bezier::{PathSpec, ShapeBlend, area_contours, flatten_subpath, simulated_pressure};
 use onepaint_vector::tree::VectorNode;
 use rayon::prelude::*;
 
@@ -163,66 +163,103 @@ pub fn render_paths(specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: 
         return vector_surface(specs, tree, w, h, space, None);
     }
     let clips = onepaint_vector::tree::ClipLookup::new(tree, specs);
+    // A shape's own opacity and blend mode go on once all of it is drawn.
+    let plain: Vec<PathSpec> = specs.iter().map(PathSpec::without_look).collect();
     let mut out = Surface::new();
     for (i, spec) in specs.iter().enumerate() {
         if clips.skips(spec) {
             continue;
         }
-        if spec.fill.is_some() || onepaint_vector::render::is_plain(spec.stroke.as_ref()) {
-            let v = vector_surface(specs, tree, w, h, space, Some(&[i]));
-            composite_onto(&mut out, &v, 1.0, space);
-        }
-        let Some(st) = spec.stroke.as_ref().filter(|s| !s.is_plain()) else { continue };
-        let mut brush = crate::path_brush::brush_for(st);
-        brush.size = st.size;
-        brush.opacity = 1.0;
-        brush.smoothing = 0.0;
-        brush.stabilizer = None;
-        let lin = space.pixel(Rgba::new(st.color[0], st.color[1], st.color[2], 1.0));
-        // Pen pressure the vector Pencil recorded (happypaint v0.253.0),
-        // along each subpath; without it, full pressure as before.
-        let prof = st.pressure.as_deref().and_then(onepaint_stroke::width_profile::clean_pressure);
-        for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
-            let poly = flatten_subpath(sub, 2.0);
-            if poly.len() < 2 {
-                continue;
-            }
-            let pressures: Vec<f64> = match &prof {
-                Some(prof) => {
-                    let mut cum = vec![0.0];
-                    for w in poly.windows(2) {
-                        cum.push(cum[cum.len() - 1] + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
-                    }
-                    let len = cum[cum.len() - 1];
-                    let len = if len > 0.0 { len } else { 1.0 };
-                    cum.iter().map(|c| onepaint_stroke::width_profile::pressure_at(prof, c / len)).collect()
-                }
-                None => vec![1.0; poly.len()],
-            };
-            // A closed subpath has no ends to taper: a tapering nib notched
-            // it where it starts and ends (happypaint v0.217.1).
-            let b = if sub.closed { onepaint_brush::BrushPreset { taper: None, ..brush.clone() } } else { brush.clone() };
-            let mut eng = StrokeEngine::new(b, [lin[0], lin[1], lin[2]], st.seed.unwrap_or(PATH_DEFAULT_SEED));
-            eng.set_space(space);
-            let pt = |p: [f64; 2], pressure: f64| StrokePoint { x: p[0], y: p[1], pressure, ..Default::default() };
-            let mut dabs = eng.begin(pt(poly[0], pressures[0]));
-            for (p, q) in poly[1..].iter().zip(&pressures[1..]) {
-                dabs.extend(eng.add(pt(*p, *q)));
-            }
-            dabs.extend(eng.end());
-            let mut buf = Surface::new();
-            for d in &dabs {
-                eng.rasterize(&mut buf, d, None);
-            }
-            // Inside a clip group the clip shape bounds the brush too.
-            if let Some(cov) = onepaint_vector::render::clip_coverage(specs, tree, i, &buf.tile_keys(), TILE) {
-                clip_to(&mut buf, &cov);
-            }
-            composite_mode(&mut out, &buf, st.opacity.clamp(0.0, 1.0), brush.blend_mode().for_pigment(mix.pigment), space);
+        if spec.isolates() {
+            let mut one = Surface::new();
+            draw_object(&mut one, &plain, tree, i, w, h, mix);
+            composite_mode(&mut out, &one, spec.look_opacity() as f32, layer_blend(spec.blend), space);
+        } else {
+            draw_object(&mut out, &plain, tree, i, w, h, mix);
         }
     }
     out.prune_empty();
     out
+}
+
+fn layer_blend(b: Option<ShapeBlend>) -> BlendMode {
+    match b.unwrap_or_default() {
+        ShapeBlend::Normal => BlendMode::Normal,
+        ShapeBlend::Multiply => BlendMode::Multiply,
+        ShapeBlend::Screen => BlendMode::Screen,
+        ShapeBlend::Overlay => BlendMode::Overlay,
+        ShapeBlend::Darken => BlendMode::Darken,
+        ShapeBlend::Lighten => BlendMode::Lighten,
+        ShapeBlend::ColorDodge => BlendMode::ColorDodge,
+        ShapeBlend::ColorBurn => BlendMode::ColorBurn,
+        ShapeBlend::HardLight => BlendMode::HardLight,
+        ShapeBlend::SoftLight => BlendMode::SoftLight,
+        ShapeBlend::Difference => BlendMode::Difference,
+        ShapeBlend::Exclusion => BlendMode::Exclusion,
+        ShapeBlend::Hue => BlendMode::Hue,
+        ShapeBlend::Saturation => BlendMode::Saturation,
+        ShapeBlend::Color => BlendMode::Color,
+        ShapeBlend::Luminosity => BlendMode::Luminosity,
+    }
+}
+
+/// Shape `i` on a layer with brush strokes: its fill and plain stroke, then
+/// its brush stroke, onto `out`.
+fn draw_object(out: &mut Surface, specs: &[PathSpec], tree: Option<&[VectorNode]>, i: usize, w: u32, h: u32, mix: Mix) {
+    let space = mix.space;
+    let spec = &specs[i];
+    if spec.fill.is_some() || onepaint_vector::render::is_plain(spec.stroke.as_ref()) {
+        let v = vector_surface(specs, tree, w, h, space, Some(&[i]));
+        composite_onto(out, &v, 1.0, space);
+    }
+    let Some(st) = spec.stroke.as_ref().filter(|s| !s.is_plain()) else { return };
+    let mut brush = crate::path_brush::brush_for(st);
+    brush.size = st.size;
+    brush.opacity = 1.0;
+    brush.smoothing = 0.0;
+    brush.stabilizer = None;
+    let lin = space.pixel(Rgba::new(st.color[0], st.color[1], st.color[2], 1.0));
+    // Pen pressure the vector Pencil recorded (happypaint v0.253.0),
+    // along each subpath; without it, full pressure as before.
+    let prof = st.pressure.as_deref().and_then(onepaint_stroke::width_profile::clean_pressure);
+    for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
+        let poly = flatten_subpath(sub, 2.0);
+        if poly.len() < 2 {
+            continue;
+        }
+        let pressures: Vec<f64> = match &prof {
+            Some(prof) => {
+                let mut cum = vec![0.0];
+                for w in poly.windows(2) {
+                    cum.push(cum[cum.len() - 1] + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+                }
+                let len = cum[cum.len() - 1];
+                let len = if len > 0.0 { len } else { 1.0 };
+                cum.iter().map(|c| onepaint_stroke::width_profile::pressure_at(prof, c / len)).collect()
+            }
+            None => vec![1.0; poly.len()],
+        };
+        // A closed subpath has no ends to taper: a tapering nib notched
+        // it where it starts and ends (happypaint v0.217.1).
+        let b = if sub.closed { onepaint_brush::BrushPreset { taper: None, ..brush.clone() } } else { brush.clone() };
+        let mut eng = StrokeEngine::new(b, [lin[0], lin[1], lin[2]], st.seed.unwrap_or(PATH_DEFAULT_SEED));
+        eng.set_space(space);
+        let pt = |p: [f64; 2], pressure: f64| StrokePoint { x: p[0], y: p[1], pressure, ..Default::default() };
+        let mut dabs = eng.begin(pt(poly[0], pressures[0]));
+        for (p, q) in poly[1..].iter().zip(&pressures[1..]) {
+            dabs.extend(eng.add(pt(*p, *q)));
+        }
+        dabs.extend(eng.end());
+        let mut buf = Surface::new();
+        for d in &dabs {
+            eng.rasterize(&mut buf, d, None);
+        }
+        // Inside a clip group the clip shape bounds the brush too.
+        if let Some(cov) = onepaint_vector::render::clip_coverage(specs, tree, i, &buf.tile_keys(), TILE) {
+            clip_to(&mut buf, &cov);
+        }
+        composite_mode(out, &buf, st.opacity.clamp(0.0, 1.0), brush.blend_mode().for_pigment(mix.pigment), space);
+    }
 }
 
 /// Store `specs` on the layer with its group tree kept in step

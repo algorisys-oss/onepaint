@@ -202,6 +202,83 @@ impl PathStroke {
     }
 }
 
+/// Blend modes a shape can take within its layer (happypaint v0.260.0): the
+/// ones Canvas 2D, CSS `mix-blend-mode` and PDF `/BM` all have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShapeBlend {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    ColorDodge,
+    ColorBurn,
+    HardLight,
+    SoftLight,
+    Difference,
+    Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+}
+
+impl ShapeBlend {
+    pub const ALL: [ShapeBlend; 16] = {
+        use ShapeBlend::*;
+        [
+            Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion, Hue,
+            Saturation, Color, Luminosity,
+        ]
+    };
+
+    /// Its name in files and in CSS.
+    pub fn name(self) -> &'static str {
+        match self {
+            ShapeBlend::Normal => "normal",
+            ShapeBlend::Multiply => "multiply",
+            ShapeBlend::Screen => "screen",
+            ShapeBlend::Overlay => "overlay",
+            ShapeBlend::Darken => "darken",
+            ShapeBlend::Lighten => "lighten",
+            ShapeBlend::ColorDodge => "color-dodge",
+            ShapeBlend::ColorBurn => "color-burn",
+            ShapeBlend::HardLight => "hard-light",
+            ShapeBlend::SoftLight => "soft-light",
+            ShapeBlend::Difference => "difference",
+            ShapeBlend::Exclusion => "exclusion",
+            ShapeBlend::Hue => "hue",
+            ShapeBlend::Saturation => "saturation",
+            ShapeBlend::Color => "color",
+            ShapeBlend::Luminosity => "luminosity",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ShapeBlend::Normal => "Normal",
+            ShapeBlend::Multiply => "Multiply",
+            ShapeBlend::Screen => "Screen",
+            ShapeBlend::Overlay => "Overlay",
+            ShapeBlend::Darken => "Darken",
+            ShapeBlend::Lighten => "Lighten",
+            ShapeBlend::ColorDodge => "Color Dodge",
+            ShapeBlend::ColorBurn => "Color Burn",
+            ShapeBlend::HardLight => "Hard Light",
+            ShapeBlend::SoftLight => "Soft Light",
+            ShapeBlend::Difference => "Difference",
+            ShapeBlend::Exclusion => "Exclusion",
+            ShapeBlend::Hue => "Hue",
+            ShapeBlend::Saturation => "Saturation",
+            ShapeBlend::Color => "Color",
+            ShapeBlend::Luminosity => "Luminosity",
+        }
+    }
+}
+
 /// A shape's link to a symbol (happypaint `SymbolLink`): which symbol,
 /// which placed copy, and the copy's transform (symbol space → document).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -364,6 +441,15 @@ pub struct PathSpec {
     /// Glue points: extra places on the outline a connector can attach.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub glue: Option<Vec<GluePoint>>,
+    /// The whole shape's opacity, 0 to 1 (happypaint v0.260.0): fill,
+    /// strokes, arrowheads and shadow fade as one image, so their overlaps
+    /// don't show darker. Absent = 1.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub opacity: Option<f64>,
+    /// How the whole shape blends with the shapes below it on its layer
+    /// (happypaint v0.260.0). Absent = normal.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub blend: Option<ShapeBlend>,
     /// Set only on parts from `crate::appearance::paints_of`; never saved.
     #[serde(skip)]
     pub head: crate::arrowheads::HeadRole,
@@ -403,6 +489,21 @@ fn lenient_appearance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<V
 impl PathSpec {
     pub fn fill_rule(&self) -> FillRule {
         self.fill_rule.unwrap_or_default()
+    }
+
+    /// The shape's own opacity, 0 to 1.
+    pub fn look_opacity(&self) -> f64 {
+        self.opacity.filter(|o| o.is_finite()).map_or(1.0, |o| o.clamp(0.0, 1.0))
+    }
+
+    /// Must it draw as one image: its own opacity below 1, or a blend mode?
+    pub fn isolates(&self) -> bool {
+        self.look_opacity() < 1.0 || self.blend.is_some_and(|b| b != ShapeBlend::Normal)
+    }
+
+    /// The shape without its own opacity and blend.
+    pub fn without_look(&self) -> PathSpec {
+        PathSpec { opacity: None, blend: None, ..self.clone() }
     }
 }
 

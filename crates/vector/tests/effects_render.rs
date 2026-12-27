@@ -127,3 +127,80 @@ fn tiles_bake_corners_and_roughen_the_same_as_a_direct_draw() {
         }
     }
 }
+
+// ── A shape's own opacity and blend mode (happypaint v0.260.0) ──
+
+fn red(x: f64, extra: PathSpec) -> PathSpec {
+    PathSpec {
+        subpaths: vec![rect(x, 20.0, x + 40.0, 60.0)],
+        fill: Some(PathFill { color: [1.0, 0.0, 0.0], opacity: 1.0, ..Default::default() }),
+        stroke: Some(PathStroke { kind: Some(StrokeKind::Plain), size: 10.0, color: [1.0, 0.0, 0.0], opacity: 1.0, ..Default::default() }),
+        ..extra
+    }
+}
+
+#[test]
+fn a_translucent_shape_fades_as_one_image() {
+    let s = red(20.0, PathSpec { opacity: Some(0.5), ..Default::default() });
+    assert!(s.isolates() && !s.without_look().isolates());
+    let pm = render(&[s], 100, 100);
+    // The stroke over the fill is no darker than the fill or the stroke alone.
+    for (x, y) in [(40, 40), (22, 40), (17, 40)] {
+        assert!((126..=129).contains(&alpha(&pm, x, y)), "{x},{y}: {}", alpha(&pm, x, y));
+    }
+    assert!(render(&[red(20.0, PathSpec { opacity: Some(0.0), ..Default::default() })], 100, 100).pixels().iter().all(|p| p.alpha() == 0));
+}
+
+#[test]
+fn a_shape_blends_with_the_shapes_below_it() {
+    let below = PathSpec {
+        fill: Some(PathFill { color: [0.0, 1.0, 0.0], opacity: 1.0, ..Default::default() }),
+        stroke: None,
+        ..red(0.0, Default::default())
+    };
+    let px = |blend| {
+        let pm = render(&[below.clone(), red(20.0, PathSpec { blend, ..Default::default() })], 100, 100);
+        let p = pm.pixel(30, 40).unwrap();
+        let q = pm.pixel(50, 40).unwrap();
+        ([p.red(), p.green(), p.blue()], [q.red(), q.green(), q.blue()])
+    };
+    assert_eq!(px(None).0, [255, 0, 0]);
+    // Red × green is black, red + green screened is yellow; alone it is red.
+    assert_eq!(px(Some(ShapeBlend::Multiply)), ([0, 0, 0], [255, 0, 0]));
+    assert_eq!(px(Some(ShapeBlend::Screen)), ([255, 255, 0], [255, 0, 0]));
+}
+
+#[test]
+fn a_look_draws_the_same_tile_by_tile() {
+    let s = PathSpec { opacity: Some(0.6), blend: Some(ShapeBlend::Multiply), ..shadowed(12.0) };
+    let far = PathSpec { subpaths: vec![rect(200.0, 200.0, 300.0, 300.0)], ..s };
+    let whole = render(std::slice::from_ref(&far), 512, 512);
+    for ((tx, ty), rgba) in render_tiles(&[far], None, [0, 0, 512, 512], 256, None) {
+        for (i, c) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (tx * 256 + i as i32 % 256, ty * 256 + i as i32 / 256);
+            assert!(alpha(&whole, x as u32, y as u32).abs_diff(c[3]) <= 1, "{x},{y}");
+        }
+    }
+}
+
+#[test]
+fn svg_wraps_a_look_in_a_group() {
+    let s = red(20.0, PathSpec { opacity: Some(0.5), blend: Some(ShapeBlend::Multiply), ..Default::default() });
+    let svg = onepaint_vector::svg_export::path_element(&s, None);
+    assert!(svg.starts_with(r#"<g opacity="0.5" style="mix-blend-mode:multiply"><path"#), "{svg}");
+    assert!(onepaint_vector::svg_export::path_element(&s.without_look(), None).starts_with("<path"));
+}
+
+#[test]
+fn a_look_saves_under_happypaints_names() {
+    let s: PathSpec = serde_json::from_str(r#"{"subpaths":[],"opacity":0.25,"blend":"color-dodge"}"#).unwrap();
+    assert_eq!((s.opacity, s.blend), (Some(0.25), Some(ShapeBlend::ColorDodge)));
+    let v = serde_json::to_value(&s).unwrap();
+    assert_eq!((&v["opacity"], &v["blend"]), (&serde_json::json!(0.25), &serde_json::json!("color-dodge")));
+    for b in ShapeBlend::ALL {
+        assert_eq!(serde_json::to_value(b).unwrap(), b.name());
+    }
+    // A blend it doesn't know draws as normal.
+    let odd: PathSpec = serde_json::from_str(r#"{"subpaths":[],"blend":"glow"}"#).unwrap();
+    assert!(!odd.isolates());
+}

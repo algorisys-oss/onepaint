@@ -234,6 +234,22 @@ fn rule_name(s: &PathSpec) -> &'static str {
 /// into `defs`; without one a gradient fill writes its solid colour.
 pub fn path_element(spec: &PathSpec, mut defs: Option<&mut Defs>) -> String {
     use onepaint_stroke::effects::{has_shadow_entry, shadow_of, without_shadow};
+    // The shape's own opacity and blend mode (v0.260.0): a group around it,
+    // so its parts fade and blend as one.
+    if spec.isolates() {
+        let inner = path_element(&spec.without_look(), defs);
+        if inner.is_empty() {
+            return inner;
+        }
+        let mut a = String::new();
+        if spec.look_opacity() < 1.0 {
+            let _ = write!(a, r#" opacity="{}""#, num(spec.look_opacity()));
+        }
+        if let Some(b) = spec.blend.and_then(|b| css_blend(b.name())) {
+            let _ = write!(a, r#" style="mix-blend-mode:{b}""#);
+        }
+        return format!("<g{a}>{inner}</g>");
+    }
     // A drop shadow (v0.251.0): the shape in a group with an feDropShadow
     // filter. Without `defs` to put the filter in, it is left out.
     if has_shadow_entry(spec) {

@@ -365,6 +365,20 @@ impl Writer {
 
     /// One shape's fill and stroke ops.
     fn spec(&mut self, s: &PathSpec, m: &Affine, page: (f64, f64)) -> String {
+        // The shape's own opacity and blend mode (v0.260.0): a transparency
+        // group, as a layer is.
+        if s.isolates() {
+            let o = s.look_opacity();
+            if o <= 0.0 {
+                return String::new();
+            }
+            let body = self.spec(&s.without_look(), m, page);
+            let form = self.form(&body, page.0, page.1, false);
+            let form = self.xobject(form, "Fm");
+            let bm = s.blend.and_then(|b| pdf_blend(b.name())).map(|b| format!(" /BM /{b}")).unwrap_or_default();
+            let gs = self.ext(format!("/ca {0} /CA {0}{bm}", pdf_num(o)));
+            return format!("q\n/{gs} gs\n/{form} Do\nQ\n");
+        }
         // A drop shadow goes first as a sharp offset copy: PDF has no blur
         // (v0.251.0).
         if onepaint_stroke::effects::has_shadow_entry(s) {
@@ -854,6 +868,21 @@ mod tests {
         let s = pdf(&[vector(vec![line])]);
         assert!(s.contains("/ca 0.5 /CA 0.5") && s.contains("/Group << /S /Transparency"), "{s}");
         assert_eq!(s.matches("/Type /ExtGState").count(), 1, "{s}");
+    }
+
+    #[test]
+    fn a_shape_with_its_own_look_is_a_transparency_group() {
+        let red = PathSpec {
+            subpaths: rect(110.0, 60.0, 100.0, 50.0),
+            fill: Some(PathFill { color: [1.0, 0.0, 0.0], opacity: 1.0, ..Default::default() }),
+            ..Default::default()
+        };
+        let look = PathSpec { opacity: Some(0.25), blend: Some(onepaint_stroke::bezier::ShapeBlend::Screen), ..red.clone() };
+        let s = pdf(&[vector(vec![look])]);
+        for want in ["/BM /Screen", "/ca 0.25 /CA 0.25", "/Group << /S /Transparency"] {
+            assert!(s.contains(want), "{want}");
+        }
+        assert!(!pdf(&[vector(vec![red])]).contains("/Subtype /Form"));
     }
 
     #[test]

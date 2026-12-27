@@ -24,12 +24,22 @@ pub enum ShapeKind {
     /// Joins two shapes and follows them (happypaint v0.254.0); its route
     /// is `vector::connectors`'.
     Connector,
+    /// Vector layers only (happypaint v0.259.1): `vector::shape_extra` builds
+    /// these three.
+    Arc,
+    Spiral,
+    Grid,
 }
 
 impl ShapeKind {
     /// Drawn freehand (the Pencil and the Blob Brush): no drag geometry.
     pub fn is_freehand(self) -> bool {
         matches!(self, ShapeKind::Pencil | ShapeKind::Blob)
+    }
+
+    /// Arc, Spiral and Rectangular Grid: drawn on a vector layer only.
+    pub fn is_extra(self) -> bool {
+        matches!(self, ShapeKind::Arc | ShapeKind::Spiral | ShapeKind::Grid)
     }
 }
 
@@ -109,7 +119,7 @@ pub fn drag_shape(kind: ShapeKind, a: Pt, b: Pt, o: DragOpts) -> Option<Shape> {
         return None;
     }
     Some(match kind {
-        ShapeKind::Pencil | ShapeKind::Blob | ShapeKind::Connector => return None,
+        ShapeKind::Pencil | ShapeKind::Blob | ShapeKind::Connector | ShapeKind::Arc | ShapeKind::Spiral | ShapeKind::Grid => return None,
         ShapeKind::Line => {
             let from = if o.from_center { [a[0] - dx, a[1] - dy] } else { a };
             Shape::Line { a: from, b: if o.constrain { snap45(from, b) } else { b } }

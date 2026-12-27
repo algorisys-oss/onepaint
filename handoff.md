@@ -79,10 +79,11 @@ are left out.
   commit after it touches no packaging.
 - Benches 2026-12-27, busy machine, 8192² × 100 layers: pan and rotate 2 ms;
   dragging a layer's opacity 30-32 ms a frame, over the 16.7 ms target.
-- happypaint has unreleased v0.260.0 work (vector properties panel, shape
-  opacity and blend mode): not ported. User, 2026-12-27: "lets wait
-  happypaint to complete its work". So v0.1.7 is on hold too: do not tag or
-  publish until the user says so, or says to ship without v0.260.0.
+- User, 2026-12-27: "happypaint v0.260.0 is released, port it and ship". The
+  hold on v0.1.7 is over. Scope: happypaint v0.259.1, v0.259.2, v0.260.0
+  (bdb2f2d9..2ca4b405); list and progress in
+  `docs/parity-delta-2026-12-27.md`. Then gates, and ship v0.1.7 (packages,
+  format check and redraw work included).
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.
 - `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.

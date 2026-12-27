@@ -308,6 +308,38 @@ pub fn scale_map(b: Box2, handle: Handle, p: Pt, from_centre: bool, keep_aspect:
     Affine { a: sx, b: 0.0, c: 0.0, d: sy, e: fixed[0] - sx * fixed[0], f: fixed[1] - sy * fixed[1] }
 }
 
+/// Free Transform's side handle (happypaint v0.259.1): a drag across the
+/// side scales that axis, a drag along it shears, both at once, about the
+/// opposite side (`from_centre`: the centre). `constrain` keeps only the
+/// larger of the two.
+///
+/// East handle, fixed x0, span = hx − x0: sx = (p.x − x0)/span and
+/// k = (p.y − hy)/span, so x' = x0 + sx·(x − x0) and y' = y + k·(x − x0).
+pub fn side_shear_map(b: Box2, handle: Handle, p: Pt, from_centre: bool, constrain: bool) -> Affine {
+    let h = handle_point(b, handle, 0.0);
+    let fixed = if from_centre { [b[0] + b[2] / 2.0, b[1] + b[3] / 2.0] } else { handle_point(b, handle.opposite(), 0.0) };
+    // The axis across the side, and the one along it.
+    let (x, y) = if matches!(handle, Handle::E | Handle::W) { (0, 1) } else { (1, 0) };
+    let span = h[x] - fixed[x];
+    if span.abs() < 1e-9 {
+        return Affine::default();
+    }
+    let mut s = (p[x] - fixed[x]) / span;
+    let min = MIN_SIDE / b[2 + x].max(MIN_SIDE);
+    if s.abs() < min {
+        s = if s < 0.0 { -min } else { min };
+    }
+    let mut k = (p[y] - h[y]) / span;
+    if constrain {
+        if k.abs() > (s - 1.0).abs() { s = 1.0 } else { k = 0.0 }
+    }
+    if x == 0 {
+        Affine { a: s, b: k, c: 0.0, d: 1.0, e: fixed[0] - s * fixed[0], f: -k * fixed[0] }
+    } else {
+        Affine { a: 1.0, b: 0.0, c: k, d: s, e: -k * fixed[1], f: fixed[1] - s * fixed[1] }
+    }
+}
+
 /// Rotation by `angle` radians about the box centre.
 pub fn rotate_about(b: Box2, angle: f64) -> Affine {
     let (cx, cy) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);

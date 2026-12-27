@@ -541,3 +541,26 @@ mod connectors {
         assert!(svg.contains('C'), "the export has the arc: {svg}");
     }
 }
+
+/// A brush-stroked shape fades as one image too, and blends with the shapes
+/// below it (happypaint v0.260.0's opacity and blend).
+#[test]
+fn a_brushed_shape_has_its_own_opacity_and_blend() {
+    let draw = |look: PathSpec| {
+        let mut s = Session::new(120, 100, None);
+        s.execute(Command::CreatePathLayer { spec: Box::new(square(0.0, 0.0, 50.0, 100.0, false, true)) }).unwrap();
+        let id = s.active().to_string();
+        let mut specs = s.paths(&id);
+        let mut top = PathSpec { opacity: look.opacity, blend: look.blend, ..square(30.0, 20.0, 100.0, 80.0, true, true) };
+        top.fill.as_mut().unwrap().color = [1.0, 0.0, 0.0];
+        specs.push(top);
+        s.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+        (px(&s, &id, 80, 50), px(&s, &id, 80, 20), px(&s, &id, 40, 50))
+    };
+    let (fill, edge, _) = draw(PathSpec { opacity: Some(0.5), ..Default::default() });
+    assert!((fill[3] - 0.5).abs() < 0.01 && (edge[3] - 0.5).abs() < 0.03, "{fill:?} {edge:?}");
+    // Red multiplied with the blue shape below is black; alone it is red.
+    let (alone, _, over) = draw(PathSpec { blend: Some(ShapeBlend::Multiply), ..Default::default() });
+    assert!(alone[0] > 0.98 && alone[2] < 0.02, "{alone:?}");
+    assert!(over[3] > 0.98 && over[..3].iter().all(|v| *v < 0.02), "{over:?}");
+}

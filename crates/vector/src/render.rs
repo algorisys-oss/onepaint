@@ -16,7 +16,7 @@ use crate::tree::{ClipLookup, VectorNode};
 use onepaint_stroke::appearance::{has_appearance, paints_of, splits};
 use onepaint_stroke::arrowheads::{PaintGroup, paint_groups};
 use onepaint_stroke::bezier::{
-    FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, Spread, Subpath, cubic_at, segment_controls,
+    FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, ShapeBlend, Spread, Subpath, cubic_at, segment_controls,
 };
 use onepaint_stroke::corners::{bake_corners, has_live_corners};
 use onepaint_stroke::effects::{roughen_of, shadow_of};
@@ -319,15 +319,54 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
             let Some(m) = clip_mask(&chain, w, h, ts) else { continue };
             Some(m)
         };
-        let parts = paints_of(spec);
-        // A drop shadow under every paint at once (v0.251.0).
-        if let Some(sh) = shadow_of(spec) {
-            crate::shadow::draw_shadow(pm, &sh, ts, scale, mask.as_ref(), &parts, |p, parts, t| {
-                draw_parts(p, parts, t, None);
-            });
+        if !spec.isolates() {
+            draw_whole(pm, spec, ts, scale, mask.as_ref());
+            continue;
         }
-        // Each paint of an appearance stack, bottom first (v0.250.0).
-        draw_parts(pm, &parts, ts, mask.as_ref());
+        // Its own opacity or blend mode (v0.260.0): drawn as one image, then
+        // put down on the shapes below.
+        let opacity = spec.look_opacity() as f32;
+        if opacity <= 0.0 {
+            continue;
+        }
+        let Some(mut scratch) = sk::Pixmap::new(w, h) else { continue };
+        draw_whole(&mut scratch.as_mut(), &spec.without_look(), ts, scale, None);
+        let paint = sk::PixmapPaint { opacity, blend_mode: blend_mode(spec.blend.unwrap_or_default()), ..Default::default() };
+        pm.draw_pixmap(0, 0, scratch.as_ref(), &paint, sk::Transform::identity(), mask.as_ref());
+    }
+}
+
+/// Everything one shape paints, inside `mask`.
+fn draw_whole(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, scale: f64, mask: Option<&sk::Mask>) {
+    let parts = paints_of(spec);
+    // A drop shadow under every paint at once (v0.251.0).
+    if let Some(sh) = shadow_of(spec) {
+        crate::shadow::draw_shadow(pm, &sh, ts, scale, mask, &parts, |p, parts, t| {
+            draw_parts(p, parts, t, None);
+        });
+    }
+    // Each paint of an appearance stack, bottom first (v0.250.0).
+    draw_parts(pm, &parts, ts, mask);
+}
+
+fn blend_mode(b: ShapeBlend) -> sk::BlendMode {
+    match b {
+        ShapeBlend::Normal => sk::BlendMode::SourceOver,
+        ShapeBlend::Multiply => sk::BlendMode::Multiply,
+        ShapeBlend::Screen => sk::BlendMode::Screen,
+        ShapeBlend::Overlay => sk::BlendMode::Overlay,
+        ShapeBlend::Darken => sk::BlendMode::Darken,
+        ShapeBlend::Lighten => sk::BlendMode::Lighten,
+        ShapeBlend::ColorDodge => sk::BlendMode::ColorDodge,
+        ShapeBlend::ColorBurn => sk::BlendMode::ColorBurn,
+        ShapeBlend::HardLight => sk::BlendMode::HardLight,
+        ShapeBlend::SoftLight => sk::BlendMode::SoftLight,
+        ShapeBlend::Difference => sk::BlendMode::Difference,
+        ShapeBlend::Exclusion => sk::BlendMode::Exclusion,
+        ShapeBlend::Hue => sk::BlendMode::Hue,
+        ShapeBlend::Saturation => sk::BlendMode::Saturation,
+        ShapeBlend::Color => sk::BlendMode::Color,
+        ShapeBlend::Luminosity => sk::BlendMode::Luminosity,
     }
 }
 
