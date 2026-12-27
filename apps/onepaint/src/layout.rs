@@ -225,14 +225,29 @@ pub struct ToolbarLayout {
     pub orientation: Orientation,
     /// Top-left in window px; `None` = the default spot.
     pub pos: Option<[f32; 2]>,
-    /// User-set width (whole button columns); `None` = automatic.
-    pub size: Option<f32>,
+    /// Buttons per row, set with the resize grip; `None` = automatic. A
+    /// count, not a width, so it outlives a change of button size.
+    pub cols: Option<usize>,
+    /// The width files saved before the compact dock, for 34 px buttons.
+    #[serde(skip_serializing)]
+    size: Option<f32>,
 }
 
-/// One button cell of the toolbar grid (34 px button + 4 px gap).
-pub const TOOL_CELL: f32 = 38.0;
-/// The toolbar's frame padding, both sides together.
-pub const TOOL_PAD: f32 = 10.0;
+/// The most columns a tool bar keeps.
+const TOOL_COLS_MAX: usize = 20;
+
+/// The column count behind an old saved width (happypaint
+/// `colsFromLegacySize`): 34 px buttons, 4 px gaps, 10 px of frame.
+fn cols_from_legacy_size(size: f32) -> usize {
+    (((size - 10.0) / 38.0).round() as usize).clamp(1, TOOL_COLS_MAX)
+}
+
+/// One button cell of the toolbar grid (28 px button + 2 px gap, happypaint
+/// v0.258.5).
+pub const TOOL_CELL: f32 = 30.0;
+/// What the frame adds to whole cells: its margins and stroke, less the
+/// last gap.
+pub const TOOL_PAD: f32 = 8.0;
 
 /// Columns for a toolbar `width` (`round((w − pad) / cell)`, at least one).
 pub fn toolbar_cols(width: f32) -> usize {
@@ -281,6 +296,8 @@ pub struct Layout {
     pub sizes: BTreeMap<PanelId, [f32; 2]>,
     pub groups: BTreeMap<String, FloatGroup>,
     pub toolbar: ToolbarLayout,
+    /// The tool each tool-bar group last held (`tool_flyout`).
+    pub flyouts: BTreeMap<String, String>,
     #[serde(skip)]
     pub path: Option<PathBuf>,
 }
@@ -309,6 +326,7 @@ impl Default for Layout {
             sizes: BTreeMap::new(),
             groups: BTreeMap::new(),
             toolbar: ToolbarLayout::default(),
+            flyouts: BTreeMap::new(),
             path: None,
         }
     }
@@ -506,7 +524,8 @@ impl Layout {
         {
             self.toolbar.pos = None;
         }
-        self.toolbar.size = self.toolbar.size.filter(|s| s.is_finite() && *s >= toolbar_width(1));
+        let old = self.toolbar.size.take().filter(|s| s.is_finite()).map(cols_from_legacy_size);
+        self.toolbar.cols = self.toolbar.cols.map(|n| n.clamp(1, TOOL_COLS_MAX)).or(old);
         self.groups.retain(|_, g| g.x.is_finite() && g.y.is_finite());
         self.repair_order();
         self.repair_groups();
@@ -1058,7 +1077,9 @@ mod tests {
         assert_eq!(l.width, [DOCK_MAX_W, 232.0]);
         assert_eq!(l.sizes.get(&PanelId::Brush), Some(&[240.0, 200.0]), "raised to the minimum");
         assert_eq!(l.toolbar.orientation, Orientation::Vertical);
-        assert_eq!(toolbar_cols(86.0), 2);
+        assert_eq!(l.toolbar.cols, Some(2), "an old width reads as its columns");
+        assert_eq!([48.0, 124.0, 352.0, 0.0, -50.0, 99999.0].map(cols_from_legacy_size), [1, 3, 9, 1, 1, 20]);
+        assert!((1..9).all(|n| toolbar_cols(toolbar_width(n)) == n));
         // A damaged file loads as the defaults (the order key is unreadable).
         assert_eq!(Layout::parse(b"{\"order\": 3}").placements, Layout::default().placements);
         // Round trip.

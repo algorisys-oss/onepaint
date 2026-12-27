@@ -37,7 +37,24 @@ are left out.
   threads and network code are desktop-only too.
 - User, 2026-12-27: happypaint will be sunset in favour of onepaint, which
   may take its name later. No action now.
-- happypaint's latest is v0.258.4 (42b2555b), 2026-12-26.
+- First launch hung for over five minutes on Intel (2026-12-27; in v0.1.4 and
+  v0.1.5 too): the spectral pigment code was inlined dozens of times into
+  `compose.wgsl`, and the driver compiles that before the window opens. Now
+  each op loads and blends in one place (guard test
+  `the_shader_blends_in_one_place`) and the pigment pipeline is built when
+  first used. Time a cold start with a fresh `XDG_CACHE_HOME`; never leave it
+  to the warm driver cache.
+- Website (user, 2026-12-27: "also when shipping create a gh pages as well"):
+  `site/`, `scripts/site.py`, `.github/workflows/pages.yml`, AGENTS.md "Ship
+  it" step 4. Screenshots taken with `ONEPAINT_IMPASTO=1` and
+  `ONEPAINT_PANELS=1`; both pages looked at in light, dark and phone width.
+  Pages is off on GitHub until the v0.1.6 release turns it on.
+- User, 2026-12-27: "yes, port both updates and then ship it". Porting
+  happypaint v0.258.5 and v0.259.0 (`docs/parity-delta-2026-12-27.md`):
+  done (`tool_dock.rs`, `tool_flyout.rs`, `vector_taskbar.rs`, `toolbar.rs`,
+  the Curvature pen, docs). All gates green 2026-12-27; new toolbar, flyouts
+  and vector dock looked at in both themes. Next: release v0.1.6 (sounds
+  included, still not judged by ear), Pages on, check the site.
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.
 - `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.

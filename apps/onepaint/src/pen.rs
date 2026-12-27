@@ -18,6 +18,9 @@ pub enum Part {
 #[derive(Default)]
 pub struct PenState {
     pub building: Option<Vec<PathAnchor>>,
+    /// The path being built is a Curvature one: `building` holds the points
+    /// the curve runs through.
+    pub curve: bool,
     /// (object, subpath, anchor) for Delete.
     pub last: Option<(usize, usize, usize)>,
     /// Time and position of the last press, for double-click to finish.
@@ -90,6 +93,12 @@ pub fn finish(
     if anchors.len() < 2 {
         return;
     }
+    let anchors = if state.curve {
+        let pts: Vec<Pt> = anchors.iter().map(|a| [a.x, a.y]).collect();
+        onepaint_stroke::bezier::catmull_rom_anchors(&pts, closed)
+    } else {
+        anchors
+    };
     let mk = crate::vselect::NewShapeStyle::of(session, *style, fill && closed, bg, seed);
     let spec = PathSpec {
         subpaths: vec![Subpath { anchors, closed }],

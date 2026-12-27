@@ -124,3 +124,7 @@ short by fixing entries, not by growing it.
 | 123 | Narrowest Brushes panel | 240 px; no longer name display for touch | 200 px; names stay to 140 px on touch, and a tap shows the name | The panel also holds the Size, Opacity, Flow and Angle sliders; onepaint has no touch layout yet |
 | 124 | Where the arrowhead controls sit | Folded behind Arrows ▾, after the older style controls | Always open in the bar, before the fill controls | onepaint's bar is one row: open, they pushed Colours… past a 1200 px window |
 | 125 | Drawing sound speed | Measured once per frame | Measured on every pointer event | One place follows the stroke, off the drawing path; the difference is a few milliseconds |
+| 126 | Tool dock on a touch screen | 28 px buttons for every pointer | 40 px buttons when the main pointer is a finger | egui doesn't say which pointer is the main one; see row 123 |
+| 127 | Select Shape in the vector dock | A click on it ends Scissors, Width or Shape Builder | The mode stays on; Esc ends it | The button is unlit during a mode, so a click on it should do something |
+| 128 | Switching Pen and Curvature with a path half drawn | The path keeps the mode it began in; the switch is for the next one | The path is hidden until you switch back | Nothing disappears |
+| 129 | Shape Builder and gradient aiming | The task bar hides while aiming a gradient too | It stays up | It would cover the gradient's handles |

@@ -2852,7 +2852,9 @@ fn transform_again_repeats_an_alt_drag_copy_and_select_same_finds_the_fills() {
     assert!(h.state().toast.as_ref().is_some_and(|t| t.0 == "4 shapes with the same fill colour"));
 
     // Outside Select Shape, Ctrl+D deselects as before and copies nothing.
-    key(&mut h, egui::Key::B, egui::Modifiers::NONE);
+    // (B would only offer a paint layer here, v0.258.5.)
+    key(&mut h, egui::Key::H, egui::Modifiers::NONE);
+    assert_eq!(h.state().session.tool(), Tool::Hand);
     key(&mut h, egui::Key::D, egui::Modifiers::COMMAND);
     assert_eq!(left(&h).len(), 5);
 }
@@ -3109,4 +3111,259 @@ fn settings_stay_as_wide_as_their_two_columns() {
     let left = h.get_by_label("Auto-save").rect().left();
     let right = h.query_all_by_label_contains(" shortcut").map(|n| n.rect().right()).fold(0.0, f32::max);
     assert!(right > left && right - left <= 702.0, "{} px", right - left);
+}
+
+/// A vector layer, made active, with the frame that follows it.
+fn on_vector_layer(h: &mut Harness<'_, App>) -> String {
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    h.run();
+    h.state().session.active().to_string()
+}
+
+fn activate(h: &mut Harness<'_, App>, id: &str) {
+    h.state_mut().session.execute(Command::SetActiveLayer { id: id.into() }).unwrap();
+    h.run();
+}
+
+/// The tool dock follows the layer (happypaint v0.259.0,
+/// `test-vector-toolbar.mjs` 1–3).
+#[test]
+fn the_tool_dock_follows_the_layer() {
+    let mut h = harness();
+    h.run();
+    let paint = h.state().session.active().to_string();
+    let tool = |h: &Harness<'_, App>| h.state().session.tool();
+    assert!(h.query_by_label("Brush (B)").is_some() && h.query_by_label("Vector tools").is_none());
+
+    let vec = on_vector_layer(&mut h);
+    assert!(h.query_by_label("Vector tools").is_some(), "the heading");
+    for gone in ["Brush (B)", "Eraser (E)", "Smudge (S)", "Mixer brush (Shift+B)", "Fill (G)", "Gradient", "Liquify"] {
+        assert!(h.query_by_label(gone).is_none(), "{gone} only paints pixels");
+    }
+    for kept in ["Move / transform (V)", "Text (T)", "Eyedropper (I)", "Rectangle select (M)", toolbar::PAN_LABEL, "Select Shape (A)"] {
+        assert!(h.query_by_label(kept).is_some(), "{kept}");
+    }
+    assert_eq!(tool(&h), Tool::SelectShape, "the Brush gives way");
+    activate(&mut h, &paint);
+    assert_eq!(tool(&h), Tool::Brush, "and comes back after the dock's own swap");
+
+    activate(&mut h, &vec);
+    h.get_by_label("Pen (Draw tools)").click();
+    h.run();
+    activate(&mut h, &paint);
+    assert_eq!(tool(&h), Tool::Pen, "a tool you chose that works on both stays");
+    h.state_mut().set_tool(Tool::Brush);
+    activate(&mut h, &vec);
+    assert_eq!(tool(&h), Tool::Pen, "the vector layer's last tool");
+
+    // Settings ▸ Tool dock follows the layer, off: one dock for every layer.
+    h.state_mut().settings.dock_follows_layer = false;
+    h.run();
+    assert!(h.query_by_label("Brush (B)").is_some() && h.query_by_label("Vector tools").is_none());
+}
+
+/// Test 4: a painting shortcut on a vector layer keeps the tool and offers
+/// a paint layer; so does a press with a painting tool.
+#[test]
+fn a_painting_shortcut_on_a_vector_layer_offers_a_paint_layer() {
+    let mut h = harness();
+    h.run();
+    let vec = on_vector_layer(&mut h);
+    h.state_mut().set_tool(Tool::Pen);
+    h.step();
+    let layers = |h: &Harness<'_, App>| h.state().session.doc().root.len();
+    let n = layers(&h);
+    // Single steps: a run would wait the notice out.
+    let b = |h: &mut Harness<'_, App>| {
+        h.key_press(egui::Key::B);
+        h.step();
+        h.step();
+    };
+    b(&mut h);
+    assert_eq!(h.state().session.tool(), Tool::Pen);
+    h.get_by_label("New paint layer above").click();
+    h.run();
+    let app = h.state();
+    assert_eq!((app.session.tool(), layers(&h)), (Tool::Brush, n + 1));
+    assert!(!app.session.is_path_layer(app.session.active()));
+    assert!(app.toast.is_none() && app.dock_offer.is_none());
+
+    // Back on the vector layer its Pen is remembered; convert it this time.
+    activate(&mut h, &vec);
+    assert_eq!(h.state().session.tool(), Tool::Pen);
+    b(&mut h);
+    h.get_by_label("Convert to paint").click();
+    h.run();
+    assert!(!h.state().session.is_path_layer(&vec));
+    assert_eq!((h.state().session.tool(), layers(&h)), (Tool::Brush, n + 1));
+
+    // A press on the canvas with a painting tool makes the same offer.
+    on_vector_layer(&mut h);
+    h.state_mut().set_tool(Tool::Gradient);
+    h.step();
+    let (c, n) = (h.state().canvas.screen_rect.center(), h.state().session.history_len());
+    h.event(Event::PointerMoved(c));
+    h.step();
+    press(&mut h, c, true, Default::default());
+    press(&mut h, c, false, Default::default());
+    h.step();
+    assert_eq!(h.state().dock_offer.as_ref().map(|o| o.tool), Some(Tool::Gradient));
+    assert_eq!(h.state().session.history_len(), n, "nothing painted");
+}
+
+/// Test 5: a group's button picks its last tool, a second click lists the
+/// group, and the choice becomes the button's face.
+#[test]
+fn a_tool_group_opens_on_the_second_click() {
+    use onepaint_stroke::shape::ShapeKind;
+    let mut h = harness();
+    h.run();
+    on_vector_layer(&mut h);
+    let kind = |h: &Harness<'_, App>| (h.state().session.tool(), h.state().canvas.options.shape_kind);
+    h.get_by_label("Rectangle (Shapes tools)").click();
+    h.run();
+    assert_eq!(kind(&h), (Tool::Shape, ShapeKind::Rect));
+    assert!(h.query_by_label("Ellipse tool").is_none(), "one click only picks");
+    h.get_by_label("Rectangle (Shapes tools)").click();
+    h.run();
+    h.get_by_label("Ellipse tool").click();
+    h.run();
+    assert_eq!(kind(&h), (Tool::Shape, ShapeKind::Ellipse));
+    assert!(h.query_by_label("Star tool").is_none(), "a choice closes it");
+    assert_eq!(h.state().layout.flyouts.get("shapes").map(String::as_str), Some("ellipse"));
+
+    // A right-click opens it from any tool; Esc closes it and nothing else.
+    let at = h.get_by_label("Scissors and Knife (Modify tools)").rect().center();
+    for pressed in [true, false] {
+        h.event(Event::PointerMoved(at));
+        h.event(Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Default::default() });
+        h.step();
+    }
+    h.run();
+    assert!(h.query_by_label("Width tool").is_some());
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.query_by_label("Width tool").is_none());
+    assert_eq!(h.state().session.tool(), Tool::Shape);
+    // Modify's tools are Select Shape's modes; Select Shape itself ends one.
+    h.get_by_label("Scissors and Knife (Modify tools)").click();
+    h.step();
+    h.step();
+    assert!(h.state().session.tool() == Tool::SelectShape && h.state().canvas.vector.cutting);
+    h.get_by_label("Select Shape (A)").click();
+    h.step();
+    assert!(!h.state().canvas.vector.cutting);
+}
+
+/// Test 6: a finger held on a group's button opens it, and it stays open
+/// when the finger lifts.
+#[test]
+fn a_long_touch_opens_a_tool_group() {
+    use egui::{TouchDeviceId, TouchId, TouchPhase};
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 800.0))
+        .with_step_dt(1.0 / 20.0)
+        .with_max_steps(400)
+        .build_eframe(|cc| App::new(cc, None));
+    h.run();
+    on_vector_layer(&mut h);
+    let pos = h.get_by_label("Rectangle (Shapes tools)").rect().center();
+    let touch = |h: &mut Harness<'_, App>, phase, pressed| {
+        h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos, force: None });
+        h.event(Event::PointerMoved(pos));
+        h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() });
+        h.step();
+    };
+    touch(&mut h, TouchPhase::Start, true);
+    for _ in 0..12 {
+        h.step();
+    }
+    assert!(h.query_by_label("Ellipse tool").is_some(), "held");
+    touch(&mut h, TouchPhase::End, false);
+    h.step();
+    assert!(h.query_by_label("Ellipse tool").is_some(), "still open");
+}
+
+/// Test 8: the bar under selected shapes; Unite merges them.
+#[test]
+fn the_task_bar_acts_on_the_selected_shapes() {
+    use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, Subpath};
+    let mut h = harness();
+    h.run();
+    let id = on_vector_layer(&mut h);
+    let square = |x: f64| PathSpec {
+        subpaths: vec![Subpath {
+            anchors: [[0.0, 0.0], [200.0, 0.0], [200.0, 200.0], [0.0, 200.0]].map(|[a, b]| PathAnchor::corner(x + a, 300.0 + b)).to_vec(),
+            closed: true,
+        }],
+        fill: Some(PathFill { color: [0.2, 0.5, 0.9], opacity: 1.0, ..Default::default() }),
+        ..Default::default()
+    };
+    let specs = vec![square(500.0), square(600.0)];
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+    h.run();
+    assert!(h.query_by_label("Unite").is_none(), "nothing selected");
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.run();
+    assert!(h.query_by_label("Unite").is_none() && h.query_by_label("Edit shape points").is_some());
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    h.run();
+    // Under the shapes, on the stage.
+    let (bar, stage) = (h.get_by_label("Unite").rect(), h.state().canvas.stage);
+    assert!(bar.top() > h.state().canvas.doc_to_win([600.0, 500.0])[1] as f32 && stage.contains_rect(bar), "{bar:?} in {stage:?}");
+    // More holds the whole Path menu and Arrange.
+    h.get_by_label("More shape actions").click();
+    h.run();
+    assert!(h.query_by_label("Simplify…").is_some() && h.query_by_label("Send to back").is_some());
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    h.run();
+    h.get_by_label("Unite").click();
+    h.run();
+    assert_eq!(h.state().session.paths(&id).len(), 1);
+    // A mode owns the canvas: no bar.
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.state_mut().canvas.vector.nodes = true;
+    h.run();
+    assert!(h.query_by_label("Delete shapes").is_none());
+}
+
+/// Curvature: clicks place points, a click on the first closes the curve,
+/// and it runs smoothly through every point.
+#[test]
+fn the_curvature_pen_fits_a_curve_through_the_clicks() {
+    use onepaint_stroke::bezier::AnchorKind;
+    let mut h = harness();
+    h.run();
+    let id = on_vector_layer(&mut h);
+    crate::tool_flyout::choose(h.state_mut(), crate::tool_flyout::Pick::Curvature, 0.0);
+    h.run();
+    let click = |h: &mut Harness<'_, App>, d: [f64; 2]| {
+        let p = h.state().canvas.doc_to_win(d);
+        click_with(h, pos2(p[0] as f32, p[1] as f32), Default::default());
+        // Out of the double-click window.
+        for _ in 0..4 {
+            h.step();
+        }
+    };
+    let pts = [[400.0, 300.0], [700.0, 300.0], [550.0, 600.0]];
+    for d in pts {
+        click(&mut h, d);
+    }
+    assert_eq!(h.state().canvas.pen.building.as_ref().map(Vec::len), Some(3));
+    assert!(h.state().session.paths(&id).is_empty());
+    click(&mut h, pts[0]);
+    let specs = h.state().session.paths(&id);
+    assert_eq!(specs.len(), 1);
+    let sub = &specs[0].subpaths[0];
+    assert!(sub.closed && sub.anchors.len() == 3);
+    for (a, d) in sub.anchors.iter().zip(pts) {
+        assert!(a.kind == AnchorKind::Smooth && a.has_in() && a.has_out());
+        assert!((a.x - d[0]).abs() < 2.0 && (a.y - d[1]).abs() < 2.0, "{a:?} at {d:?}");
+    }
+    // Enter ends an open one.
+    click(&mut h, [200.0, 200.0]);
+    click(&mut h, [300.0, 250.0]);
+    key(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    let specs = h.state().session.paths(&id);
+    assert!(specs.len() == 2 && !specs[1].subpaths[0].closed);
 }

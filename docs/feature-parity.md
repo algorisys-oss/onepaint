@@ -55,6 +55,13 @@ Sources, all under `../happypaint/frontend/src/`:
   `components/toolbar/tool-reachability.test.ts`; the five selection shapes
   share the Select button, with written exemptions)
 
+- [x] Compact tool dock in short groups, icons per row kept as a column count
+  (happypaint v0.258.5; touch-sized buttons: divergence 126)
+- [x] The tool dock follows the layer: vector toolbox, tool groups with
+  flyouts, the offer of a paint layer, the task bar under selected shapes
+  (happypaint v0.259.0; `tool_dock.rs`, `tool_flyout.rs`, `vector_taskbar.rs`)
+- [x] Pen ▸ Curvature: a smooth curve through the clicked points
+
 ## Brushes
 - [x] All 118 presets, including Manga and the baked Procreate brushes, with identical parameters (all 124 load with verbatim parameters, tips and grains, and every preset field is painted: wet, impasto, settle, fluid, dual brush, colour tips, grain movement)
 - [x] Dynamics: pressure, tilt, twist and velocity mapped to size, opacity and flow (hardware pressure, tilt and twist arrive from the tablet backends, see Input)

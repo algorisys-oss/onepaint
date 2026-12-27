@@ -121,6 +121,26 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
     (
         "Vector shapes",
         &[
+            (
+                "Vector toolbox",
+                "On a vector layer the tool dock shows the vector tools and hides the ones that only paint pixels; a paint layer brings them back. Settings ▸ Interface ▸ Tool dock follows the layer turns it off",
+            ),
+            (
+                "Tool groups (corner mark)",
+                "Click to use the tool shown; click again, right-click, or press and hold with a finger or pen to pick another",
+            ),
+            (
+                "Painting shortcut on a vector layer",
+                "B, E, G… offer New paint layer above or Convert to paint; the current tool stays until you choose",
+            ),
+            (
+                "Task bar",
+                "Under selected shapes: Unite, Minus Front, Group, Clipping mask and Compound path (two or more); Edit points and Ungroup (one); Join, Delete and More",
+            ),
+            (
+                "Curvature",
+                "Pen ▸ Curvature: click through points for a smooth curve; click the first point to close it, double-click or Enter to end it open",
+            ),
             ("New vector layer", "Layer ▸ New vector layer. On it the Shape tool (U) and the Pen (P) add shapes that stay editable"),
             (
                 "Style",

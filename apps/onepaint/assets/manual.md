@@ -26,7 +26,9 @@ In a narrow window the menus fold into a single **Menu**, the zoom moves to the 
 - **Scrollbars** appear when the drawing runs past the window. Drag them to pan or click the track to jump a page. Turn them off in **View ▸ Guides ▸ Scrollbars**.
 
 ## Tools
-Every tool has a button on the rail; its options appear in the options row.
+Every tool has a button on the rail; its options appear in the options row. The tools sit in short groups: paint, move and liquify, vector and text, layout, selection, and the canvas. Drag the rail's edge for more or fewer columns; double-click it to go back to two.
+
+On a **vector layer** the rail shows the vector tools instead, under a small VECTOR heading. See *Shapes, pens and paths*.
 
 - **Brush** (`B`) paints with the current brush. Click the Brush button again to open the brush library.
 - **Eraser** (`E`) erases with eraser brushes, or with any brush when you pick **All brushes** in its library.
@@ -116,7 +118,14 @@ Click with the Text tool to add text; turn on **Wrap** in the text panel to wrap
 ## Shapes, pens and paths
 - The **Shape** tool draws lines, ellipses, rectangles and polygons with the current brush. `Shift` keeps them square or at 45°, `Alt` draws from the centre, and **Fill** fills them.
 - The **Pen** draws paths: click for corners, drag for curves, and click the first point or press `Enter` to finish. Click the point you just placed to cut its outgoing handle, so the next segment starts straight; drag from it to aim a new outgoing handle on its own. Holding `Alt` while you drag out a new point moves only its outgoing handle. On a path layer, drag its points and handles to reshape it.
+- In the options row, **Curvature** turns the Pen into a curve tool: click through points and a smooth curve runs through them. Click the first point to close it, or double-click or press `Enter` to end it open.
 - The pen's **Path** menu makes a selection from the path, fills or strokes it on the layer below, makes a vector mask, transforms it, or turns it into paint.
+
+Pick a vector layer and the tool rail swaps to the **vector toolbox**. The painting tools (Brush, Eraser, Smudge, Mixer, Fill, Gradient and Liquify) are hidden, because they only paint pixels; a paint layer brings them back. A tool that works on both kinds of layer stays picked. A painting tool gives way to **Select Shape**, or to the vector tool you used last. **Settings ▸ Interface ▸ Tool dock follows the layer** turns this off.
+
+- **A button with a corner mark** holds a group: **Draw** (Pen, Curvature, Pencil, Blob Brush), **Shapes** (Rectangle, Ellipse, Polygon, Star, Line) and **Modify** (Scissors and Knife, Width, Shape Builder). Click it to use the tool it shows. Click it again, right-click it, or press and hold with a finger or pen to list the group by name. `Esc` closes the list.
+- **A painting shortcut on a vector layer**, such as `B` or `E`, keeps your tool and offers **New paint layer above** or **Convert to paint**. So does touching the layer with a painting tool.
+- **The task bar** appears under the shapes you select. With two or more: Unite, Minus Front, Group, Clipping mask and Compound path. With one: Edit points and Ungroup. Always: Join, Delete and **More**, the full shape menu. It hides while you drag, and while you edit points, cut, set widths or use Shape Builder.
 
 ## Rulers, guides, symmetry and perspective
 Open the **Guides** button in the header, or the **View ▸ Guides** menu.

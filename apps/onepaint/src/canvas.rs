@@ -297,6 +297,8 @@ pub struct ToolOptions {
     pub background: onepaint_color::Rgba,
     /// Pen: closed paths get a fill in the current colour.
     pub pen_fill: bool,
+    /// Pen: Curvature mode, a smooth curve through the clicked points.
+    pub pen_curvature: bool,
     /// Gradient: add a live gradient-fill layer instead of painting pixels.
     pub gradient_layer: bool,
     /// Brush fill mode (F): a stroke fills its silhouette.
@@ -333,6 +335,7 @@ impl Default for ToolOptions {
             shape_fill: false,
             background: onepaint_color::Rgba::WHITE,
             pen_fill: false,
+            pen_curvature: false,
             gradient_layer: false,
             fill_shape: false,
             stroke_path_tool: Default::default(),
@@ -626,6 +629,9 @@ pub struct Canvas {
     pub mixer_load_armed: bool,
     /// A message for the app's toast, taken after [`Canvas::show`].
     pub notice: Option<String>,
+    /// A paint-only tool pressed on a vector layer: the app offers it a
+    /// paint layer.
+    pub wants_paint_layer: Option<Tool>,
     /// Edit guides: drags move, draw and swing guide lines.
     pub lines_editing: bool,
     /// Measure: drags report length and angle.
@@ -711,6 +717,7 @@ impl Canvas {
             peg_target: None,
             mixer_load_armed: false,
             notice: None,
+            wants_paint_layer: None,
             lines_editing: false,
             measuring: false,
             color_used: false,
@@ -768,6 +775,34 @@ impl Canvas {
         self.measure = None;
     }
 
+    /// Is a canvas drag under way?
+    pub fn dragging(&self) -> bool {
+        !matches!(self.drag, Drag::None)
+    }
+
+    /// Curvature mode's press: one more point for the curve to run through;
+    /// on the first point (three or more placed) it closes, and a double
+    /// click ends it open.
+    fn curvature_press(&mut self, session: &mut Session, d: Pt, double: bool, time_ms: f64) {
+        let n = self.pen.building.as_ref().map_or(0, Vec::len);
+        let near_first =
+            self.pen.building.as_ref().and_then(|b| b.first()).is_some_and(|f| (f.x - d[0]).hypot(f.y - d[1]) < 12.0 / self.view.scale);
+        let close = n >= 3 && near_first;
+        if close || (double && n >= 2) {
+            crate::pen::finish(
+                &mut self.pen,
+                session,
+                close,
+                self.options.pen_fill,
+                (time_ms as u32).wrapping_mul(2_654_435_761),
+                &self.vector.style,
+                self.options.background,
+            );
+            return;
+        }
+        self.pen.building.get_or_insert_default().push(onepaint_stroke::bezier::PathAnchor::corner(d[0], d[1]));
+    }
+
     /// Pen press: close or extend the path being built, edit the active path
     /// layer, or start a new path.
     fn pen_press(&mut self, session: &mut Session, p: Pos2, d: Pt, m: egui::Modifiers, time_ms: f64) -> Drag {
@@ -776,6 +811,14 @@ impl Canvas {
         let double = self.pen.last_press.is_some_and(|(t, q)| time_ms - t < 350.0 && (q[0] - d[0]).hypot(q[1] - d[1]) <= tol);
         self.pen.last_press = Some((time_ms, d));
         let _ = p;
+        // The mode is the path's own: switching takes effect on the next one.
+        if self.pen.building.is_none() {
+            self.pen.curve = self.options.pen_curvature;
+        }
+        if self.pen.curve {
+            self.curvature_press(session, d, double, time_ms);
+            return Drag::None;
+        }
         if let Some(b) = self.pen.building.as_mut() {
             let first = b[0];
             if b.len() >= 2 && (first.x - d[0]).hypot(first.y - d[1]) <= tol {
@@ -872,7 +915,23 @@ impl Canvas {
         for spec in &specs {
             spec.subpaths.iter().for_each(&draw);
         }
-        if let Some(b) = &self.pen.building {
+        if let Some(b) = self.pen.building.as_ref().filter(|_| self.pen.curve) {
+            // The curve as it would be with a point at the pointer.
+            let mut pts: Vec<Pt> = b.iter().map(|a| [a.x, a.y]).collect();
+            if let Some(h) = hover {
+                pts.push(self.screen_doc(h));
+            }
+            let live = Subpath { anchors: onepaint_stroke::bezier::catmull_rom_anchors(&pts, false), closed: false };
+            let line: Vec<Pos2> = flatten_subpath(&live, 2.0).into_iter().map(|q| self.to_screen(rect, q)).collect();
+            painter.add(egui::Shape::line(line.clone(), Stroke::new(2.5, Color32::from_black_alpha(120))));
+            painter.add(egui::Shape::line(line, Stroke::new(1.0, accent)));
+            for (i, a) in b.iter().enumerate() {
+                // The first point grows once a click on it would close the curve.
+                let r = if i == 0 && b.len() >= 3 { 5.0 } else { 3.5 };
+                let fill = if i == 0 { accent } else { Color32::WHITE };
+                painter.circle(self.to_screen(rect, [a.x, a.y]), r, fill, Stroke::new(1.0, accent));
+            }
+        } else if let Some(b) = &self.pen.building {
             draw(&Subpath { anchors: b.clone(), closed: false });
             if let (Some(last), Some(h)) = (b.last(), hover) {
                 let to = pos2(h.x, h.y);
@@ -1203,17 +1262,13 @@ impl Canvas {
         // adds shapes instead (happypaint paint-canvas.tsx:8509).
         let active = session.active().to_string();
         if session.is_path_layer(&active) {
-            let paints = matches!(tool, Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Fill | Tool::Shape);
+            let paints = crate::tool_dock::is_paint_only(tool) || tool == Tool::Shape;
             if paints && !(tool == Tool::Shape && session.is_editable_vector_layer(&active)) {
-                let locked = session.doc().layer(&active).is_some_and(|l| l.locked);
-                self.notice = Some(
-                    if locked {
-                        "Layer is locked"
-                    } else {
-                        "Vector layer — draw on it with the Pen or Shape tool, or rasterize it to paint"
-                    }
-                    .into(),
-                );
+                if session.doc().layer(&active).is_some_and(|l| l.locked) {
+                    self.notice = Some("Layer is locked".into());
+                } else {
+                    self.wants_paint_layer = Some(tool);
+                }
                 return Drag::None;
             }
         } else if tool == Tool::SelectShape {

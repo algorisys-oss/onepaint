@@ -204,6 +204,10 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
         }
         Tool::SelectRect | Tool::SelectEllipse | Tool::SelectLasso | Tool::SelectPoly | Tool::SelectWand => select(app, ui, view, tool),
         Tool::Pen => {
+            let mode = usize::from(app.canvas.options.pen_curvature);
+            if let Some(i) = crate::chrome::segmented(ui, &["Anchors", "Curvature"], mode) {
+                app.canvas.options.pen_curvature = i == 1;
+            }
             if chip(ui, "Fill", app.canvas.options.pen_fill).on_hover_text("Fill closed paths").clicked() {
                 app.canvas.options.pen_fill = !app.canvas.options.pen_fill;
             }

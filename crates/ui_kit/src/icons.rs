@@ -104,6 +104,23 @@ pub static ICONS: &[(&str, &[u8])] = icons![
     "flip-vertical",
     "crosshair",
     "spline",
+    "circle",
+    "hexagon",
+    "star",
+    "slash",
+    "route",
+    "scissors",
+    "move-horizontal",
+    "shapes",
+    "pencil",
+    "paintbrush",
+    "squares-unite",
+    "squares-subtract",
+    "group",
+    "ungroup",
+    "combine",
+    "spline-pointer",
+    "trash-2",
 ];
 
 fn white_icons() -> &'static HashMap<&'static str, Arc<[u8]>> {
@@ -138,9 +155,15 @@ pub fn paint(ui: &egui::Ui, rect: Rect, name: &str, size: f32, tint: Color32) {
 
 /// Square icon button: transparent until hovered; `selected` gets the accent treatment.
 pub fn button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tooltip: &str) -> Response {
+    sized_button(ui, name, box_size, (box_size * 0.55).round(), selected, tooltip, tooltip)
+}
+
+/// [`button`] with its icon's size, and a `label` for screen readers apart
+/// from the tooltip.
+pub fn sized_button(ui: &mut egui::Ui, name: &str, box_size: f32, icon_size: f32, selected: bool, label: &str, tooltip: &str) -> Response {
     let t = Tokens::get(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered() || selected);
     let p = ui.painter();
     if selected {
@@ -157,7 +180,7 @@ pub fn button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tool
     } else {
         t.fg_muted
     };
-    paint(ui, rect, name, (box_size * 0.55).round(), tint);
+    paint(ui, rect, name, icon_size, tint);
     if resp.has_focus() {
         p.rect_stroke(rect.expand(1.0), t.radius, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
     }

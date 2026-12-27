@@ -43,6 +43,7 @@
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
 //!   (`ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//! - `ONEPAINT_FLYOUT=draw|shapes|modify` opens that group of the vector toolbox (with `ONEPAINT_VECTOR=1`).
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
 //! - `ONEPAINT_EXIT=1` closes the app after the screenshot.
 
@@ -191,6 +192,16 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     {
         app.set_tool(onepaint_engine::Tool::Fill);
         app.canvas.demo_lasso(&app.session, kind == "erase");
+    }
+    if frame == 6
+        && let Ok(name) = std::env::var("ONEPAINT_FLYOUT")
+        && let Some(bar) = app.toolbar.rect
+    {
+        use crate::tool_flyout::Fly;
+        if let Some(f) = [Fly::Draw, Fly::Shapes, Fly::Modify].into_iter().find(|f| f.id() == name) {
+            let at = egui::Rect::from_min_size(egui::pos2(bar.left(), bar.top() + 64.0), egui::vec2(bar.width(), 28.0));
+            app.toolbar.fly.open = Some((f, at));
+        }
     }
     // ONEPAINT_MENU=view: that menu open in the menu bar (and ONEPAINT_SUBMENU=0..: a submenu of Adjust).
     if frame >= 2

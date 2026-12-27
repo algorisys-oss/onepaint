@@ -707,6 +707,36 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
             None => {}
         }
     }
+    let labels = path_items(app);
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    if let Some(k) = menu_dropdown(ui, "Path", &labels, None) {
+        run_path_item(app, k, now);
+    }
+}
+
+/// The task bar's More: the whole Path menu, then Arrange.
+pub fn more_menu(app: &mut App, ui: &mut Ui, size: f32) {
+    use edit::Arrange;
+    let now = ui.input(|i| i.time);
+    let mut labels = path_items(app);
+    let n = labels.len();
+    labels.extend(["Bring to front", "Bring forward", "Send backward", "Send to back"].map(String::from));
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let tip = "More — Simplify, Offset Path, Outline Stroke, Round Corners, arrange and more";
+    match onepaint_ui_kit::inline::icon_menu(ui, "ellipsis", size, "More shape actions", tip, &labels) {
+        Some(k) if k >= n => {
+            let dirs = [Arrange::Front, Arrange::Forward, Arrange::Backward, Arrange::Back];
+            if let Some(&d) = dirs.get(k - n) {
+                crate::vselect::arrange(app, d);
+            }
+        }
+        Some(k) => run_path_item(app, k, now),
+        None => {}
+    }
+}
+
+/// The Path menu's rows; [`run_path_item`] runs them by index.
+fn path_items(app: &App) -> Vec<String> {
     let mut items: Vec<String> = [
         "Group (Ctrl+G)",
         "Ungroup (Ctrl+Shift+G)",
@@ -731,37 +761,39 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
     items.push("Transform Again (Ctrl+D)".into());
     let same = onepaint_engine::vector::select_same::SameKind::ALL;
     items.extend(same.iter().map(|k| format!("Select Same: {}", k.short())));
-    let symbol_items = crate::symbols_ui::menu_items(app);
-    items.extend(symbol_items.iter().map(|(l, _)| l.clone()));
-    let labels: Vec<&str> = items.iter().map(String::as_str).collect();
-    match menu_dropdown(ui, "Path", &labels, None) {
-        Some(0) => group(app, false, now),
-        Some(1) => group(app, true, now),
-        Some(2) => make_clip(app, now),
-        Some(3) => release_clip(app, now),
-        Some(4) => make_compound_path(app, now),
-        Some(5) => release_compound_path(app, now),
-        Some(6) => ask_offset(app),
-        Some(7) => outline_stroke(app, now),
-        Some(8) => ask_amount(app, Amount::Simplify),
-        Some(9) => ask_amount(app, Amount::Round),
-        Some(10) => join(app, now),
-        Some(11) => crate::text_shapes::type_on_path(app, now),
-        Some(12) => crate::swatches_ui::open(app),
-        Some(13) => crate::recolor_ui::begin(app, now),
-        Some(14) => crate::vwidth::toggle(app, now),
-        Some(15) => crate::appearance_ui::open(app),
-        Some(16) => crate::each_ui::begin(app, now),
-        Some(17) => {
+    items.extend(crate::symbols_ui::menu_items(app).into_iter().map(|(l, _)| l));
+    items
+}
+
+fn run_path_item(app: &mut App, k: usize, now: f64) {
+    let same = onepaint_engine::vector::select_same::SameKind::ALL;
+    match k {
+        0 => group(app, false, now),
+        1 => group(app, true, now),
+        2 => make_clip(app, now),
+        3 => release_clip(app, now),
+        4 => make_compound_path(app, now),
+        5 => release_compound_path(app, now),
+        6 => ask_offset(app),
+        7 => outline_stroke(app, now),
+        8 => ask_amount(app, Amount::Simplify),
+        9 => ask_amount(app, Amount::Round),
+        10 => join(app, now),
+        11 => crate::text_shapes::type_on_path(app, now),
+        12 => crate::swatches_ui::open(app),
+        13 => crate::recolor_ui::begin(app, now),
+        14 => crate::vwidth::toggle(app, now),
+        15 => crate::appearance_ui::open(app),
+        16 => crate::each_ui::begin(app, now),
+        17 => {
             crate::vagain::transform_again(app, now);
         }
-        Some(k) if (18..18 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 18], now),
-        Some(k) if k >= 18 + same.len() => {
-            if let Some((_, a)) = symbol_items.get(k - 18 - same.len()) {
-                crate::symbols_ui::run(app, a.clone(), now);
+        k if (18..18 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 18], now),
+        _ => {
+            if let Some((_, a)) = crate::symbols_ui::menu_items(app).into_iter().nth(k - 18 - same.len()) {
+                crate::symbols_ui::run(app, a, now);
             }
         }
-        _ => {}
     }
 }
 

@@ -191,11 +191,7 @@ fn dropdown_impl(
     let button = if compact { measure(shown) } else { widest };
     let (rect, resp) = ui.allocate_exact_size(vec2(button + 34.0, 24.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label));
-    let id = resp.id.with("open");
-    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if resp.clicked() {
-        open = !open;
-    }
+    let clicked = resp.clicked();
     ui.painter().rect(rect, t.radius_sm, if resp.hovered() { t.hover } else { t.field }, Stroke::new(1.0, t.border), StrokeKind::Inside);
     ui.painter().text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, current, theme::medium(12.0), t.fg);
     crate::icons::paint(
@@ -205,6 +201,24 @@ fn dropdown_impl(
         12.0,
         t.fg_muted,
     );
+    option_list(ui, resp.id.with("open"), rect, clicked, options, selected, widest)
+}
+
+/// An icon button that opens a list of options; returns the one picked.
+pub fn icon_menu(ui: &mut Ui, icon: &str, size: f32, label: &str, tooltip: &str, options: &[&str]) -> Option<usize> {
+    let t = Tokens::get(ui.ctx());
+    let r = crate::icons::sized_button(ui, icon, size, (size * 0.55).round(), false, label, tooltip);
+    let widest = options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), theme::medium(12.0), t.fg).size().x).fold(0.0, f32::max);
+    option_list(ui, r.id.with("open"), r.rect, r.clicked(), options, None, widest)
+}
+
+/// The list under a dropdown's button at `rect`, while it is open.
+fn option_list(ui: &mut Ui, id: Id, rect: Rect, toggled: bool, options: &[&str], selected: Option<usize>, widest: f32) -> Option<usize> {
+    let t = Tokens::get(ui.ctx());
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if toggled {
+        open = !open;
+    }
     let mut picked = None;
     if open {
         // A list taller than the window scrolls (happypaint v0.252.11: the

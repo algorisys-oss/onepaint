@@ -77,6 +77,8 @@ mod text_ui;
 mod thumbs;
 mod timeline;
 mod timing;
+mod tool_dock;
+mod tool_flyout;
 mod toolbar;
 mod trace_ui;
 mod track_grid;
@@ -88,6 +90,7 @@ mod vagain;
 mod vcut;
 mod vector_io;
 mod vector_rows;
+mod vector_taskbar;
 mod vops;
 mod vselect;
 mod vsnap;
@@ -342,6 +345,10 @@ pub struct App {
     pub palette_rename: Option<String>,
     pub thumbs: thumbs::Thumbs,
     pub toast: Option<(String, f64)>,
+    /// The buttons on the toast that offers a paint layer.
+    pub dock_offer: Option<tool_dock::Offer>,
+    /// The tool dock following the active layer.
+    pub dock_follow: tool_dock::Follow,
     /// The locked prompt (spec 67): its text and when it goes.
     pub locked: Option<(String, f64)>,
     /// `ONEPAINT_AS_UNLICENSED=1`: a development build acts unlicensed.
@@ -522,6 +529,8 @@ impl App {
             palette_rename: None,
             thumbs: thumbs::Thumbs::default(),
             toast: None,
+            dock_offer: None,
+            dock_follow: Default::default(),
             locked: None,
             as_unlicensed: std::env::var("ONEPAINT_AS_UNLICENSED").is_ok_and(|v| v == "1"),
             clock: 0.0,
@@ -1417,6 +1426,10 @@ impl App {
             self.capture = None;
             self.settings_query.clear();
         }
+        // Esc closes an open tool group, and does nothing else.
+        if self.toolbar.fly.open.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.toolbar.fly.open = None;
+        }
         // Esc clears the settings search first; a second Esc closes.
         if self.capture.is_none() && !self.settings_query.is_empty() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.settings_query.clear();
@@ -1695,34 +1708,33 @@ impl App {
                 (Action::ToolEyedropper, Tool::Eyedropper),
             ] {
                 if on(action) {
-                    self.set_tool(tool);
+                    tool_dock::pick(self, tool, now);
                 }
             }
             for (action, method) in
                 [(Action::ToolLassoFill, canvas::FillMethod::Lasso), (Action::ToolLassoErase, canvas::FillMethod::LassoErase)]
             {
-                if on(action) {
+                if on(action) && tool_dock::pick(self, Tool::Fill, now) {
                     self.canvas.options.fill_method = method;
-                    self.set_tool(Tool::Fill);
                 }
             }
             if on(Action::ToggleSettings) {
                 self.popover = if self.popover == Some(Popover::Settings) { None } else { Some(Popover::Settings) };
             }
             if on(Action::ToolMixer) {
-                self.set_tool(Tool::Mixer);
+                tool_dock::pick(self, Tool::Mixer, now);
             }
             if on(Action::ToolBrush) {
-                self.set_tool(Tool::Brush);
+                tool_dock::pick(self, Tool::Brush, now);
             }
             if on(Action::ToolSmudge) {
-                self.set_tool(Tool::Smudge);
+                tool_dock::pick(self, Tool::Smudge, now);
             }
             if on(Action::ToggleSymmetry) {
                 self.toggle_symmetry();
             }
             if on(Action::ToolEraser) {
-                self.set_tool(Tool::Eraser);
+                tool_dock::pick(self, Tool::Eraser, now);
             }
             if on(Action::ToolText) {
                 self.set_tool(Tool::Text);
@@ -1919,6 +1931,7 @@ impl eframe::App for App {
             }
         }
         let (space, r) = self.shortcuts(&ctx);
+        tool_dock::follow(self);
         let rect = ui.max_rect();
         let prefs = self.settings.preferences(self.canvas.view.scale);
         if self.session.preferences() != prefs {
@@ -1966,6 +1979,9 @@ impl eframe::App for App {
         self.canvas.show(ui, rect, &mut self.session, space, r, self.gpu_ok, self.gpu_compose);
         dip_ink_ui::after_canvas(self);
         sound_ui::after_canvas(self, ui.input(|i| i.time) * 1000.0);
+        if let Some(tool) = self.canvas.wants_paint_layer.take() {
+            tool_dock::offer(self, tool, ui.input(|i| i.time));
+        }
         if let Some(msg) = self.canvas.notice.take() {
             self.notify(msg, ui.input(|i| i.time));
         }

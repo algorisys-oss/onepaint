@@ -5,6 +5,7 @@
 //! windows turn it into a scrolling strip above the status bar.
 
 use crate::layout::{self, DockSide, Orientation};
+use crate::tool_flyout::{self, Fly, Pick};
 use crate::{App, Popover, dock};
 use egui::{Align2, Area, Id, Order, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use onepaint_engine::Tool;
@@ -12,8 +13,14 @@ use onepaint_ui_kit::widgets::{self, glass_frame};
 use onepaint_ui_kit::{Tokens, icons};
 
 /// Button size; a cell is this plus the gap (`layout::TOOL_CELL`).
-const BTN: f32 = 34.0;
+const BTN: f32 = 28.0;
+/// The icon inside it.
+const ICON: f32 = 18.0;
 const GAP: f32 = layout::TOOL_CELL - BTN;
+/// The frame's inner margin.
+const PAD: f32 = 4.0;
+/// Room above each group in a vertical bar.
+const GROUP_GAP: f32 = 6.0;
 /// The grip's thickness across the bar.
 const GRIP: f32 = 14.0;
 /// Margin from the window edges.
@@ -32,31 +39,39 @@ enum Item {
     /// What is left on the nib, in dip-ink mode (last, so nothing shifts).
     Ink,
     Sep,
+    /// The vector toolbox's heading (vertical bars).
+    Kind,
+    /// A button that holds a group of vector tools.
+    Fly(Fly),
+    Connector,
 }
 
-/// happypaint's rail (`toolbar.tsx` 1910–2147): the tools, the selection
-/// tools, history, then the canvas.
+/// The paint dock, in short groups like Krita's toolbox (happypaint
+/// v0.258.5): paint, transform, vector and text, layout, selection,
+/// history, canvas.
 const ITEMS: &[Item] = &[
     Item::Tool(Tool::Brush, "brush", "Brush (B)"),
     Item::Tool(Tool::Eraser, "eraser", "Eraser (E)"),
-    Item::Tool(Tool::Fill, "paint-bucket", "Fill (G)"),
-    Item::Tool(Tool::Eyedropper, "pipette", "Eyedropper (I)"),
-    Item::Tool(Tool::Move, "move", "Move / transform (V)"),
     Item::Tool(Tool::Smudge, "fingerprint", "Smudge (S)"),
     Item::Tool(Tool::Mixer, "palette", "Mixer brush (Shift+B)"),
+    Item::Tool(Tool::Fill, "paint-bucket", "Fill (G)"),
     Item::Tool(Tool::Gradient, "droplet", "Gradient"),
+    Item::Tool(Tool::Eyedropper, "pipette", "Eyedropper (I)"),
+    Item::Sep,
+    Item::Tool(Tool::Move, "move", "Move / transform (V)"),
     Item::Tool(Tool::Liquify, "waves", "Liquify"),
+    Item::Sep,
     Item::Tool(Tool::Text, "type", "Text (T)"),
     Item::Tool(Tool::Pen, "pen-tool", "Pen (P)"),
-    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
     Item::Tool(Tool::Shape, "square", "Shape (U)"),
-    Item::Tool(Tool::Panel, "layout-panel-top", "Panel (manga)"),
+    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
+    Item::Sep,
     Item::Tool(
         Tool::Artboard,
         "frame",
         "Artboard (Shift+C) — drag on the canvas to draw an artboard, drag one to move it (with its shapes), drag a handle to resize; each exports as its own file",
     ),
-    Item::Tool(Tool::Hand, "hand", PAN_LABEL),
+    Item::Tool(Tool::Panel, "layout-panel-top", "Panel (manga)"),
     Item::Sep,
     Item::Tool(Tool::SelectRect, "square-dashed", "Rectangle select (M)"),
     Item::Tool(Tool::SelectEllipse, "circle-dashed", "Ellipse select"),
@@ -67,10 +82,57 @@ const ITEMS: &[Item] = &[
     Item::Undo,
     Item::Redo,
     Item::Sep,
+    Item::Tool(Tool::Hand, "hand", PAN_LABEL),
     Item::ClearLayer,
     Item::Zen,
     Item::Ink,
 ];
+
+/// The vector toolbox, on a vector layer (happypaint v0.259.0): the tools that
+/// only paint pixels are gone; Move, Text, the Eyedropper, the selection
+/// tools and Pan are in both.
+const VECTOR_ITEMS: &[Item] = &[
+    Item::Kind,
+    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
+    Item::Tool(Tool::Move, "move", "Move / transform (V)"),
+    Item::Sep,
+    Item::Fly(Fly::Draw),
+    Item::Fly(Fly::Shapes),
+    Item::Connector,
+    Item::Fly(Fly::Modify),
+    Item::Sep,
+    Item::Tool(Tool::Text, "type", "Text (T)"),
+    Item::Tool(Tool::Eyedropper, "pipette", "Eyedropper (I)"),
+    Item::Tool(
+        Tool::Artboard,
+        "frame",
+        "Artboard (Shift+C) — drag on the canvas to draw an artboard, drag one to move it (with its shapes), drag a handle to resize; each exports as its own file",
+    ),
+    Item::Sep,
+    Item::Tool(Tool::SelectRect, "square-dashed", "Rectangle select (M)"),
+    Item::Tool(Tool::SelectEllipse, "circle-dashed", "Ellipse select"),
+    Item::Tool(Tool::SelectLasso, "lasso", "Lasso select (L)"),
+    Item::Tool(Tool::SelectPoly, "pentagon", "Polygon select"),
+    Item::Tool(Tool::SelectWand, "wand", "Magic wand (W)"),
+    Item::Sep,
+    Item::Undo,
+    Item::Redo,
+    Item::Sep,
+    Item::Tool(Tool::Hand, "hand", PAN_LABEL),
+    Item::ClearLayer,
+    Item::Zen,
+    Item::Ink,
+];
+
+const CONNECTOR_LABEL: &str = "Connector — drag from one shape to another; the line follows when they move";
+/// Height of the VECTOR heading; its row still takes a cell.
+const KIND_H: f32 = 12.0;
+
+impl Item {
+    fn is_button(self) -> bool {
+        !matches!(self, Item::Sep | Item::Kind)
+    }
+}
 
 pub const PAN_LABEL: &str = "Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button";
 pub const GRIP_LABEL: &str = "Drag to move · double-click to flip orientation";
@@ -94,16 +156,17 @@ pub fn tool_buttons() -> Vec<(Tool, &'static str)> {
 /// The items this frame: undo and redo only when the side sliders are off.
 fn items(app: &App) -> Vec<Item> {
     let (sliders, ink) = (app.settings.side_sliders, crate::dip_ink_ui::shown(app));
-    ITEMS.iter().copied().filter(|i| !(sliders && matches!(i, Item::Undo | Item::Redo)) && (*i != Item::Ink || ink)).collect()
+    let all = if crate::tool_dock::vector(app) { VECTOR_ITEMS } else { ITEMS };
+    all.iter().copied().filter(|i| !(sliders && matches!(i, Item::Undo | Item::Redo)) && (*i != Item::Ink || ink)).collect()
 }
 
 fn button_count(items: &[Item]) -> usize {
-    items.iter().filter(|i| **i != Item::Sep).count()
+    items.iter().filter(|i| i.is_button()).count()
 }
 
 /// The rail's width: the user's columns, or two.
 pub fn rail_width(app: &App) -> f32 {
-    app.layout.toolbar.size.unwrap_or(layout::toolbar_width(2))
+    layout::toolbar_width(app.layout.toolbar.cols.unwrap_or(2))
 }
 
 /// The tool bar's drag in progress: grab offset from its top-left.
@@ -112,6 +175,8 @@ pub struct ToolbarUi {
     drag: Option<Vec2>,
     /// Where the bar was drawn last frame.
     pub rect: Option<Rect>,
+    /// The vector tool groups' open list.
+    pub fly: tool_flyout::State,
 }
 
 /// Draw the tool bar; `topbar_right` is where the top-left bar ends (the
@@ -125,8 +190,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32, t
     let vertical = rail.is_some() || app.layout.toolbar.orientation == Orientation::Vertical;
     let all = items(app);
     let n = button_count(&all);
-    let user_cols = app.layout.toolbar.size.map(layout::toolbar_cols);
-    let mut cols = user_cols.unwrap_or(if vertical { 2 } else { n }).min(n);
+    let mut cols = app.layout.toolbar.cols.unwrap_or(if vertical { 2 } else { n }).min(n);
     let pos = app.layout.toolbar.pos;
     // Keep the default bar clear of the top-left bar.
     let room = if rail.is_none() && pos.is_none() && !vertical {
@@ -136,8 +200,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32, t
     };
     cols = cols.min(layout::toolbar_cols(room.max(layout::toolbar_width(1)))).max(1);
     let rows = rows_for(&all, cols, vertical);
-    let grid = vec2(cols as f32 * layout::TOOL_CELL - GAP, rows.len() as f32 * layout::TOOL_CELL - GAP);
-    let size = if vertical { grid + vec2(12.0, 12.0 + GRIP) } else { grid + vec2(12.0 + GRIP, 12.0) };
+    let groups = if vertical { rows.iter().skip(1).filter(|r| r.first).count() as f32 * GROUP_GAP } else { 0.0 };
+    let grid = vec2(cols as f32 * layout::TOOL_CELL - GAP, rows.len() as f32 * layout::TOOL_CELL - GAP + groups);
+    let size = grid + Vec2::splat(2.0 * PAD + 2.0) + if vertical { vec2(0.0, GRIP) } else { vec2(GRIP, 0.0) };
     let (at, pivot) = match (rail, pos) {
         // The rail sits at the window edge, outside any dock.
         (Some(DockSide::Left), _) => (pos2(view.left(), view.top() + dock::TOP), Align2::LEFT_TOP),
@@ -151,20 +216,28 @@ pub fn show(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32, t
     let rail_h = stage_bottom - view.top() - dock::TOP;
     let t = Tokens::get(ctx);
     let r = Area::new(Id::new("toolbar")).order(Order::Middle).pivot(pivot).fixed_pos(at).show(ctx, |ui| {
-        let mut frame = glass_frame(ui).inner_margin(6.0);
+        let mut frame = glass_frame(ui).inner_margin(PAD);
         if rail.is_some() {
             frame = frame.corner_radius(0.0);
         }
         frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+            ui.spacing_mut().interact_size.y = BTN;
             if rail.is_some() {
-                ui.set_min_height(rail_h - 12.0);
-                ui.set_width(rail_width(app) - 12.0);
+                ui.set_min_height(rail_h - 2.0 * PAD);
+                ui.set_width(rail_width(app) - 2.0 * PAD - 2.0);
             }
             let body = |ui: &mut Ui, app: &mut App| {
-                for row in &rows {
+                for (i, row) in rows.iter().enumerate() {
+                    if vertical && row.first && i > 0 {
+                        ui.add_space(GROUP_GAP);
+                    }
+                    if row.items == [Item::Kind] {
+                        kind_heading(ui, grid.x);
+                        continue;
+                    }
                     ui.horizontal(|ui| {
-                        for it in row {
+                        for it in &row.items {
                             if *it == Item::Sep {
                                 widgets::vline(ui, 24.0);
                             } else {
@@ -201,6 +274,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32, t
     if app.settings.side_sliders && app.settings.side_sliders_mode == crate::side_sliders::Mode::Tools {
         crate::side_sliders::entry_popover(app, ctx, vertical);
     }
+    tool_flyout::show(app, ctx, !vertical);
     resize_handle(app, ctx, rect, rail.is_some());
     drag_tick(app, ctx, rect, view, stage_bottom);
     let _ = t;
@@ -208,28 +282,47 @@ pub fn show(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32, t
     rect
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct Row {
+    /// It starts a group.
+    first: bool,
+    items: Vec<Item>,
+}
+
 /// Rows of items: `cols` per row; a vertical bar starts each group on a
 /// new row, and a one-row bar keeps its separators.
-fn rows_for(items: &[Item], cols: usize, vertical: bool) -> Vec<Vec<Item>> {
+fn rows_for(items: &[Item], cols: usize, vertical: bool) -> Vec<Row> {
     let one_row = !vertical && cols >= button_count(items);
-    let mut rows: Vec<Vec<Item>> = vec![Vec::new()];
-    for it in items {
-        let row = rows.last_mut().expect("rows starts non-empty");
-        if *it == Item::Sep {
-            if one_row {
-                row.push(*it);
-            } else if vertical && !row.is_empty() {
-                rows.push(Vec::new());
+    let mut rows = vec![Row::default()];
+    let mut n = 0;
+    for &it in items {
+        let fresh = match it {
+            Item::Sep if one_row => {
+                rows[0].items.push(it);
+                continue;
             }
+            Item::Sep if !vertical => continue,
+            Item::Kind if !vertical => continue,
+            Item::Sep => true,
+            _ => n >= cols,
+        };
+        if fresh {
+            rows.push(Row { first: it == Item::Sep, items: Vec::new() });
+            n = 0;
+        }
+        if it == Item::Sep {
             continue;
         }
-        if row.iter().filter(|i| **i != Item::Sep).count() >= cols {
-            rows.push(vec![*it]);
-        } else {
-            row.push(*it);
+        if let Some(row) = rows.last_mut() {
+            row.items.push(it);
+        }
+        n += 1;
+        if it == Item::Kind {
+            rows.push(Row::default());
+            n = 0;
         }
     }
-    rows.retain(|r| !r.is_empty());
+    rows.retain(|r| !r.items.is_empty());
     rows
 }
 
@@ -308,13 +401,13 @@ fn resize_handle(app: &mut App, ctx: &egui::Context, rect: Rect, rail: bool) {
         {
             let w = if app.layout.tools_dock == Some(DockSide::Right) { rect.right() - p.x } else { p.x - rect.left() };
             let cols = layout::toolbar_cols(w).min(button_count(&items(app)));
-            app.layout.toolbar.size = Some(layout::toolbar_width(cols));
+            app.layout.toolbar.cols = Some(cols);
         }
         if r.drag_stopped() {
             app.layout.save();
         }
         if r.double_clicked() {
-            app.layout.toolbar.size = None;
+            app.layout.toolbar.cols = None;
             app.layout.save();
         }
     });
@@ -332,7 +425,7 @@ fn strip(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32) -> R
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     // The ink well stands in for the gauge here.
-                    for it in items(app).iter().filter(|i| **i != Item::Ink) {
+                    for it in items(app).iter().filter(|i| !matches!(i, Item::Ink | Item::Kind)) {
                         if *it == Item::Sep {
                             widgets::vline(ui, 24.0);
                         } else {
@@ -344,6 +437,7 @@ fn strip(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32) -> R
         });
     });
     app.toolbar.rect = Some(r.response.rect);
+    tool_flyout::show(app, ctx, true);
     r.response.rect
 }
 
@@ -369,38 +463,65 @@ fn item(app: &mut App, ui: &mut Ui, it: Item, view: Rect) {
     let tool = app.session.tool();
     match it {
         Item::Tool(t, icon, label) => {
-            if icons::button(ui, icon, BTN, tool == t, label).clicked() {
+            // Select Shape's modes have buttons of their own in the vector dock.
+            let vector = crate::tool_dock::vector(app);
+            let on = tool == t && !(vector && t == Tool::SelectShape && !tool_flyout::no_mode(app));
+            if button(ui, icon, on, label).clicked() {
                 // Again on the brush or eraser: the brushes. Other tools'
                 // options are in the options row (spec 65).
                 if tool == t && matches!(t, Tool::Brush | Tool::Eraser) {
                     dock::toggle(app, Popover::Brushes, view);
                 }
                 app.set_tool(t);
+                if vector && t == Tool::SelectShape {
+                    let v = &mut app.canvas.vector;
+                    (v.cutting, v.widthing, v.building) = (false, false, false);
+                }
             }
         }
         Item::Undo => {
-            if icons::button(ui, "undo-2", BTN, false, "Undo (Ctrl+Z)").clicked() {
+            if button(ui, "undo-2", false, "Undo (Ctrl+Z)").clicked() {
                 let _ = app.session.execute(onepaint_engine::Command::Undo);
             }
         }
         Item::Redo => {
-            if icons::button(ui, "redo-2", BTN, false, "Redo (Ctrl+Shift+Z)").clicked() {
+            if button(ui, "redo-2", false, "Redo (Ctrl+Shift+Z)").clicked() {
                 let _ = app.session.execute(onepaint_engine::Command::Redo);
             }
         }
         Item::ClearLayer => {
-            if icons::button(ui, "brush-cleaning", BTN, false, "Clear layer").clicked() {
+            if button(ui, "brush-cleaning", false, "Clear layer").clicked() {
                 let _ = app.session.execute(onepaint_engine::Command::ClearSelected);
             }
         }
         Item::Zen => {
-            if icons::button(ui, "eye-off", BTN, app.hide_ui, "Zen mode (Tab)").clicked() {
+            if button(ui, "eye-off", app.hide_ui, "Zen mode (Tab)").clicked() {
                 app.hide_ui = !app.hide_ui;
             }
         }
         Item::Ink => crate::dip_ink_ui::button(app, ui, BTN),
-        Item::Sep => {}
+        Item::Fly(f) => tool_flyout::button(app, ui, f, BTN, ICON),
+        Item::Connector => {
+            let c = Pick::Shape(onepaint_stroke::shape::ShapeKind::Connector);
+            if button(ui, "route", tool_flyout::active(app, c), CONNECTOR_LABEL).clicked() {
+                tool_flyout::choose(app, c, ui.input(|i| i.time));
+            }
+        }
+        Item::Sep | Item::Kind => {}
     }
+}
+
+fn button(ui: &mut Ui, icon: &str, on: bool, label: &str) -> egui::Response {
+    icons::sized_button(ui, icon, BTN, ICON, on, label, label)
+}
+
+/// VECTOR over the vector toolbox.
+fn kind_heading(ui: &mut Ui, width: f32) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, r) = ui.allocate_exact_size(vec2(width, KIND_H), Sense::hover());
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "VECTOR", onepaint_ui_kit::theme::semibold(9.0), t.accent);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Vector tools"));
+    r.on_hover_text("The active layer is a vector layer: these are the vector tools (Settings ▸ Tool dock follows the layer)");
 }
 
 #[cfg(test)]
@@ -425,12 +546,22 @@ mod tests {
     fn rows_wrap_by_columns_and_groups() {
         let n = button_count(ITEMS);
         assert_eq!(rows_for(ITEMS, n, false).len(), 1, "one row keeps everything");
-        assert!(rows_for(ITEMS, n, false)[0].contains(&Item::Sep));
+        assert!(rows_for(ITEMS, n, false)[0].items.contains(&Item::Sep));
         let two = rows_for(ITEMS, 2, true);
-        assert!(two.iter().all(|r| r.len() <= 2 && !r.contains(&Item::Sep)));
-        let total: usize = two.iter().map(|r| r.len()).sum();
+        assert!(two.iter().all(|r| r.items.len() <= 2 && !r.items.contains(&Item::Sep)));
+        let total: usize = two.iter().map(|r| r.items.len()).sum();
         assert_eq!(total, n, "nothing lost");
         // The vertical bar starts the selection tools on a fresh row.
-        assert!(two.iter().any(|r| r.first() == Some(&Item::Tool(Tool::SelectRect, "square-dashed", "Rectangle select (M)"))));
+        assert!(
+            two.iter().any(|r| r.first && r.items.first() == Some(&Item::Tool(Tool::SelectRect, "square-dashed", "Rectangle select (M)")))
+        );
+        // happypaint's groups, in its order.
+        let starts: Vec<Item> = two.iter().filter(|r| r.first).filter_map(|r| r.items.first().copied()).collect();
+        assert_eq!(starts.len(), 6, "{starts:?}");
+        // The vector toolbox: its heading alone on the first row, no paint-only tool.
+        let v = rows_for(VECTOR_ITEMS, 2, true);
+        assert_eq!(v[0].items, [Item::Kind]);
+        assert!(VECTOR_ITEMS.iter().all(|i| !matches!(i, Item::Tool(t, ..) if crate::tool_dock::is_paint_only(*t))));
+        assert!(rows_for(VECTOR_ITEMS, 2, false).iter().all(|r| !r.items.contains(&Item::Kind)));
     }
 }

@@ -120,6 +120,9 @@ pub struct Settings {
     pub keybindings: crate::keymap::Overrides,
     /// The size and opacity sliders beside the canvas (happypaint `sideSliders*`).
     pub side_sliders: bool,
+    /// The tool dock swaps to the vector tools on a vector layer
+    /// (happypaint v0.259.0).
+    pub dock_follows_layer: bool,
     /// Scrollbars on the canvas when the document runs past the view.
     pub scrollbars: bool,
     /// The system's title bar instead of onepaint's header (spec 65; for
@@ -177,6 +180,7 @@ impl Default for Settings {
             keybindings: Default::default(),
             timeline_metric: TimelineMetric::Frames,
             side_sliders: true,
+            dock_follows_layer: true,
             scrollbars: true,
             system_title_bar: false,
             side_sliders_mode: Default::default(),
@@ -308,6 +312,10 @@ const SOUNDS: (&str, &str) = (
     "Drawing sounds",
     "The sound of the real tool while you draw: a pencil's scratch, charcoal's rasp, a nib on paper, a felt marker, the airbrush's hiss. Louder and brighter as you draw faster or press harder. Other brushes stay silent.",
 );
+const DOCK: (&str, &str) = (
+    "Tool dock follows the layer",
+    "On a vector layer the tool dock shows the vector tools and hides the ones that only paint pixels; a paint layer brings them back. Off keeps one dock for every layer.",
+);
 const SIDE: (&str, &str) =
     ("Size & opacity sliders", "Procreate's sidebar beside the canvas: brush size, opacity, undo and redo. Drag its grip to move it.");
 const PLACEMENT: (&str, &str) = (
@@ -362,7 +370,7 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
     let docs = [AUTOSAVE, PICTURE, TABS, MAX_TABS];
     let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, SIDE, PLACEMENT, SOUNDS];
     let cursor = [CURSOR, CURSOR_COLOR, SCROLLBARS, TITLE_BAR, TIP, THICKNESS];
-    let interface = [UI_SIZE];
+    let interface = [UI_SIZE, DOCK];
     let keys = shortcut_hits(&q, &s.keybindings);
     if !any(&docs) && !any(&brush) && !any(&cursor) && !any(&interface) && !hit(STEPS) && keys == 0 {
         ui.label(RichText::new("No setting matches.").color(t.fg_muted));
@@ -475,8 +483,10 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
             }
 
             let ui = &mut cols[1];
-            if hit(UI_SIZE) {
+            if any(&interface) {
                 widgets::section_label(ui, "Interface");
+            }
+            if hit(UI_SIZE) {
                 row(ui, UI_SIZE.0, UI_SIZE.1);
                 let mut pct = s.ui_scale * 100.0;
                 if widgets::slider_row(ui, "Size", &mut pct, MIN_UI_SCALE * 100.0..=MAX_UI_SCALE * 100.0, |v| format!("{v:.0} %")).changed()
@@ -484,6 +494,13 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
                     // Whole 5 % steps, applied when the slider is let go.
                     s.ui_scale = (pct / 5.0).round() * 5.0 / 100.0;
                 }
+            }
+            if hit(DOCK) {
+                row(ui, DOCK.0, DOCK.1);
+                let label = if s.dock_follows_layer { "On" } else { "Off" };
+                widgets::toggle(ui, &mut s.dock_follows_layer, label);
+            }
+            if any(&interface) {
                 widgets::hairline(ui);
             }
             if any(&cursor) {

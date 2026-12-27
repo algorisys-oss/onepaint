@@ -21,6 +21,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let stage = egui::Rect::from_min_max(pos2(screen.left() + res.left, screen.top()), pos2(screen.right() - res.right, stage_bottom));
     crate::side_sliders::show(app, ctx, stage);
     crate::dip_ink_ui::well(app, ctx, screen, stage);
+    crate::vector_taskbar::show(app, ctx, stage);
     crate::status_bar::show(app, ctx, full);
     crate::dock::show(app, ctx, screen, stage_bottom);
     let toolbar = crate::toolbar::show(app, ctx, screen, stage_bottom, screen.left());
@@ -337,15 +338,33 @@ fn toast(app: &mut App, ctx: &egui::Context, screen: egui::Rect) {
         return;
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(200));
-    // A notice: it never takes the clicks meant for what is under it.
+    // An offer has buttons; a plain notice never takes the clicks meant for
+    // what is under it.
+    let offer = app.dock_offer.clone().filter(|o| o.msg == msg);
+    let mut accept = None;
     Area::new(Id::new("toast"))
         .order(Order::Tooltip)
-        .interactable(false)
+        .interactable(offer.is_some())
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(pos2(screen.center().x, screen.bottom() - crate::status_bar::HEIGHT - 16.0))
         .show(ctx, |ui| {
-            popover_frame(ui).show(ui, |ui| ui.label(msg));
+            popover_frame(ui).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(msg);
+                    if offer.is_some() {
+                        if widgets::secondary_button(ui, "New paint layer above", 160.0).clicked() {
+                            accept = Some(false);
+                        }
+                        if widgets::secondary_button(ui, "Convert to paint", 130.0).clicked() {
+                            accept = Some(true);
+                        }
+                    }
+                });
+            });
         });
+    if let (Some(o), Some(convert)) = (offer, accept) {
+        crate::tool_dock::accept(app, &o, convert, now);
+    }
 }
 
 /// The New drawing size presets.
