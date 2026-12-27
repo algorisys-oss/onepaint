@@ -92,3 +92,14 @@ is exceeded, use the existing CPU path with progressive compositing.
 - The GPU memory budget on integrated GPUs (shared RAM).
 - Whether to drop the CPU copy of tiles once GPU-resident (it halves RAM but
   needs readback for saving, the eyedropper and filters).
+
+## Shader compile time (2026-12-27)
+
+Drivers inline every WGSL call, so the cost of compiling the interpreter
+grows with the number of places that reach `blend_color`, which holds both
+pigment models. With dozens of them the first launch took over five minutes
+on Intel (Mesa), before the window opened. So `main` loads an op's content in
+one place and blends in one place, and the pigment variant of the pipeline is
+built when a document first needs it. `the_shader_blends_in_one_place` guards
+this. Measure with an empty driver cache (`MESA_SHADER_CACHE_DISABLE=true` or
+a fresh `XDG_CACHE_HOME`): a warm one hides it.

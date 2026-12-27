@@ -266,8 +266,13 @@ fn key(t: &Arc<Tile>) -> usize {
 pub struct GpuCompositor {
     /// Plain normal layers only (keeps registers low, so occupancy high).
     simple: wgpu::ComputePipeline,
-    /// The full interpreter, without and with the Kubelka–Munk (Pigment mode) code.
-    pipelines: [wgpu::ComputePipeline; 2],
+    /// The full interpreter, without the Kubelka–Munk (Pigment mode) code.
+    general: wgpu::ComputePipeline,
+    /// And with it. Drivers take seconds over this one the first time, so it
+    /// is built when a document first uses a Pigment mode.
+    pigment: std::sync::OnceLock<wgpu::ComputePipeline>,
+    module: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
     layout: wgpu::BindGroupLayout,
     km: wgpu::Buffer,
     /// Params, jobs and ops buffers, one set per pass of a submit: each is
@@ -341,6 +346,32 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
         size,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
+    })
+}
+
+/// One variant of the tile interpreter: `general` runs every op, else plain
+/// layers only; `pigment` includes the pigment models.
+fn interpreter(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    general: bool,
+    pigment: bool,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(match (general, pigment) {
+            (false, _) => "compose (simple)",
+            (true, false) => "compose",
+            (true, true) => "compose (pigment)",
+        }),
+        layout: Some(layout),
+        module,
+        entry_point: Some("main"),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants: &[("GENERAL", f64::from(u8::from(general))), ("PIGMENT", f64::from(u8::from(pigment)))],
+            ..Default::default()
+        },
+        cache: None,
     })
 }
 
@@ -457,25 +488,8 @@ impl GpuCompositor {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = |general: bool, pigment: bool| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(match (general, pigment) {
-                    (false, _) => "compose (simple)",
-                    (true, false) => "compose",
-                    (true, true) => "compose (pigment)",
-                }),
-                layout: Some(&pl),
-                module: &module,
-                entry_point: Some("main"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("GENERAL", f64::from(u8::from(general))), ("PIGMENT", f64::from(u8::from(pigment)))],
-                    ..Default::default()
-                },
-                cache: None,
-            })
-        };
-        let simple = pipeline(false, false);
-        let pipelines = [pipeline(true, false), pipeline(true, true)];
+        let simple = interpreter(device, &pl, &module, false, false);
+        let general = interpreter(device, &pl, &module, true, false);
         let km = crate::wet::km_uniform();
         let km = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("compose km"),
@@ -524,7 +538,10 @@ impl GpuCompositor {
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         Self {
             simple,
-            pipelines,
+            general,
+            pigment: std::sync::OnceLock::new(),
+            module,
+            pipeline_layout: pl,
             layout,
             km,
             bufs: Vec::new(),
@@ -1465,7 +1482,11 @@ impl GpuCompositor {
             pass.dispatch_workgroups(n, n, simple as u32);
         }
         if general > 0 {
-            pass.set_pipeline(&self.pipelines[usize::from(pigment)]);
+            pass.set_pipeline(if pigment {
+                self.pigment.get_or_init(|| interpreter(device, &self.pipeline_layout, &self.module, true, true))
+            } else {
+                &self.general
+            });
             pass.dispatch_workgroups(n, n, general as u32);
         }
     }

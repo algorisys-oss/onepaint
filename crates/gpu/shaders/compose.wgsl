@@ -167,23 +167,60 @@ fn straight(p: vec4<f32>) -> vec3<f32> {
     return select(vec3<f32>(0.0), p.xyz / p.w, p.w > 0.0);
 }
 
+// The driver inlines every call, and `blend_color` holds both pigment models:
+// each extra call site here multiplies the compile time (minutes on Intel
+// when there were dozens). So `blend_color` is called in this one place, and
+// `main` loads and blends each op in one place.
+//
+// `sp` over `bp`, both premultiplied; `lock` keeps the backdrop's alpha.
 // Gamma space (spec 50): every mode on the stored sRGB values; multiply,
 // screen and add are happypaint's fixed-function GL blends, clamped like an
 // 8-bit target (compose blend.rs `blend_px_in`).
-fn blend_gamma(m: u32, bp: vec4<f32>, sp: vec4<f32>) -> vec4<f32> {
-    switch m {
-        case M_NORMAL: { return sp + bp * (1.0 - sp.w); }
-        case M_ADD: { return vec4<f32>(sp.xyz + bp.xyz, sp.w + bp.w * (1.0 - sp.w)); }
-        case M_MULTIPLY: { return sp * bp + bp * (1.0 - sp.w); }
-        case M_SCREEN: { return sp + bp * (1.0 - sp); }
-        default: {
-            let cs = straight(sp);
-            let cb = straight(bp);
-            let bl = blend_color(m, cb, cs);
-            let o = sp.w * (1.0 - bp.w) * cs + sp.w * bp.w * bl + (1.0 - sp.w) * bp.w * cb;
-            return vec4<f32>(o, sp.w + bp.w * (1.0 - sp.w));
+fn blend_sp(m: u32, bp: vec4<f32>, sp: vec4<f32>, lock: bool) -> vec4<f32> {
+    let gamma = prm.gamma != 0u;
+    if (lock && m == M_NORMAL) {
+        return vec4<f32>(sp.xyz * bp.w + bp.xyz * (1.0 - sp.w), bp.w);
+    }
+    if (!lock) {
+        var o = vec4<f32>(0.0);
+        var fixed = true;
+        if (m == M_NORMAL) {
+            o = sp + bp * (1.0 - sp.w);
+        } else if (m == M_ADD) {
+            o = vec4<f32>(sp.xyz + bp.xyz, sp.w + bp.w * (1.0 - sp.w));
+        } else if (gamma && m == M_MULTIPLY) {
+            o = sp * bp + bp * (1.0 - sp.w);
+        } else if (gamma && m == M_SCREEN) {
+            o = sp + bp * (1.0 - sp);
+        } else {
+            fixed = false;
+        }
+        if (fixed) {
+            if (gamma) {
+                return clamp(o, vec4<f32>(0.0), vec4<f32>(1.0));
+            }
+            return o;
         }
     }
+    var s = sp;
+    var b = bp;
+    if (!gamma) {
+        s = prem_lin_to_srgb(sp);
+        b = prem_lin_to_srgb(bp);
+    }
+    let cs = straight(s);
+    let cb = straight(b);
+    let bl = blend_color(m, cb, cs);
+    var o: vec4<f32>;
+    if (lock) {
+        o = vec4<f32>((s.w * bl + (1.0 - s.w) * cb) * b.w, b.w);
+    } else {
+        o = vec4<f32>(s.w * (1.0 - b.w) * cs + s.w * b.w * bl + (1.0 - s.w) * b.w * cb, s.w + b.w * (1.0 - s.w));
+    }
+    if (gamma) {
+        return clamp(o, vec4<f32>(0.0), vec4<f32>(1.0));
+    }
+    return prem_srgb_to_lin(o);
 }
 
 // This invocation's pixel in level-0 document px (Dissolve's dither).
@@ -200,12 +237,15 @@ fn previewed(m: u32) -> u32 {
     return select(m, M_NORMAL, m == M_DISSOLVE && prm.level != 0u);
 }
 
-fn blend_px(mode: u32, bp: vec4<f32>, src: vec4<f32>, opacity: f32) -> vec4<f32> {
+fn blend_px(mode: u32, bp: vec4<f32>, src: vec4<f32>, opacity: f32, lock: bool) -> vec4<f32> {
     let m = previewed(mode);
     if (m == M_DISSOLVE) {
         // Wholly the source colour or wholly the backdrop (blend.rs `blend_px_at`).
         if (dissolve_hit(src.w * opacity)) {
-            let o = vec4<f32>(straight(src), 1.0);
+            var o = vec4<f32>(straight(src), 1.0);
+            if (lock) {
+                o *= bp.w;
+            }
             if (prm.gamma != 0u) {
                 return clamp(o, vec4<f32>(0.0), vec4<f32>(1.0));
             }
@@ -214,61 +254,10 @@ fn blend_px(mode: u32, bp: vec4<f32>, src: vec4<f32>, opacity: f32) -> vec4<f32>
         return bp;
     }
     let sp = src * opacity;
-    if (sp.w <= 0.0 && sp.x == 0.0 && sp.y == 0.0 && sp.z == 0.0) {
+    if (sp.w <= 0.0 && (lock || (sp.x == 0.0 && sp.y == 0.0 && sp.z == 0.0))) {
         return bp;
     }
-    if (prm.gamma != 0u) {
-        return clamp(blend_gamma(m, bp, sp), vec4<f32>(0.0), vec4<f32>(1.0));
-    }
-    if (m == M_NORMAL) {
-        return sp + bp * (1.0 - sp.w);
-    }
-    if (m == M_ADD) {
-        return vec4<f32>(sp.xyz + bp.xyz, sp.w + bp.w * (1.0 - sp.w));
-    }
-    let s = prem_lin_to_srgb(sp);
-    let b = prem_lin_to_srgb(bp);
-    let a_s = s.w;
-    let ab = b.w;
-    let cs = straight(s);
-    let cb = straight(b);
-    let bl = blend_color(m, cb, cs);
-    let ao = a_s + ab * (1.0 - a_s);
-    let o = a_s * (1.0 - ab) * cs + a_s * ab * bl + (1.0 - a_s) * ab * cb;
-    return prem_srgb_to_lin(vec4<f32>(o, ao));
-}
-
-fn blend_px_alpha_lock(mode: u32, bp: vec4<f32>, src: vec4<f32>, opacity: f32) -> vec4<f32> {
-    let m = previewed(mode);
-    if (m == M_DISSOLVE) {
-        if (dissolve_hit(src.w * opacity)) {
-            let o = vec4<f32>(straight(src) * bp.w, bp.w);
-            if (prm.gamma != 0u) {
-                return clamp(o, vec4<f32>(0.0), vec4<f32>(1.0));
-            }
-            return o;
-        }
-        return bp;
-    }
-    let sp = src * opacity;
-    if (sp.w <= 0.0) {
-        return bp;
-    }
-    if (m == M_NORMAL) {
-        return vec4<f32>(sp.xyz * bp.w + bp.xyz * (1.0 - sp.w), bp.w);
-    }
-    if (prm.gamma != 0u) {
-        let bl = blend_color(m, straight(bp), straight(sp));
-        return clamp(vec4<f32>((sp.w * bl + (1.0 - sp.w) * straight(bp)) * bp.w, bp.w), vec4<f32>(0.0), vec4<f32>(1.0));
-    }
-    let s = prem_lin_to_srgb(sp);
-    let b = prem_lin_to_srgb(bp);
-    let a_s = s.w;
-    let ab = b.w;
-    let cs = straight(s);
-    let cb = straight(b);
-    let bl = blend_color(m, cb, cs);
-    return prem_srgb_to_lin(vec4<f32>((a_s * bl + (1.0 - a_s) * cb) * ab, ab));
+    return blend_sp(m, bp, sp, lock);
 }
 
 // One Blend If slider's weight (blend.rs `blend_range_weight`).
@@ -307,23 +296,28 @@ fn blend_if_weight(at: u32, bp: vec4<f32>, src: vec4<f32>) -> f32 {
 // `blend_px` for a mode word (blend.rs `blend_px_if`): Blend If scales the
 // source's alpha after Dissolve's dither.
 fn blend_word(word: u32, bp: vec4<f32>, src: vec4<f32>, opacity: f32) -> vec4<f32> {
-    let mode = word & 0xffu;
+    var mode = word & 0xffu;
     let bif = word >> 8u;
-    if (bif == 0u) {
-        return blend_px(mode, bp, src, opacity);
-    }
-    let w = blend_if_weight(bif - 1u, bp, src);
-    if (previewed(mode) == M_DISSOLVE) {
-        if (dissolve_hit(src.w * opacity)) {
+    var s = src;
+    var k = opacity;
+    if (bif != 0u) {
+        let w = blend_if_weight(bif - 1u, bp, src);
+        if (previewed(mode) == M_DISSOLVE) {
+            if (!dissolve_hit(src.w * opacity)) {
+                return bp;
+            }
             var c = straight(src);
             if (prm.gamma != 0u) {
                 c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
             }
-            return blend_px(M_NORMAL, bp, vec4<f32>(c * w, w), 1.0);
+            mode = M_NORMAL;
+            s = vec4<f32>(c * w, w);
+            k = 1.0;
+        } else {
+            s = src * w;
         }
-        return bp;
     }
-    return blend_px(mode, bp, src * w, opacity);
+    return blend_px(mode, bp, s, k, false);
 }
 
 fn clip_over(d: vec4<f32>, src: vec4<f32>, opacity: f32) -> vec4<f32> {
@@ -331,12 +325,11 @@ fn clip_over(d: vec4<f32>, src: vec4<f32>, opacity: f32) -> vec4<f32> {
 }
 
 fn apply_stroke(dst: vec4<f32>, src: vec4<f32>, opacity: f32, code: u32) -> vec4<f32> {
-    let m = code >> 8u;
-    switch code & 0xffu {
-        case 0u: { return blend_px(m, dst, src, opacity); }
-        case 1u: { return dst * (1.0 - src.w * opacity); }
-        default: { return blend_px_alpha_lock(m, dst, src, opacity); }
+    let kind = code & 0xffu;
+    if (kind == 1u) {
+        return dst * (1.0 - src.w * opacity);
     }
+    return blend_px(code >> 8u, dst, src, opacity, kind != 0u);
 }
 
 // ── Colour adjustment layers (spec 42; crates/filters `Prepared::color_px`) ──
@@ -951,13 +944,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var i = job.op_start; i < job.op_start + job.op_count; i++) {
         let o = ops[i];
         let opacity = bitcast<f32>(o.a.z);
+        var c = vec4<f32>(0.0);
+        if (o.a.x == OP_LAYER || o.a.x == OP_PUSH_CONTENT || o.a.x == OP_CLIP || o.a.x == OP_KNOCKOUT) {
+            c = content(o, p);
+        }
+        // `c` is to be blended over `top` after the switch.
+        var over = false;
         switch o.a.x {
             case OP_LAYER: {
-                var c = content(o, p);
                 if ((o.a.w & F_INHERIT) != 0u) {
                     c *= top.w;
                 }
-                top = blend_word(o.a.y, top, c, opacity);
+                over = true;
             }
             case OP_PUSH_ZERO: {
                 stack[sp] = top;
@@ -967,10 +965,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             case OP_PUSH_CONTENT: {
                 stack[sp] = top;
                 sp += 1u;
-                top = content(o, p);
+                top = c;
             }
             case OP_CLIP: {
-                top = clip_over(top, content(o, p), opacity);
+                top = clip_over(top, c, opacity);
             }
             case OP_PUSH_COPY: {
                 stack[sp] = top;
@@ -985,7 +983,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             case OP_KNOCKOUT: {
                 // The hole shows transparency, the register below (a Pass
                 // Through backdrop) or the Background (program.rs `Reveal`).
-                let k = content(o, p).w * opacity;
+                let k = c.w * opacity;
                 var bg = vec4<f32>(0.0);
                 if (o.a.y == 1u && sp > 0u) {
                     bg = stack[sp - 1u];
@@ -998,8 +996,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 background = top;
             }
             case OP_OVER_CACHE: {
-                let c = load_cache(o.a.y, p);
-                top = c + top * (1.0 - c.w);
+                let image = load_cache(o.a.y, p);
+                top = image + top * (1.0 - image.w);
             }
             case OP_ADJUST: {
                 var v = adjust(o, top, (tile_origin + p) * i32(1u << prm.level));
@@ -1013,7 +1011,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if ((o.a.w & F_VMASK) != 0u) {
                     v *= load(o.e.x, p).x;
                 }
-                top = blend_word(o.a.y, top, v, opacity);
+                c = v;
+                over = true;
             }
             case OP_COVERAGE: {
                 // A panel frame's partial clip (spec 44), coverage in the slot's channels.
@@ -1037,9 +1036,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if ((o.a.w & F_INHERIT) != 0u) {
                     top = clip_over(top, v, opacity);
                 } else {
-                    top = blend_word(o.a.y, top, v, opacity);
+                    c = v;
+                    over = true;
                 }
             }
+        }
+        if (over) {
+            top = blend_word(o.a.y, top, c, opacity);
         }
     }
     finish(job, g, p, top);

@@ -85,12 +85,16 @@ fn max_error(doc: &Document, ov: Option<&StrokeOverlay>, gpu: &[f32]) -> (f32, (
     worst
 }
 
+/// The oracle's tiles, rounded to f16 like the display path, in `tiles()` order.
+fn oracle(doc: &Document, ov: Option<&StrokeOverlay>) -> Vec<Vec<f32>> {
+    doc.bounds().tiles().map(|(tx, ty)| Tile::from_f32(&composite_tile(doc, tx, ty, ov)).to_f32().to_vec()).collect()
+}
+
 /// Pixels where any channel differs from the oracle by more than `tol`.
-fn over_tolerance(doc: &Document, ov: Option<&StrokeOverlay>, gpu: &[f32], tol: f32) -> usize {
+fn over_tolerance(doc: &Document, oracle: &[Vec<f32>], gpu: &[f32], tol: f32) -> usize {
     let w = doc.width as i32;
     let mut over = 0;
-    for (tx, ty) in doc.bounds().tiles() {
-        let cpu = Tile::from_f32(&composite_tile(doc, tx, ty, ov)).to_f32();
+    for ((tx, ty), cpu) in doc.bounds().tiles().zip(oracle) {
         for ly in 0..TILE {
             for lx in 0..TILE {
                 let (x, y) = (tx * TILE + lx, ty * TILE + ly);
@@ -107,6 +111,11 @@ fn over_tolerance(doc: &Document, ov: Option<&StrokeOverlay>, gpu: &[f32], tol: 
     over
 }
 
+/// [`over_tolerance`] against `doc`'s own oracle.
+fn over_tolerance_of(doc: &Document, gpu: &[f32], tol: f32) -> usize {
+    over_tolerance(doc, &oracle(doc, None), gpu, tol)
+}
+
 /// Hard steps flip at isolated pixels that sit on the step: threshold and
 /// posterize adjustments, and the Hard Mix, Darker/Lighter Color and
 /// Dissolve modes (Vivid Light near 0.5 is nearly as steep), where a split's
@@ -120,7 +129,12 @@ const STEP_OVER: f64 = 1e-4;
 const SPLIT_TOL: f32 = 4e-3;
 
 fn assert_stepped(doc: &Document, ov: Option<&StrokeOverlay>, gpu: &[f32], tol: f32, what: &str) {
-    let over = over_tolerance(doc, ov, gpu, tol);
+    assert_stepped_to(doc, &oracle(doc, ov), gpu, tol, what);
+}
+
+/// [`assert_stepped`] against an oracle the test already has.
+fn assert_stepped_to(doc: &Document, oracle: &[Vec<f32>], gpu: &[f32], tol: f32, what: &str) {
+    let over = over_tolerance(doc, oracle, gpu, tol);
     let limit = (STEP_OVER * (doc.width * doc.height) as f64).ceil() as usize;
     assert!(over <= limit, "{what}: {over} px over");
 }
@@ -467,8 +481,9 @@ fn colour_adjustment_layers_match_the_cpu_oracle() {
     let view = onepaint_gpu::mip::level_view(&tex, 0);
     for seed in 0..40 {
         let doc = with_adjustments(random_doc(seed, w, h, seed % 2 == 0), seed);
+        let want = oracle(&doc, None);
         gc.run(&device, &queue, &programs(&doc, None), &view, [w, h]);
-        assert_adjusted(&doc, &read(&device, &queue, &tex), &format!("seed {seed}"));
+        assert_stepped_to(&doc, &want, &read(&device, &queue, &tex), TOL, &format!("seed {seed}"));
         // Split at an adjustment layer and at a plain one (spec 38), cold and warm.
         let ids = layer_ids(&doc);
         let hots = [ids.iter().find(|id| id.starts_with("adj")), ids.get(seed as usize % ids.len())];
@@ -476,7 +491,7 @@ fn colour_adjustment_layers_match_the_cpu_oracle() {
             let progs = split_programs(&doc, None, hot);
             for pass in ["cold", "warm"] {
                 gc.run(&device, &queue, &progs, &view, [w, h]);
-                assert_adjusted(&doc, &read(&device, &queue, &tex), &format!("seed {seed} hot {hot} ({pass})"));
+                assert_stepped_to(&doc, &want, &read(&device, &queue, &tex), TOL, &format!("seed {seed} hot {hot} ({pass})"));
             }
         }
     }
@@ -732,7 +747,7 @@ fn spatial_layers_match_the_rendered_document() {
         // Crystallize's site hash chains multiply-adds the GPU may fuse, so
         // its facet edges move by a hair: allow it ten times the share.
         let gpu = read(&device, &queue, &tex);
-        let over = over_tolerance(&rendered(&doc), None, &gpu, TOL);
+        let over = over_tolerance_of(&rendered(&doc), &gpu, TOL);
         let share = if kind.as_deref() == Some("crystallize") { 1e-3 } else { STEP_OVER };
         assert!(over as f64 <= (share * (w * h) as f64).ceil(), "seed {seed} ({kind:?}): {over} px over");
         // A second frame reuses the filtered tiles.
@@ -836,7 +851,7 @@ fn a_spatial_layer_in_a_group_matches_the_rendered_document() {
         let got = read(&device, &queue, &tex);
         if kind == "twirl" {
             // Whole-canvas taps, as in `whole_canvas_kinds_over_stripes_match_the_oracle`.
-            let over = over_tolerance(&rendered(&doc), None, &got, TOL);
+            let over = over_tolerance_of(&rendered(&doc), &got, TOL);
             assert!(over as f64 <= (1.5e-3 * (w * h) as f64).ceil(), "{mode:?} {kind}: {over} px over");
         } else {
             let (e, at) = max_error(&rendered(&doc), None, &got);
@@ -866,7 +881,7 @@ fn stacked_spatial_layers_match_the_rendered_document() {
         ran += 1;
         gc.run(&device, &queue, &progs, &view, [w, h]);
         let gpu = read(&device, &queue, &tex);
-        let over = over_tolerance(&rendered(&doc), None, &gpu, 4e-3);
+        let over = over_tolerance_of(&rendered(&doc), &gpu, 4e-3);
         assert!(over as f64 <= (1e-3 * (w * h) as f64).ceil(), "seed {seed}: {over} px over");
     }
     assert!(ran >= 6, "{ran}");
@@ -939,7 +954,7 @@ fn whole_canvas_layers_match_the_rendered_document() {
         }
         ran += 1;
         gc.run(&device, &queue, &progs, &view, [w, h]);
-        let over = over_tolerance(&rendered(&doc), None, &read(&device, &queue, &tex), TOL);
+        let over = over_tolerance_of(&rendered(&doc), &read(&device, &queue, &tex), TOL);
         assert!(over as f64 <= (1.5e-3 * (w * h) as f64).ceil(), "seed {seed}: {over} px over");
     }
     assert!(ran >= 10, "{ran}");
@@ -996,7 +1011,7 @@ fn whole_canvas_kinds_over_stripes_match_the_oracle() {
         let (progs, cpu) = onepaint_compose::program::plan_tiles_cached(&doc, &keys, None, None, None);
         assert!(cpu.is_empty(), "{kind} plans on the GPU");
         gc.run(&device, &queue, &progs, &view, [w, h]);
-        let over = over_tolerance(&rendered(&doc), None, &read(&device, &queue, &tex), TOL);
+        let over = over_tolerance_of(&rendered(&doc), &read(&device, &queue, &tex), TOL);
         assert!(over as f64 <= (1.5e-3 * (w * h) as f64).ceil(), "{kind} {params}: {over} px over");
     }
 }
@@ -1045,7 +1060,7 @@ fn heavy_whole_canvas_filters_wait_for_the_stroke_to_end() {
         assert_eq!(gc.filters - before, u64::from(!heavy), "{kind} mid-stroke");
         gc.set_interactive(false);
         let gpu = run(&mut gc, &doc);
-        let over = over_tolerance(&rendered(&doc), None, &gpu, TOL);
+        let over = over_tolerance_of(&rendered(&doc), &gpu, TOL);
         assert!(over as f64 <= (1.5e-3 * (n * n) as f64).ceil(), "{kind} after the stroke: {over} px over");
     }
 }
@@ -1111,7 +1126,7 @@ fn pegged_ghosts_match_the_tree_compositor() {
         doc.root = vec![Node::Group(g)];
         gc.run(&device, &queue, &programs(&doc, None), &view, [w, h]);
         let gpu = read(&device, &queue, &tex);
-        let over = over_tolerance(&doc, None, &gpu, TOL);
+        let over = over_tolerance_of(&doc, &gpu, TOL);
         let (e, at) = max_error(&doc, None, &gpu);
         assert!(over as f64 <= (1e-3 * (w * h) as f64).ceil(), "seed {seed}: {over} px over, worst {e} at {at:?}");
     }
@@ -1133,8 +1148,20 @@ fn layer_styles_match_the_tree_compositor() {
         let mut gc = GpuCompositor::new(&device, 64 << 20);
         gc.run(&device, &queue, &programs(doc, None), &view, [w, h]);
         let gpu = read(&device, &queue, &tex);
-        let over = over_tolerance(doc, None, &gpu, 4e-3);
+        let over = over_tolerance_of(doc, &gpu, 4e-3);
         let (e, at) = max_error(doc, None, &gpu);
         assert!(over as f64 <= (1e-3 * (w * h) as f64).ceil(), "doc {n}: {over} px over, worst {e} at {at:?}");
+    }
+}
+
+/// Drivers inline every call, so each extra call site of the pigment models
+/// multiplies the shader's compile time: with dozens, the first launch took
+/// over five minutes on Intel.
+#[test]
+fn the_shader_blends_in_one_place() {
+    let src = include_str!("../shaders/compose.wgsl");
+    let calls = |f: &str| src.lines().filter(|l| !l.trim_start().starts_with("//") && !l.starts_with("fn ") && l.contains(f)).count();
+    for f in ["blend_color(", "blend_sp(", "blend_word(", " content("] {
+        assert_eq!(calls(f), 1, "{f}");
     }
 }
