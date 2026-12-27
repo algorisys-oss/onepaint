@@ -21,13 +21,11 @@ are left out.
   `brush_library::Stage`). `ONEPAINT_VECTOR=connect` shows connectors.
 - v0.1.5 is published (2026-12-26, all three platforms, signed update feed).
 - Drawing sounds (2026-12-27; user: "ok, keep going"), the last item of the
-  delta: done, on `dev`, NOT released (asked; the user went to bed without
-  answering, so wait for "ship it"). `crates/sound` (pure synth),
+  delta: done, released in v0.1.6. `crates/sound` (pure synth),
   `apps/onepaint/src/{sound_ui,pencil_rasp}.rs`, `cpal` + `symphonia` behind
   the app's `sound` feature. Linux needs `libasound2-dev` for it (not
   installed here); `build.yml` installs it and turns the feature on for all
-  three systems. That workflow has not run with it yet: Windows was only
-  type-checked, macOS not at all. Nobody has listened to the sounds yet.
+  three systems. It built on all three for v0.1.6. Nobody has listened to the sounds yet.
 - Settings no longer stretches over the window (long shortcut names wrap).
 - Browser build (user asked if it is possible; not started, wait for the
   user). Type-checked for wasm32 in a throwaway copy, 2026-12-27: `engine`,
@@ -48,13 +46,15 @@ are left out.
   `site/`, `scripts/site.py`, `.github/workflows/pages.yml`, AGENTS.md "Ship
   it" step 4. Screenshots taken with `ONEPAINT_IMPASTO=1` and
   `ONEPAINT_PANELS=1`; both pages looked at in light, dark and phone width.
-  Pages is off on GitHub until the v0.1.6 release turns it on.
+  Pages is on; it redeploys after each release build.
 - User, 2026-12-27: "yes, port both updates and then ship it". Porting
   happypaint v0.258.5 and v0.259.0 (`docs/parity-delta-2026-12-27.md`):
   done (`tool_dock.rs`, `tool_flyout.rs`, `vector_taskbar.rs`, `toolbar.rs`,
   the Curvature pen, docs). All gates green 2026-12-27; new toolbar, flyouts
-  and vector dock looked at in both themes. Next: release v0.1.6 (sounds
-  included, still not judged by ear), Pages on, check the site.
+  and vector dock looked at in both themes. v0.1.6 is
+  published (all three platforms, sounds included but still not judged by
+  ear) and the site is live: https://algorisys-oss.github.io/onepaint/.
+  Nothing is pending.
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.
 - `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.
