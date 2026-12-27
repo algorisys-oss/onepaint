@@ -9,6 +9,10 @@
 //! save, and only then is the app swapped and restarted. If anything fails,
 //! nothing is replaced.
 //!
+//! A `.deb` or `.rpm` is installed first, since the password prompt can take
+//! a while and Linux lets a running program be replaced; the guard then only
+//! decides about the restart.
+//!
 //! Debug builds never check on their own (Help ▸ Check for updates still
 //! does). `ONEPAINT_UPDATE_FEED` points the check at another feed, for tests.
 
@@ -22,7 +26,7 @@ use onepaint_ui_kit::theme::{self, Tokens};
 use onepaint_ui_kit::widgets;
 
 use crate::App;
-use crate::update::{self, Offer};
+use crate::update::{self, Install, Offer};
 
 const FIRST_CHECK_SECS: f64 = 10.0;
 const CHECK_EVERY_SECS: f64 = 6.0 * 60.0 * 60.0;
@@ -30,8 +34,24 @@ const CHECK_EVERY_SECS: f64 = 6.0 * 60.0 * 60.0;
 const NOTE_SECS: f64 = 4.0;
 
 enum Done {
-    Checked { manual: bool, result: Result<Option<Offer>, String> },
-    Staged(Result<(PathBuf, PathBuf), String>),
+    Checked {
+        manual: bool,
+        result: Result<Option<Offer>, String>,
+    },
+    /// Downloaded; the system's password prompt is next.
+    Installing,
+    Prepared(Result<Next, String>),
+}
+
+/// What is left to do once the update is downloaded and checked.
+#[derive(Clone, Debug, PartialEq)]
+enum Next {
+    /// Put the unpacked copy in place of the app, then restart.
+    Swap { staged: PathBuf, target: PathBuf },
+    /// Run this installer, which restarts the app.
+    Setup(PathBuf),
+    /// Already installed (`.deb`, `.rpm`): restart.
+    Restart(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,11 +62,12 @@ enum Phase {
     },
     Available(Offer),
     Downloading(Offer),
-    /// Unpacked next to the app and waiting for the unsaved-changes guard.
+    /// The system's package tool is asking for a password, or working.
+    Installing(Offer),
+    /// Waiting for the unsaved-changes guard.
     Ready {
         offer: Offer,
-        staged: PathBuf,
-        target: PathBuf,
+        next: Next,
     },
     /// A message the card shows until dismissed (or for a moment).
     Note {
@@ -89,7 +110,7 @@ fn feed_url() -> Option<String> {
 
 /// Why this build cannot update itself, if it can't.
 fn unsupported() -> Option<&'static str> {
-    if update::platform().is_none() {
+    if Install::current().is_none() {
         Some("There are no update downloads for this system.")
     } else if update::public_key().is_none() {
         Some("This build has no update signing key, so it cannot update itself.")
@@ -102,7 +123,7 @@ impl Updater {
     /// Read the feed in the background. `manual`: Help ▸ Check for updates,
     /// which reports "latest" and errors too.
     pub fn check(&mut self, manual: bool) {
-        if matches!(self.phase, Phase::Checking { .. } | Phase::Downloading(_) | Phase::Ready { .. }) {
+        if matches!(self.phase, Phase::Checking { .. } | Phase::Downloading(_) | Phase::Installing(_) | Phase::Ready { .. }) {
             return;
         }
         if let Some(why) = unsupported() {
@@ -115,7 +136,7 @@ impl Updater {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let url = feed_url().unwrap_or_else(|| update::FEED_URL.to_string());
-            let platform = update::platform().unwrap_or_default();
+            let platform = Install::current().map(Install::feed_key).unwrap_or_default();
             let result = crate::net::get_text(&url)
                 .and_then(|t| update::parse_feed(&t))
                 .and_then(|f| update::offer(&f, env!("CARGO_PKG_VERSION"), platform));
@@ -124,8 +145,7 @@ impl Updater {
     }
 
     fn install(&mut self, offer: Offer) {
-        let Some(key) = update::public_key() else { return };
-        let platform = update::platform().unwrap_or_default();
+        let (Some(key), Some(install)) = (update::public_key(), Install::current()) else { return };
         self.downloaded.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
         self.phase = Phase::Downloading(offer.clone());
@@ -138,18 +158,31 @@ impl Updater {
                     total.store(t.unwrap_or(0), Ordering::Relaxed);
                 })?;
                 update::verify(&bytes, &offer.asset.signature, key)?;
-                let staged = update::stage(&bytes, platform, &target)?;
-                Ok((staged, target))
+                if install.is_system_package() {
+                    let package = update::save_installer(&bytes, install)?;
+                    let _ = tx.send(Done::Installing);
+                    update::install_package(&package, install)?;
+                    Ok(Next::Restart(target))
+                } else if install == Install::WindowsSetup {
+                    update::save_installer(&bytes, install).map(Next::Setup)
+                } else {
+                    update::stage(&bytes, install, &target).map(|staged| Next::Swap { staged, target })
+                }
             })();
-            let _ = tx.send(Done::Staged(result));
+            let _ = tx.send(Done::Prepared(result));
         });
     }
 
-    /// Swap in the staged version and start it. Called by `App::perform`
+    /// Finish the update and start the new version. Called by `App::perform`
     /// once unsaved work is dealt with; `true` when the app should close.
     pub fn apply(&mut self) -> bool {
-        let Phase::Ready { staged, target, .. } = &self.phase else { return false };
-        match update::swap(staged, target).and_then(|t| update::relaunch(&t)) {
+        let Phase::Ready { next, .. } = &self.phase else { return false };
+        let done = match next {
+            Next::Swap { staged, target } => update::swap(staged, target).and_then(|t| update::relaunch(&t)),
+            Next::Setup(installer) => update::run_setup(installer),
+            Next::Restart(target) => update::relaunch(target),
+        };
+        match done {
             Ok(()) => true,
             Err(e) => {
                 self.phase = Phase::Note { text: e, until: None, error: true };
@@ -165,10 +198,18 @@ impl Updater {
         self.phase = Phase::Available(Offer { version: "9.9.9".into(), notes, asset });
     }
 
-    /// Cancelled at the unsaved-changes prompt: offer the install again.
+    /// Cancelled at the unsaved-changes prompt: offer the install again, or
+    /// say that it is done and waits for a restart.
     pub fn back_to_offer(&mut self) {
-        if let Phase::Ready { offer, .. } = &self.phase {
-            self.phase = Phase::Available(offer.clone());
+        if let Phase::Ready { offer, next } = &self.phase {
+            self.phase = match next {
+                Next::Restart(_) => Phase::Note {
+                    text: format!("onepaint {} is installed. It opens the next time you start onepaint.", offer.version),
+                    until: None,
+                    error: false,
+                },
+                _ => Phase::Available(offer.clone()),
+            };
         }
     }
 }
@@ -192,23 +233,32 @@ fn after_check(manual: bool, result: Result<Option<Offer>, String>, dismissed: O
 pub fn tick(app: &mut App, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     let u = &mut app.updater;
-    if now >= u.next_check {
-        u.next_check = now + CHECK_EVERY_SECS;
-        if !cfg!(debug_assertions) || feed_url().is_some() {
+    if !cfg!(debug_assertions) || feed_url().is_some() {
+        if now >= u.next_check {
+            u.next_check = now + CHECK_EVERY_SECS;
             u.check(false);
         }
+        // An idle app draws no frames, so ask for one when a check is due.
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(u.next_check - now));
     }
     let mut ready = false;
     while let Ok(done) = u.rx.try_recv() {
         match done {
             Done::Checked { manual, result } => u.phase = after_check(manual, result, u.dismissed.as_deref(), now),
-            Done::Staged(Ok((staged, target))) => {
+            Done::Installing => {
                 if let Phase::Downloading(offer) = &u.phase {
-                    u.phase = Phase::Ready { offer: offer.clone(), staged, target };
+                    u.phase = Phase::Installing(offer.clone());
+                }
+            }
+            Done::Prepared(Ok(next)) => {
+                if let Phase::Downloading(offer) | Phase::Installing(offer) = &u.phase {
+                    u.phase = Phase::Ready { offer: offer.clone(), next };
                     ready = true;
                 }
             }
-            Done::Staged(Err(e)) => u.phase = Phase::Note { text: format!("The update was not installed: {e}"), until: None, error: true },
+            Done::Prepared(Err(e)) => {
+                u.phase = Phase::Note { text: format!("The update was not installed: {e}"), until: None, error: true }
+            }
         }
     }
     if let Phase::Note { until: Some(t), .. } = u.phase
@@ -216,7 +266,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
     {
         u.phase = Phase::Idle;
     }
-    if matches!(u.phase, Phase::Checking { manual: true } | Phase::Downloading(_)) {
+    if matches!(u.phase, Phase::Checking { .. } | Phase::Downloading(_) | Phase::Installing(_)) {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     if ready {
@@ -283,6 +333,11 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
                         widgets::progress_bar(ui, fraction, 300.0);
                         ui.label(RichText::new(format!("{:.1} MB", d as f64 / 1e6)).color(t.fg_faint));
                     }
+                    Phase::Installing(o) => {
+                        ui.label(RichText::new(format!("Installing onepaint {}…", o.version)).color(t.fg));
+                        widgets::progress_bar(ui, None, 300.0);
+                        ui.label(RichText::new("Your system may ask for your password.").color(t.fg_faint));
+                    }
                     Phase::Note { text, error, .. } => {
                         ui.add(egui::Label::new(RichText::new(text).color(if *error { t.danger } else { t.fg })).wrap());
                         ui.add_space(6.0);
@@ -336,9 +391,19 @@ mod tests {
 
     #[test]
     fn cancelling_the_save_prompt_offers_the_install_again() {
-        let mut u = Updater { phase: Phase::Ready { offer: offer(), staged: "s".into(), target: "t".into() }, ..Default::default() };
+        let mut u = Updater {
+            phase: Phase::Ready { offer: offer(), next: Next::Swap { staged: "s".into(), target: "t".into() } },
+            ..Default::default()
+        };
         u.back_to_offer();
         assert_eq!(u.phase, Phase::Available(offer()));
+    }
+
+    #[test]
+    fn cancelling_the_restart_of_an_installed_package_does_not_offer_it_again() {
+        let mut u = Updater { phase: Phase::Ready { offer: offer(), next: Next::Restart("t".into()) }, ..Default::default() };
+        u.back_to_offer();
+        assert!(matches!(&u.phase, Phase::Note { text, error: false, .. } if text.contains("is installed")), "{:?}", u.phase);
     }
 
     #[test]

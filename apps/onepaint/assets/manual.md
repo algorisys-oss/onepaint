@@ -173,6 +173,11 @@ Turn on animation with **View ▸ Panels ▸ Animation** (`Shift+A`). The timeli
 
 The light and dark themes switch from **View ▸ Workspace**.
 
+## Updates
+When a newer onepaint is out, a card offers **Install and restart** or **Later**. onepaint looks shortly after it starts and every six hours, and nothing is installed until you choose it. **Help ▸ Check for updates** looks at once.
+
+You are asked about unsaved drawings before onepaint restarts. If you installed the `.deb` or `.rpm` package on Linux, your system asks for your password first.
+
 ## Shortcuts and gestures
 **Help ▸ Shortcuts & gestures** (`?`) lists every shortcut, including any you have changed. On a touch screen:
 

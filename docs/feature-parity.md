@@ -292,6 +292,10 @@ Source: `components/toolbar/toolbar.tsx`, `components/dock/`, `state/dock-store.
 - [x] Self-update: feed check after start and every 6 h, Install and restart
   / Later card, signed downloads, Help ▸ Check for updates (happypaint
   v0.214.0; divergences 66, 67)
+- [x] Packages: AppImage, `.deb`, `.rpm`, Windows installer, `.dmg`, with an
+  icon, a menu entry and `.happypaint` files opening in onepaint; each copy
+  updates with its own kind (no `.msi`; double-clicking a drawing on macOS
+  starts the app without opening it yet)
 
 ## Settings
 - [x] Settings dialog, persisted as `settings.json` in the config dir (spec 34):

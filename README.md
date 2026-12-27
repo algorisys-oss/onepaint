@@ -114,9 +114,13 @@ published, [build from source](#build-from-source).
 
 | System | File | Run it |
 |---|---|---|
-| Linux x86_64 (glibc 2.35+: Ubuntu 22.04, Fedora 36, Debian 12 or newer) | `onepaint-<version>-linux-x86_64.tar.gz` | `tar -xzf` it, then run `./onepaint` |
-| Windows 10/11 x86_64 | `onepaint-<version>-windows-x86_64.zip` | Unzip and run `onepaint.exe`. It isn't code-signed, so SmartScreen may warn: More info ▸ Run anyway. |
-| macOS 11+ (Apple silicon and Intel) | `onepaint-<version>-macos-universal.zip` | Unzip, move `onepaint.app` to Applications. It isn't notarised: the first time, right-click it ▸ Open (or run `xattr -dr com.apple.quarantine /Applications/onepaint.app`). |
+| Linux x86_64 (glibc 2.35+: Ubuntu 22.04, Fedora 36, Debian 12 or newer) | `onepaint-<version>-linux-x86_64.AppImage` | One file: `chmod +x` it and run it |
+| Ubuntu, Debian and relatives | `onepaint-<version>-linux-x86_64.deb` | `sudo apt install ./onepaint-….deb` |
+| Fedora, openSUSE and relatives | `onepaint-<version>-linux-x86_64.rpm` | `sudo dnf install ./onepaint-….rpm`; on openSUSE, `sudo zypper install --allow-unsigned-rpm ./onepaint-….rpm` |
+| Linux, no installer | `onepaint-<version>-linux-x86_64.tar.gz` | `tar -xzf` it, then run `./onepaint` |
+| Windows 10/11 x86_64 | `onepaint-<version>-windows-x86_64-setup.exe` | Run it: installs for you only, no administrator needed. It isn't code-signed, so SmartScreen may warn: More info ▸ Run anyway. |
+| Windows, no installer | `onepaint-<version>-windows-x86_64.zip` | Unzip and run `onepaint.exe` |
+| macOS 11+ (Apple silicon and Intel) | `onepaint-<version>-macos-universal.dmg` (or `.zip`) | Open it and drag `onepaint.app` to Applications. It isn't notarised: the first time, right-click it ▸ Open (or run `xattr -dr com.apple.quarantine /Applications/onepaint.app`). |
 
 You need a GPU that wgpu supports: Vulkan, Metal, DX12 or OpenGL. On Linux
 it runs under Wayland or X11.
@@ -227,7 +231,11 @@ scripts/release.sh 0.2.0 --watch     # bump to 0.2.0, release, follow the build
 It asks before pushing anything. The workflow can also be run by hand from
 the Actions tab, which builds without publishing.
 
-Installed apps update themselves from the latest release's `latest.json`.
+Installed apps update themselves from the latest release's `latest.json`,
+each with the kind of package it was installed from (`Install` in
+`apps/onepaint/src/update.rs`). The packages are made by
+`packaging/linux/package.sh`, `packaging/windows/onepaint.nsi` and the macOS
+job, and the build installs, runs and removes each one before publishing.
 The release job signs each download with minisign and writes that feed when
 the `ONEPAINT_UPDATE_KEY` secret is set. The key exists (public half in
 `packaging/update-key.pub`); `scripts/update-key.sh` made it and refuses to

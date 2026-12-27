@@ -4,7 +4,7 @@
     scripts/update_feed.py DIST VERSION REPO
 
 DIST holds the release files and their .minisig signatures (made by the
-release job). Each platform's archive must be there and signed, or this
+release job). Every download must be there and signed, or this
 fails: a feed that offers an unsigned download would be refused by every
 app anyway. The app reads the feed at
 https://github.com/REPO/releases/latest/download/latest.json
@@ -15,11 +15,17 @@ import json
 import pathlib
 import sys
 
-# Feed key -> how the build job names that platform's archive.
+# Feed key -> how the build job names that download. Each copy asks for the
+# kind it was installed from (`Install` in update.rs). The first three are what
+# versions up to 0.1.6 ask for: keep them, or those copies stop updating.
 PLATFORMS = {
     "linux-x86_64": "-linux-x86_64.tar.gz",
     "windows-x86_64": "-windows-x86_64.zip",
     "macos-universal": "-macos-universal.zip",
+    "linux-x86_64-appimage": "-linux-x86_64.AppImage",
+    "linux-x86_64-deb": "-linux-x86_64.deb",
+    "linux-x86_64-rpm": "-linux-x86_64.rpm",
+    "windows-x86_64-setup": "-windows-x86_64-setup.exe",
 }
 
 

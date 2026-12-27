@@ -213,8 +213,9 @@ pipeline without asking again:
 5. Report the release and website URLs, or the failing job and its log, then
    switch back to `dev`.
 
-This pushes a tag and publishes a GitHub Release (Linux x86_64, Windows
-x86_64, universal macOS). The phrase means release; it is not the `/ship`
+This pushes a tag and publishes a GitHub Release: Linux x86_64 (AppImage,
+`.deb`, `.rpm`, `.tar.gz`), Windows x86_64 (installer, `.zip`) and universal
+macOS (`.dmg`, `.zip`). The phrase means release; it is not the `/ship`
 PR skill.
 
 Write commit messages, PR descriptions and code comments as the human

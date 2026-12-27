@@ -52,21 +52,23 @@
     <ul class="systems">
       <li>
         <div><h3>Windows 10 and 11 (64-bit)</h3>
-        <p>Unzip it and run <code>onepaint.exe</code>.</p>
-        <p class="muted">The app isn’t code-signed, so Windows may show a warning. Choose <b>More info</b>, then <b>Run anyway</b>.</p></div>
-        <a class="button" href="{{download}}-windows-x86_64.zip">Download for Windows</a>
+        <p>Run the installer. It needs no administrator password.</p>
+        <p class="muted">The app isn’t code-signed, so Windows may show a warning. Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+        <p>Without installing: <a href="{{download}}-windows-x86_64.zip">zip</a></p></div>
+        <a class="button" href="{{download}}-windows-x86_64-setup.exe">Download for Windows</a>
       </li>
       <li>
         <div><h3>macOS 11 or newer (Apple silicon and Intel)</h3>
-        <p>Unzip it and move <code>onepaint.app</code> to Applications.</p>
+        <p>Open the disk image and drag onepaint to Applications.</p>
         <p class="muted">The app isn’t notarised by Apple. The first time, right-click it and choose <b>Open</b>. If macOS still refuses, run <code>xattr -dr com.apple.quarantine /Applications/onepaint.app</code> in Terminal.</p></div>
-        <a class="button" href="{{download}}-macos-universal.zip">Download for macOS</a>
+        <a class="button" href="{{download}}-macos-universal.dmg">Download for macOS</a>
       </li>
       <li>
         <div><h3>Linux (64-bit)</h3>
-        <p>Unpack it with <code>tar -xzf</code> and run <code>./onepaint</code>. Works with Wayland and X11.</p>
-        <p class="muted">Needs glibc 2.35 or newer: Ubuntu 22.04, Fedora 36, Debian 12 or later.</p></div>
-        <a class="button" href="{{download}}-linux-x86_64.tar.gz">Download for Linux</a>
+        <p>The AppImage is a single file: allow it to run with <code>chmod +x</code>, then open it. Works with Wayland and X11.</p>
+        <p class="muted">Needs glibc 2.35 or newer: Ubuntu 22.04, Fedora 36, Debian 12 or later.</p>
+        <p>As a package: <a href="{{download}}-linux-x86_64.deb">deb</a> for Ubuntu and Debian, <a href="{{download}}-linux-x86_64.rpm">rpm</a> for Fedora and openSUSE, or <a href="{{download}}-linux-x86_64.tar.gz">tar.gz</a></p></div>
+        <a class="button" href="{{download}}-linux-x86_64.AppImage">Download for Linux</a>
       </li>
     </ul>
     <h3>What needs a licence</h3>

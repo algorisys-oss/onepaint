@@ -41,12 +41,46 @@ jobs:
           cp README.md "dist/$name/"
           cp LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-          echo "ASSET=dist/$name.tar.gz" >> "$GITHUB_ENV"
+          sudo apt-get install -y -q dpkg-dev rpm squashfs-tools desktop-file-utils
+          desktop-file-validate packaging/linux/onepaint.desktop
+          packaging/linux/package.sh target/release/onepaint "$version" dist
+          # The AppImage, without the FUSE mount this machine may not allow.
+          [ "$(APPIMAGE_EXTRACT_AND_RUN=1 "dist/$name.AppImage" --version)" = "onepaint $version" ]
       - uses: actions/upload-artifact@v6
         with:
           name: onepaint-linux-x86_64
-          path: ${{ env.ASSET }}
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
           if-no-files-found: error
+
+  linux-packages:
+    # Each package installs, runs and goes away on the systems it is for.
+    name: ${{ matrix.image }}
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", kind: deb }
+          - { image: "ubuntu:24.04", kind: deb }
+          - { image: "debian:12", kind: deb }
+          - { image: "fedora:latest", kind: rpm }
+          - { image: "opensuse/tumbleweed", kind: rpm }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: onepaint-linux-x86_64
+          path: dist
+      - name: Install, run and remove
+        run: |
+          pkg=$(basename dist/*.${{ matrix.kind }})
+          version=${pkg#onepaint-}; version=${version%-linux-x86_64.*}
+          docker run --rm -v "$PWD:/work:ro" ${{ matrix.image }} sh /work/packaging/linux/smoke.sh "/work/dist/$pkg" "$version"
 
   windows:
     runs-on: windows-latest
@@ -72,11 +106,26 @@ jobs:
           Copy-Item README.md "dist/$name/"
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
-          "ASSET=dist/$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Installer
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress | Out-Null
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          # Windows wants four plain numbers; a pre-release tag is left out.
+          $four = ($env:VERSION -replace '-.*', '') + ".0"
+          & $makensis /V2 /WX "/DVERSION=$env:VERSION" "/DVERSION4=$four" "/DSOURCE=$PWD\dist\$env:NAME" "/DOUT=$PWD\dist\$env:NAME-setup.exe" packaging/windows/onepaint.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, update and uninstall
+        shell: pwsh
+        run: packaging/windows/smoke.ps1 -Setup "$PWD\dist\$env:NAME-setup.exe" -Version $env:VERSION
       - uses: actions/upload-artifact@v6
         with:
           name: onepaint-windows-x86_64
-          path: ${{ env.ASSET }}
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
           if-no-files-found: error
 
   macos:
@@ -101,7 +150,7 @@ jobs:
           name="onepaint-${version}-macos-universal"
           app="dist/onepaint.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+          cp LICENSE THIRD_PARTY_NOTICES.md packaging/icons/onepaint.icns "$app/Contents/Resources/"
           lipo -create -output "$app/Contents/MacOS/onepaint" \
             target/aarch64-apple-darwin/release/onepaint \
             target/x86_64-apple-darwin/release/onepaint
@@ -110,16 +159,37 @@ jobs:
           # first launch needs right-click > Open (or xattr -dr com.apple.quarantine).
           codesign --force --deep --sign - "$app"
           ditto -c -k --keepParent "$app" "dist/$name.zip"
-          echo "ASSET=dist/$name.zip" >> "$GITHUB_ENV"
+          # The disk image: the app beside a link to Applications to drag it to.
+          mkdir dist/dmg
+          ditto "$app" dist/dmg/onepaint.app
+          ln -s /Applications dist/dmg/Applications
+          # hdiutil sometimes finds its own volume busy; try again.
+          for try in 1 2 3; do
+            hdiutil create -volname onepaint -srcfolder dist/dmg -fs HFS+ -format UDZO -ov "dist/$name.dmg" && break
+            [ "$try" = 3 ] && exit 1
+            sleep 5
+          done
+          # What a user does: open it, copy the app out, start it.
+          mount=$(mktemp -d)
+          hdiutil attach "dist/$name.dmg" -nobrowse -readonly -mountpoint "$mount"
+          [ -L "$mount/Applications" ]
+          ditto "$mount/onepaint.app" dist/copied.app
+          hdiutil detach "$mount" -force
+          codesign --verify --deep --strict dist/copied.app
+          plutil -lint dist/copied.app/Contents/Info.plist
+          [ -f dist/copied.app/Contents/Resources/onepaint.icns ]
+          [ "$(dist/copied.app/Contents/MacOS/onepaint --version)" = "onepaint $version" ]
       - uses: actions/upload-artifact@v6
         with:
           name: onepaint-macos-universal
-          path: ${{ env.ASSET }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, linux-packages, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

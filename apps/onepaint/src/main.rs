@@ -110,13 +110,19 @@ fn main() -> eframe::Result {
     diagnostics::install_panic_hook();
     // What the last self-update left behind (the replaced copy, staging).
     update::clean_up();
-    let open = std::env::args().nth(1).map(PathBuf::from);
+    let open = std::env::args().nth(1);
+    if open.as_deref() == Some("--version") {
+        println!("onepaint {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let open = open.map(PathBuf::from);
     // The header is the title bar (spec 65), except on macOS or by choice.
     let custom_title = !cfg!(target_os = "macos") && !settings::Settings::load(settings::default_path()).system_title_bar;
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_title("onepaint")
+            .with_icon(window_icon())
             .with_decorations(!custom_title)
             .with_inner_size([1440.0, 920.0])
             .with_min_inner_size([720.0, 480.0]),
@@ -132,6 +138,14 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// The icon in the task bar and window list. macOS takes it from the bundle.
+fn window_icon() -> egui::IconData {
+    if cfg!(target_os = "macos") {
+        return egui::IconData::default();
+    }
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/icons/onepaint-256.png")).unwrap_or_default()
 }
 
 /// egui's device asks for 8192 px textures; ask for what the adapter allows,

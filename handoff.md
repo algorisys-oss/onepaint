@@ -54,7 +54,19 @@ are left out.
   and vector dock looked at in both themes. v0.1.6 is
   published (all three platforms, sounds included but still not judged by
   ear) and the site is live: https://algorisys-oss.github.io/onepaint/.
-  Nothing is pending.
+- User, 2026-12-27: "Lets fix that gap" (happypaint has an AppImage and
+  installers): in progress on `dev`, then ship as v0.1.7. Plan: AppImage,
+  `.deb`, `.rpm`; NSIS `.exe` (per user, no `.msi`); universal `.dmg`; app
+  icons, menu entry, `.happypaint` association. `update.rs` finds how the
+  copy was installed (`Install`) and asks the feed for that package. The three
+  old feed keys and archives must stay, or v0.1.1-v0.1.6 stop updating.
+  Written, app tests green. Real updates of the `.deb` and the AppImage were
+  run in a container (stand-in `pkexec`, throwaway key), and a dismissed
+  password prompt. Next: the trial build on `dev` (`gh workflow run build.yml
+  --ref dev`), then ship as v0.1.7.
+  Files: `packaging/{linux,windows,macos,icons}`, `scripts/icons.py`,
+  `build.yml`, `scripts/update_feed.py`, site, README, manual. Test with a
+  `workflow_dispatch` run on `dev` before tagging.
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.
 - `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.

@@ -7,11 +7,15 @@
 //! `release` job in `.github/workflows/build.yml`:
 //!
 //! ```json
-//! { "version": "0.2.0", "notes": "…", "pub_date": "…",
-//!   "platforms": { "linux-x86_64":   { "url": "…tar.gz", "signature": "<.minisig text>" },
-//!                  "windows-x86_64": { "url": "…zip",    "signature": "…" },
-//!                  "macos-universal": { "url": "…zip",   "signature": "…" } } }
+//! { "version": "0.2.0", "notes": "…",
+//!   "platforms": { "linux-x86_64": { "url": "…tar.gz", "signature": "<.minisig text>" },
+//!                  "linux-x86_64-deb": { "url": "…deb", "signature": "…" }, … } }
 //! ```
+//!
+//! Each copy updates with the package it was installed from ([`Install`]):
+//! archives, the AppImage and the Mac app are swapped in place; `.deb` and
+//! `.rpm` go through the system's package tool behind a password prompt; the
+//! Windows installer runs once the app has closed, and reopens it.
 //!
 //! Every download is checked against the minisign public key built into the
 //! app (`packaging/update-key.pub`) before anything is unpacked.
@@ -56,17 +60,93 @@ pub struct Offer {
     pub asset: Asset,
 }
 
-/// This build's key in the feed, or `None` where releases ship nothing.
-pub fn platform() -> Option<&'static str> {
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some("linux-x86_64")
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        Some("windows-x86_64")
-    } else if cfg!(target_os = "macos") {
-        Some("macos-universal")
-    } else {
-        None
+/// How this copy was installed, which decides what it downloads and how that
+/// replaces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Install {
+    /// The binary from the `.tar.gz`, wherever the user put it.
+    LinuxArchive,
+    AppImage,
+    Deb,
+    Rpm,
+    /// The exe from the `.zip`.
+    WindowsArchive,
+    /// The Windows installer (`packaging/windows/onepaint.nsi`).
+    WindowsSetup,
+    /// `onepaint.app`, from the `.dmg` or the `.zip`.
+    MacApp,
+}
+
+/// Where the `.deb` and `.rpm` put the app, and the file that says which of
+/// the two it was (`packaging/linux/package.sh`).
+const PACKAGED_EXE: &str = "/usr/bin/onepaint";
+const PACKAGE_MARKER: &str = "/usr/share/onepaint/package";
+/// The Windows installer leaves this next to the app.
+const UNINSTALLER: &str = "uninstall.exe";
+
+impl Install {
+    /// How the running copy was installed, or `None` where releases ship
+    /// nothing.
+    pub fn current() -> Option<Self> {
+        let exe = running_exe().ok()?;
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            let marker = std::fs::read_to_string(PACKAGE_MARKER).ok();
+            Some(Self::on_linux(&exe, app_image().as_deref(), marker.as_deref()))
+        } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            Some(if exe.with_file_name(UNINSTALLER).is_file() { Self::WindowsSetup } else { Self::WindowsArchive })
+        } else if cfg!(target_os = "macos") {
+            Some(Self::MacApp)
+        } else {
+            None
+        }
     }
+
+    fn on_linux(exe: &Path, app_image: Option<&Path>, marker: Option<&str>) -> Self {
+        if app_image.is_some() {
+            return Self::AppImage;
+        }
+        // Only the packaged binary: an unpacked archive elsewhere is its own copy.
+        match marker.map(str::trim) {
+            Some("deb") if exe == Path::new(PACKAGED_EXE) => Self::Deb,
+            Some("rpm") if exe == Path::new(PACKAGED_EXE) => Self::Rpm,
+            _ => Self::LinuxArchive,
+        }
+    }
+
+    /// This kind's key in the feed. The three archive keys are what versions
+    /// up to 0.1.6 ask for: they must stay.
+    pub fn feed_key(self) -> &'static str {
+        match self {
+            Self::LinuxArchive => "linux-x86_64",
+            Self::AppImage => "linux-x86_64-appimage",
+            Self::Deb => "linux-x86_64-deb",
+            Self::Rpm => "linux-x86_64-rpm",
+            Self::WindowsArchive => "windows-x86_64",
+            Self::WindowsSetup => "windows-x86_64-setup",
+            Self::MacApp => "macos-universal",
+        }
+    }
+
+    /// Installed by the system's package tool, as root.
+    pub fn is_system_package(self) -> bool {
+        matches!(self, Self::Deb | Self::Rpm)
+    }
+}
+
+fn running_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| format!("cannot find the running app ({e})"))
+}
+
+/// The AppImage file this process runs from. A program started *from* another
+/// AppImage inherits that one's variables, so our binary must be inside it.
+fn app_image() -> Option<PathBuf> {
+    let exe = running_exe().ok()?;
+    app_image_of(&exe, std::env::var_os("APPIMAGE").map(PathBuf::from), std::env::var_os("APPDIR").map(PathBuf::from))
+}
+
+fn app_image_of(exe: &Path, file: Option<PathBuf>, mounted: Option<PathBuf>) -> Option<PathBuf> {
+    let (file, mounted) = (file?, mounted?);
+    (file.is_absolute() && mounted.is_absolute() && exe.starts_with(&mounted)).then_some(file)
 }
 
 /// The built-in key, when this build has one.
@@ -82,7 +162,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, String> {
     serde_json::from_str(text).map_err(|e| format!("the update feed is not readable ({e})"))
 }
 
-/// What the feed offers `platform` over `current`: only a strictly newer
+/// What the feed offers `platform` (an [`Install::feed_key`]) over `current`: only a strictly newer
 /// version with an entry for this platform.
 pub fn offer(feed: &Feed, current: &str, platform: &str) -> Result<Option<Offer>, String> {
     let theirs = semver::Version::parse(feed.version.trim_start_matches('v'))
@@ -102,13 +182,27 @@ pub fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<(), String> {
     key.verify(bytes, &sig, false).map_err(|_| "the download does not match its signature, so it was not installed".to_string())
 }
 
-/// What gets replaced: the running executable, or on macOS its `.app`.
+/// What gets replaced, and started afterwards: the running executable, the
+/// AppImage it runs from, or on macOS its `.app`.
 pub fn install_target() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| format!("cannot find the running app ({e})"))?;
+    let exe = running_exe()?;
     if cfg!(target_os = "macos") {
-        return bundle_of(&exe).ok_or_else(|| "onepaint is not running from an app bundle, so it cannot update itself".to_string());
+        let bundle = bundle_of(&exe).ok_or("onepaint is not running from an app bundle, so it cannot update itself")?;
+        if runs_in_place_only(&bundle) {
+            return Err(
+                "onepaint is running from the disk image or the Downloads folder. Move it to Applications, open it there and try again."
+                    .into(),
+            );
+        }
+        return Ok(bundle);
     }
-    Ok(exe)
+    Ok(app_image().unwrap_or(exe))
+}
+
+/// A bundle on a mounted disk image, or one macOS runs from a read-only copy
+/// because it was never moved out of where it was downloaded.
+fn runs_in_place_only(bundle: &Path) -> bool {
+    bundle.starts_with("/Volumes") || bundle.components().any(|c| c.as_os_str() == "AppTranslocation")
 }
 
 /// `…/onepaint.app` for `…/onepaint.app/Contents/MacOS/onepaint`.
@@ -117,22 +211,89 @@ fn bundle_of(exe: &Path) -> Option<PathBuf> {
     (bundle.extension().is_some_and(|e| e == "app") && exe.parent()?.ends_with("Contents/MacOS")).then(|| bundle.to_path_buf())
 }
 
-/// Unpack a verified archive next to `target` and return the staged copy:
-/// the executable (Linux: from the `.tar.gz`; Windows: from the `.zip`), or
-/// the whole `.app` (macOS, `.zip`).
-pub fn stage(archive: &[u8], platform: &str, target: &Path) -> Result<PathBuf, String> {
+/// Unpack a verified download next to `target` and return the staged copy:
+/// the executable (from the `.tar.gz` or `.zip`), the AppImage as it is, or
+/// the whole `.app`.
+pub fn stage(download: &[u8], install: Install, target: &Path) -> Result<PathBuf, String> {
     let dir = target.parent().ok_or("the app has no folder")?.join(STAGING);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| not_writable(&dir, &e))?;
     let name = target.file_name().ok_or("the app has no file name")?;
     let out = dir.join(name);
-    match platform {
-        "linux-x86_64" => extract_tar_file(archive, "onepaint", &out)?,
-        "windows-x86_64" => extract_zip_file(archive, "onepaint.exe", &out)?,
-        "macos-universal" => extract_zip_tree(archive, "onepaint.app", &out)?,
-        _ => return Err(format!("no updates for {platform}")),
+    match install {
+        Install::LinuxArchive => extract_tar_file(download, "onepaint", &out)?,
+        Install::AppImage => write_executable(&out, download)?,
+        Install::WindowsArchive => extract_zip_file(download, "onepaint.exe", &out)?,
+        Install::MacApp => extract_zip_tree(download, "onepaint.app", &out)?,
+        Install::Deb | Install::Rpm | Install::WindowsSetup => return Err("this copy is updated by its installer".into()),
     }
     Ok(out)
+}
+
+/// Where installers wait to be run: a folder of the user's own, not the
+/// shared temp folder, where others could touch the file first.
+fn installer_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("art", "onepaint", "onepaint").map(|d| d.cache_dir().join("update"))
+}
+
+/// Keep a verified `.deb`, `.rpm` or Windows installer to run it.
+pub fn save_installer(download: &[u8], install: Install) -> Result<PathBuf, String> {
+    let name = match install {
+        Install::Deb => "onepaint.deb",
+        Install::Rpm => "onepaint.rpm",
+        Install::WindowsSetup => "onepaint-setup.exe",
+        _ => return Err("this copy has no installer".into()),
+    };
+    let dir = installer_dir().ok_or("there is no folder to download to")?;
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| not_writable(&dir, &e))?;
+    let path = dir.join(name);
+    std::fs::write(&path, download).map_err(|e| not_writable(&dir, &e))?;
+    Ok(path)
+}
+
+/// The command that installs a saved `.deb` or `.rpm`: the system's own tool
+/// behind polkit's password prompt.
+fn package_command(package: &Path, install: Install) -> std::process::Command {
+    let mut cmd = std::process::Command::new("pkexec");
+    match install {
+        // The download is already checked against our own key; the package
+        // itself carries no rpm signature, which rpm 6 would refuse.
+        Install::Rpm => cmd.args(["rpm", "-U", "--nosignature"]),
+        _ => cmd.args(["dpkg", "-i"]),
+    };
+    cmd.arg(package);
+    cmd
+}
+
+/// Install a saved `.deb` or `.rpm`. Blocks while the password prompt is open.
+pub fn install_package(package: &Path, install: Install) -> Result<(), String> {
+    let out = package_command(package, install).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "this system has no pkexec to ask for your password with".to_string(),
+        _ => e.to_string(),
+    })?;
+    let _ = std::fs::remove_file(package);
+    package_result(out.status.code(), &String::from_utf8_lossy(&out.stderr))
+}
+
+/// pkexec's own exit codes: 126 when the prompt is dismissed, 127 when the
+/// user may not do this.
+fn package_result(code: Option<i32>, stderr: &str) -> Result<(), String> {
+    match code {
+        Some(0) => Ok(()),
+        Some(126) => Err("the password prompt was closed".into()),
+        Some(127) => Err("the system did not allow it".into()),
+        _ => {
+            let why = stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("the package tool failed");
+            Err(why.to_string())
+        }
+    }
+}
+
+/// Start the saved Windows installer. It waits for this app to close, puts
+/// the new version in place and opens it.
+pub fn run_setup(setup: &Path) -> Result<(), String> {
+    std::process::Command::new(setup).arg("/UPDATE").spawn().map(|_| ()).map_err(|e| format!("the installer did not start ({e})"))
 }
 
 fn not_writable(dir: &Path, e: &std::io::Error) -> String {
@@ -255,6 +416,9 @@ pub fn clean_up() {
             let _ = std::fs::remove_dir_all(dir.join(STAGING));
         }
     }
+    if let Some(dir) = installer_dir() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Start the new version (`target` from [`swap`]).
@@ -264,7 +428,12 @@ pub fn relaunch(target: &Path) -> Result<(), String> {
         c.arg("-n").arg(target);
         c
     } else {
-        std::process::Command::new(target)
+        let mut c = std::process::Command::new(target);
+        // The old AppImage's mount goes away when this process ends.
+        for var in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            c.env_remove(var);
+        }
+        c
     };
     cmd.spawn().map(|_| ()).map_err(|e| format!("the new version is installed but did not start ({e}); open onepaint again"))
 }
@@ -351,7 +520,7 @@ UUXTD5ai1q/NXSQRbdeCIWn5OqFbNaD6SAmx2WO85LmEo9TNnuXCWK7gkY6fTuXyRjrBwZXkKkAV4Co8
             tar.append_data(&mut h, name, body).unwrap();
         }
         let gz = tar.into_inner().unwrap().finish().unwrap();
-        let staged = stage(&gz, "linux-x86_64", &target).unwrap();
+        let staged = stage(&gz, Install::LinuxArchive, &target).unwrap();
         assert_eq!(std::fs::read(&staged).unwrap(), b"new");
         #[cfg(unix)]
         {
@@ -379,7 +548,7 @@ UUXTD5ai1q/NXSQRbdeCIWn5OqFbNaD6SAmx2WO85LmEo9TNnuXCWK7gkY6fTuXyRjrBwZXkKkAV4Co8
         let dir = tmp();
         let target = dir.join("onepaint.exe");
         let zip = zip_of(&[("onepaint-0.2.0-windows-x86_64/onepaint.exe", b"new", 0o644)]);
-        let staged = stage(&zip, "windows-x86_64", &target).unwrap();
+        let staged = stage(&zip, Install::WindowsArchive, &target).unwrap();
         assert_eq!(std::fs::read(staged).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -391,7 +560,7 @@ UUXTD5ai1q/NXSQRbdeCIWn5OqFbNaD6SAmx2WO85LmEo9TNnuXCWK7gkY6fTuXyRjrBwZXkKkAV4Co8
         std::fs::create_dir_all(target.join("Contents/MacOS")).unwrap();
         std::fs::write(target.join("Contents/MacOS/onepaint"), b"old").unwrap();
         let zip = zip_of(&[("onepaint.app/Contents/Info.plist", b"plist", 0o644), ("onepaint.app/Contents/MacOS/onepaint", b"new", 0o755)]);
-        let staged = stage(&zip, "macos-universal", &target).unwrap();
+        let staged = stage(&zip, Install::MacApp, &target).unwrap();
         assert_eq!(swap(&staged, &target).unwrap(), target);
         assert_eq!(std::fs::read(target.join("Contents/MacOS/onepaint")).unwrap(), b"new");
         assert_eq!(std::fs::read(target.join("Contents/Info.plist")).unwrap(), b"plist");
@@ -409,10 +578,85 @@ UUXTD5ai1q/NXSQRbdeCIWn5OqFbNaD6SAmx2WO85LmEo9TNnuXCWK7gkY6fTuXyRjrBwZXkKkAV4Co8
     fn refuses_archives_without_the_app_or_with_unsafe_names() {
         let dir = tmp();
         let target = dir.join("onepaint.app");
-        assert!(stage(&zip_of(&[("other/file", b"x", 0o644)]), "macos-universal", &target).is_err());
-        assert!(stage(&zip_of(&[("../evil", b"x", 0o644)]), "macos-universal", &target).is_err());
-        assert!(stage(b"not an archive", "linux-x86_64", &dir.join("onepaint")).is_err());
+        assert!(stage(&zip_of(&[("other/file", b"x", 0o644)]), Install::MacApp, &target).is_err());
+        assert!(stage(&zip_of(&[("../evil", b"x", 0o644)]), Install::MacApp, &target).is_err());
+        assert!(stage(b"not an archive", Install::LinuxArchive, &dir.join("onepaint")).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_linux_copy_updates_with_the_package_it_came_from() {
+        let usr = Path::new("/usr/bin/onepaint");
+        assert_eq!(Install::on_linux(usr, None, Some("deb\n")), Install::Deb);
+        assert_eq!(Install::on_linux(usr, None, Some("rpm\n")), Install::Rpm);
+        // Copied to /usr/bin by hand, or an archive beside an installed package.
+        assert_eq!(Install::on_linux(usr, None, None), Install::LinuxArchive);
+        assert_eq!(Install::on_linux(Path::new("/home/a/onepaint"), None, Some("deb\n")), Install::LinuxArchive);
+        let mounted = Path::new("/tmp/.mount_onepaiX/usr/bin/onepaint");
+        assert_eq!(Install::on_linux(mounted, Some(Path::new("/home/a/o.AppImage")), Some("deb\n")), Install::AppImage);
+    }
+
+    #[test]
+    fn another_programs_appimage_variables_are_ignored() {
+        let (file, dir) = (Some(PathBuf::from("/home/a/o.AppImage")), Some(PathBuf::from("/tmp/.mount_X")));
+        assert_eq!(app_image_of(Path::new("/tmp/.mount_X/usr/bin/onepaint"), file.clone(), dir.clone()), file);
+        assert_eq!(app_image_of(Path::new("/home/a/onepaint"), file.clone(), dir.clone()), None);
+        assert_eq!(app_image_of(Path::new("/tmp/.mount_X/usr/bin/onepaint"), None, dir), None);
+        assert_eq!(app_image_of(Path::new("/home/a/onepaint"), file, Some(PathBuf::new())), None);
+    }
+
+    #[test]
+    fn an_appimage_is_replaced_whole() {
+        let dir = tmp();
+        let target = dir.join("onepaint-0.1.0.AppImage");
+        std::fs::write(&target, b"old").unwrap();
+        let staged = stage(b"new", Install::AppImage, &target).unwrap();
+        assert_eq!(swap(&staged, &target).unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn packages_go_through_the_systems_tool() {
+        let line = |i| {
+            let c = package_command(Path::new("/c/p"), i);
+            std::iter::once(c.get_program()).chain(c.get_args()).map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(line(Install::Deb), "pkexec dpkg -i /c/p");
+        assert_eq!(line(Install::Rpm), "pkexec rpm -U --nosignature /c/p");
+        assert_eq!(package_result(Some(0), "a warning"), Ok(()));
+        assert_eq!(package_result(Some(126), ""), Err("the password prompt was closed".into()));
+        assert_eq!(package_result(Some(1), "dpkg: error\n no space\n\n"), Err("no space".into()));
+        assert!(stage(b"x", Install::Deb, Path::new("/usr/bin/onepaint")).is_err());
+    }
+
+    /// The feed script and the app must name the packages alike.
+    #[test]
+    fn the_release_feed_has_every_kind_of_install() {
+        let script = include_str!("../../../scripts/update_feed.py");
+        for i in [
+            Install::LinuxArchive,
+            Install::AppImage,
+            Install::Deb,
+            Install::Rpm,
+            Install::WindowsArchive,
+            Install::WindowsSetup,
+            Install::MacApp,
+        ] {
+            assert!(script.contains(&format!("\"{}\": ", i.feed_key())), "{i:?}");
+        }
+    }
+
+    #[test]
+    fn a_mac_app_that_was_never_moved_cannot_be_replaced() {
+        assert!(runs_in_place_only(Path::new("/Volumes/onepaint/onepaint.app")));
+        assert!(runs_in_place_only(Path::new("/private/var/folders/x/T/AppTranslocation/1/d/onepaint.app")));
+        assert!(!runs_in_place_only(Path::new("/Applications/onepaint.app")));
     }
 
     #[test]

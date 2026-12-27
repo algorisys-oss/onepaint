@@ -43,8 +43,18 @@ jobs:
         run: |
           version=$(gh release view --json tagName --jq .tagName)
           python3 scripts/site.py _site "$version"
+          # A push can bring links to files that only the next release has.
+          # Leave the site as it is then: that release's build deploys it.
+          gh release view "$version" --json assets --jq '.assets[].name' > assets.txt
+          ready=true
+          for f in $(grep -oE "releases/download/[^\"]+" _site/index.html | sed 's|.*/||' | sort -u); do
+            grep -qxF "$f" assets.txt || { echo "::warning::$version has no $f, so the site was not deployed"; ready=false; }
+          done
+          echo "READY=$ready" >> "$GITHUB_ENV"
       - uses: actions/upload-pages-artifact@v5
+        if: env.READY == 'true'
         with:
           path: _site
       - id: deploy
+        if: env.READY == 'true'
         uses: actions/deploy-pages@v5

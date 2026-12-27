@@ -10,6 +10,8 @@
   <string>art.onepaint.onepaint</string>
   <key>CFBundleExecutable</key>
   <string>onepaint</string>
+  <key>CFBundleIconFile</key>
+  <string>onepaint</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
