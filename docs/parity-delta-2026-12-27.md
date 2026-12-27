@@ -19,13 +19,13 @@ follows the selection) and 3 (Live Paint, Blend, Envelope and more).
 
 Checked on 2026-12-27 (bdb2f2d9..2ca4b405).
 
-- [ ] **v0.259.1 shapes:** Arc, Spiral, Rectangular Grid.
-- [ ] **v0.259.1 Select modes:** Direct, Group, Lasso, Rotate, Reflect, Scale,
+- [x] **v0.259.1 shapes:** Arc, Spiral, Rectangular Grid.
+- [x] **v0.259.1 Select modes:** Direct, Group, Lasso, Rotate, Reflect, Scale,
   Free Transform, Type on a path, Smooth, Path Eraser, Join; a finger's
   double-tap may land 24 px apart.
-- [ ] **v0.259.1 Zoom tool**, with Pan in a Navigate group.
-- [ ] **v0.259.1 Customise the vector toolbar.**
-- [ ] **v0.259.2 V selects shapes on a vector layer**, A is Direct Select.
-- [ ] **v0.260.0 Properties follows the selected shapes** (typed transform,
+- [x] **v0.259.1 Zoom tool**, with Pan in a Navigate group.
+- [x] **v0.259.1 Customise the vector toolbar.**
+- [x] **v0.259.2 V selects shapes on a vector layer**, A is Direct Select.
+- [x] **v0.260.0 Properties follows the selected shapes** (typed transform,
   fill, stroke, corners, connector, symbol, operations).
 - [x] **v0.260.0 opacity and blend per shape** (screen, SVG, PDF).

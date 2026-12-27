@@ -60,6 +60,13 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] The tool dock follows the layer: vector toolbox, tool groups with
   flyouts, the offer of a paint layer, the task bar under selected shapes
   (happypaint v0.259.0; `tool_dock.rs`, `tool_flyout.rs`, `vector_taskbar.rs`)
+- [x] Vector toolbar in full: Direct, Group and Lasso select, Rotate, Reflect,
+  Scale, Free Transform with shear, Type on a path, Smooth, Path Eraser, Join,
+  Arc, Spiral and Rectangular grid, a Zoom tool, Customise toolbar; `V` and `A`
+  on a vector layer (happypaint v0.259.1, v0.259.2; `vtools.rs`,
+  `customise_dock.rs`)
+- [x] Properties for the selected shapes, with opacity and blend mode per
+  shape on screen and in SVG and PDF (happypaint v0.260.0; `vprops.rs`)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

@@ -99,6 +99,10 @@ pub fn show(app: &mut App, ctx: &egui::Context, stage: Rect) {
                     if hit(ui, "trash-2", "Delete shapes", "Delete the selected shapes (Delete)") {
                         crate::vselect::delete(app);
                     }
+                    let tip = "Properties — position and size, opacity, fill, stroke and corners of the selected shapes";
+                    if hit(ui, "sliders-horizontal", "Shape properties", tip) {
+                        crate::menus::open_panel(app, crate::layout::PanelId::Properties);
+                    }
                     crate::vops::more_menu(app, ui, BTN);
                 });
             });

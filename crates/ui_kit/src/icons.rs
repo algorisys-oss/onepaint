@@ -121,6 +121,14 @@ pub static ICONS: &[(&str, &[u8])] = icons![
     "combine",
     "spline-pointer",
     "trash-2",
+    "square-mouse-pointer",
+    "mouse-pointer-click",
+    "move-3d",
+    "scaling",
+    // Drawn for onepaint after happypaint's own.
+    "shape-arc",
+    "shape-spiral",
+    "text-path",
 ];
 
 fn white_icons() -> &'static HashMap<&'static str, Arc<[u8]>> {

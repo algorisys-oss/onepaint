@@ -5,6 +5,7 @@ use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor
 use eframe::wgpu;
 use egui::{Color32, CursorIcon, Event, Key, PointerButton, Pos2, Rect, Sense, Stroke, TouchPhase, pos2};
 use onepaint_engine::transform::{Handle, TransformParams};
+use onepaint_engine::vector::shape_extra::{ExtraOpts, extra_shape_paths};
 use onepaint_engine::view::View;
 use onepaint_engine::{Command, SelectMode, Session, TileProgram, Tool};
 use onepaint_filters::gradient::{GradStop, Shape as GShape, reverse_stops};
@@ -293,6 +294,8 @@ pub struct ToolOptions {
     /// A pen's pressure shapes Pencil and Blob Brush strokes (v0.252.15).
     pub pencil_pressure: bool,
     pub connector: crate::connector_ui::Kind,
+    /// Arc, Spiral and Rectangular Grid (happypaint v0.259.1).
+    pub extra: ExtraOpts,
     pub shape_fill: bool,
     pub background: onepaint_color::Rgba,
     /// Pen: closed paths get a fill in the current colour.
@@ -332,6 +335,7 @@ impl Default for ToolOptions {
             pencil_smooth: onepaint_engine::vector::pencil::DEFAULT_PENCIL_SMOOTH,
             pencil_pressure: true,
             connector: Default::default(),
+            extra: ExtraOpts::default(),
             shape_fill: false,
             background: onepaint_color::Rgba::WHITE,
             pen_fill: false,
@@ -453,6 +457,14 @@ enum Drag {
     ShiftLine {
         from: Pt,
     },
+    /// Zoom tool: about the press point, from the scale it had.
+    Zoom {
+        at: Pos2,
+        scale: f64,
+        /// Alt: a click zooms out.
+        out: bool,
+        moved: bool,
+    },
     /// Pen: pulling the handle of the anchor just placed. `out_only`: the
     /// out-handle moves alone (pressed on the last anchor, or Alt held), so
     /// the curve already drawn stays put.
@@ -542,6 +554,10 @@ struct ShapeHoldDrag {
     /// so Shift pressed under a still pen applies at once (v0.211.6).
     at: Option<(Pt, bool)>,
 }
+
+/// Zoom tool: a click's step, and how far a press may wander and still be one.
+const ZOOM_STEP: f64 = 2.0;
+const ZOOM_DRAG_PX: f64 = 4.0;
 
 /// Screen px the pen may wander after a snap before it reshapes the shape,
 /// so the hand that held still to trigger it can't smear it.
@@ -635,6 +651,8 @@ pub struct Canvas {
     /// A paint-only tool pressed on a vector layer: the app offers it a
     /// paint layer.
     pub wants_paint_layer: Option<Tool>,
+    /// A vector-only shape was drawn on a paint layer: the app offers one.
+    pub wants_vector_layer: Option<ShapeKind>,
     /// Edit guides: drags move, draw and swing guide lines.
     pub lines_editing: bool,
     /// Measure: drags report length and angle.
@@ -723,6 +741,7 @@ impl Canvas {
             mixer_load_armed: false,
             notice: None,
             wants_paint_layer: None,
+            wants_vector_layer: None,
             lines_editing: false,
             measuring: false,
             color_used: false,
@@ -1122,6 +1141,9 @@ impl Canvas {
         if button == PointerButton::Middle || space || (button == PointerButton::Primary && session.tool() == Tool::Hand) {
             return Drag::Pan;
         }
+        if button == PointerButton::Primary && !r && session.tool() == Tool::Zoom {
+            return Drag::Zoom { at: p, scale: self.view.scale, out: m.alt, moved: false };
+        }
         if r {
             return Drag::Rotate { last_angle: self.angle_to(p) };
         }
@@ -1324,6 +1346,7 @@ impl Canvas {
             }
             Tool::Pen => self.pen_press(session, p, d, m, time_ms),
             Tool::Hand => Drag::Pan,
+            Tool::Zoom => Drag::None,
             // Handled ahead of the overlays and guides above.
             Tool::Artboard => Drag::None,
             Tool::Panel => Drag::Panel(crate::panel_ui::press(session, d, self.view.scale)),
@@ -1377,6 +1400,10 @@ impl Canvas {
             }
             Tool::Shape if connecting => {
                 self.notice = Some(crate::connector_ui::NEEDS_VECTOR.into());
+                Drag::None
+            }
+            Tool::Shape if self.options.shape_kind.is_extra() => {
+                self.wants_vector_layer = Some(self.options.shape_kind);
                 Drag::None
             }
             Tool::Shape => Drag::ShapeTool { start: d, shape: None },
@@ -1668,6 +1695,7 @@ impl Canvas {
                 }
                 Event::PointerButton { pos, button, pressed: true, modifiers: m } if resp.hovered() && matches!(self.drag, Drag::None) => {
                     let p = local(*pos);
+                    self.vector.touch = self.last_pen_force.is_none() && ui.input(|i| i.any_touches());
                     self.drag = self.press(session, p, *button, *m, time_ms, space_held, r_held);
                     self.last_pos = Some(p);
                 }
@@ -1843,6 +1871,11 @@ impl Canvas {
                             let m = ui.input(|i| i.modifiers);
                             let (o, maker) = (self.options, self.vector.maker.clone());
                             let make = |a: Pt, b: Pt| {
+                                if o.shape_kind.is_extra() {
+                                    let x = ExtraOpts { constrain: m.shift, from_centre: m.alt, ..o.extra };
+                                    let subs = extra_shape_paths(o.shape_kind, a, b, &x)?;
+                                    return maker.as_ref().map(|mk| mk.lines(subs));
+                                }
                                 let o2 = DragOpts { constrain: m.shift, from_center: m.alt, sides: o.shape_sides, inner: o.shape_inner };
                                 drag_shape(o.shape_kind, a, b, o2).and_then(|sh| maker.as_ref().map(|mk| mk.spec(&sh)))
                             };
@@ -1891,6 +1924,15 @@ impl Canvas {
                                 Self::preview_shape(session, &sh, None);
                             } else {
                                 session.stroke_cancel();
+                            }
+                        }
+                        Drag::Zoom { at, scale, moved, .. } => {
+                            let dx = f64::from(p.x - at.x);
+                            if *moved || dx.abs() >= ZOOM_DRAG_PX {
+                                *moved = true;
+                                // 200 px right doubles the scale; left halves it.
+                                let want = *scale * 2f64.powf(dx / 200.0);
+                                self.view.zoom_at([f64::from(at.x), f64::from(at.y)], want / self.view.scale);
                             }
                         }
                         Drag::Pan => {
@@ -1976,6 +2018,9 @@ impl Canvas {
                         }
                         Drag::Panel(pd) => crate::panel_ui::release(pd, session, &self.panel_options),
                         Drag::Board(bd) => crate::artboard_tool::release(bd, &mut self.boards, session),
+                        Drag::Zoom { at, out, moved: false, .. } => {
+                            self.view.zoom_at([f64::from(at.x), f64::from(at.y)], if out { 1.0 / ZOOM_STEP } else { ZOOM_STEP });
+                        }
                         Drag::Vector(vd) => {
                             let time = ui.input(|i| i.time);
                             if let Some(n) = crate::vselect::release(vd, &mut self.vector, session, self.last_pos.unwrap_or_default(), time)
@@ -2795,6 +2840,10 @@ impl Canvas {
         }
         if r {
             ui.ctx().set_cursor_icon(CursorIcon::Alias);
+            return;
+        }
+        if session.tool() == Tool::Zoom {
+            ui.ctx().set_cursor_icon(if ui.input(|i| i.modifiers.alt) { CursorIcon::ZoomOut } else { CursorIcon::ZoomIn });
             return;
         }
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);

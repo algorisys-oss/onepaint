@@ -107,7 +107,7 @@ pub fn apply(app: &mut App, id: &str, part: SwatchPart, now: f64) {
     let Some(sw) = app.session.global_swatches().into_iter().find(|s| s.id == id) else { return };
     let layer = app.session.active().to_string();
     if app.canvas.vector.sel.is_empty() || !app.session.is_path_layer(&layer) {
-        app.notify("Select shapes with Select Shape (A) to paint them with a swatch", now);
+        app.notify("Select shapes with Select Shape (V) to paint them with a swatch", now);
         return;
     }
     let Some((layer, sel)) = editable_selection(app) else {

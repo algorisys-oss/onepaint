@@ -60,7 +60,7 @@ pub fn begin(app: &mut App, now: f64) {
     let layer = app.session.active().to_string();
     let sel = app.canvas.vector.sel.clone();
     if !app.session.is_path_layer(&layer) || sel.is_empty() || app.canvas.vector.layer() != Some(layer.as_str()) {
-        app.notify("Select the shapes to transform, with Select Shape (A)", now);
+        app.notify("Select the shapes to transform, with Select Shape (V)", now);
         return;
     }
     if !app.session.is_editable_vector_layer(&layer) {

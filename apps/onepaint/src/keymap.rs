@@ -69,8 +69,9 @@ actions! {
     ToolLassoFill = "tool-lasso-fill", "Lasso Fill", Tools, [];
     ToolLassoErase = "tool-lasso-erase", "Lasso Erase", Tools, [];
     ToolEyedropper = "tool-eyedropper", "Eyedropper (colour picker)", Tools, ["i"];
-    ToolMove = "tool-move", "Move / transform", Tools, ["v", "ctrl+t"];
+    ToolMove = "tool-move", "Move / transform (Select shape on a vector layer)", Tools, ["v", "ctrl+t"];
     ToolPan = "tool-pan", "Pan (hand) — hold Space for a temporary pan", Tools, ["h"];
+    ToolZoom = "tool-zoom", "Zoom (click: in, Alt+click: out, drag: smooth)", Tools, [];
     ToolSmudge = "tool-smudge", "Smudge", Tools, ["s"];
     ToolMixer = "tool-mixer", "Mixer brush", Tools, ["shift+b"];
     ToolText = "tool-text", "Text", Tools, ["t"];
@@ -78,7 +79,7 @@ actions! {
     ToolShape = "tool-shape", "Shape (line / ellipse / rect / polygon / star)", Tools, ["u"];
     ToolPencil = "tool-pencil", "Pencil — freehand into an editable path (Shape tool, vector layers)", Tools, ["shift+n"];
     ToolConnector = "tool-connector", "Connector (join shapes)", Tools, [];
-    ToolSelectShape = "tool-select-shape", "Select Shape (vector)", Tools, ["a"];
+    ToolSelectShape = "tool-select-shape", "Direct select (vector layers; again: Select shape)", Tools, ["a"];
     ToolArtboard = "tool-artboard", "Artboard", Tools, ["shift+c"];
     VectorClip = "vector-clip", "Make clipping mask", Vectors, ["ctrl+7"];
     VectorReleaseClip = "vector-release-clip", "Release clipping mask", Vectors, ["ctrl+alt+7"];
@@ -122,6 +123,7 @@ actions! {
     ToggleLayersPanel = "toggle-layers-panel", "Layers panel", View, ["alt+l"];
     ToggleBrushPanel = "toggle-brush-panel", "Brush settings panel", View, ["alt+b"];
     ToggleReference = "toggle-reference", "Reference window", View, ["alt+r"];
+    CustomiseToolbar = "customise-toolbar", "Customise the vector toolbar…", View, [];
     ToggleHelp = "toggle-help", "Shortcuts & gestures", View, ["?"];
     ToggleSettings = "toggle-settings", "Settings", View, ["ctrl+,"];
     ToggleCommandPalette = "toggle-command-palette", "Command palette", View, ["ctrl+k"];
@@ -370,8 +372,10 @@ mod tests {
     fn defaults_are_unique_and_well_formed() {
         let mut seen = std::collections::HashSet::new();
         for a in Action::ALL {
-            // The Lasso methods and the Connector live in the command palette; bind a key in Settings.
-            assert!(!a.defaults().is_empty() || matches!(a, Action::ToolLassoFill | Action::ToolLassoErase | Action::ToolConnector));
+            // These live in the command palette; bind a key in Settings.
+            let keyless =
+                [Action::ToolLassoFill, Action::ToolLassoErase, Action::ToolConnector, Action::ToolZoom, Action::CustomiseToolbar];
+            assert!(!a.defaults().is_empty() || keyless.contains(a));
             for d in a.defaults() {
                 assert!(is_valid(d), "{d}");
                 assert!(seen.insert(*d), "{d} is bound twice");

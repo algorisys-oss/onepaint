@@ -5,6 +5,7 @@
 //! a long press (touch and pen) and a right-click.
 
 use crate::App;
+use crate::vtools::{self, Mode};
 use egui::{Area, Id, Order, Pos2, Rect, Shape, Ui, pos2, vec2};
 use onepaint_engine::Tool;
 use onepaint_stroke::shape::ShapeKind;
@@ -14,9 +15,13 @@ const LONG_PRESS_SECS: f64 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fly {
+    Select,
     Draw,
     Shapes,
     Modify,
+    Type,
+    /// Pan and Zoom, in both docks.
+    Navigate,
 }
 
 /// One tool in a flyout.
@@ -25,6 +30,9 @@ pub enum Pick {
     Pen,
     Curvature,
     Shape(ShapeKind),
+    /// Select Shape in one of its modes.
+    Mode(Mode),
+    Tool(Tool),
     Cut,
     Width,
     Builder,
@@ -43,6 +51,59 @@ const fn entry(pick: Pick, key: &'static str, label: &'static str, icon: &'stati
     Entry { pick, key, label, tip, icon }
 }
 
+const SELECT: &[Entry] = &[
+    entry(
+        Pick::Mode(Mode::Select),
+        "select",
+        "Select shape",
+        "mouse-pointer-2",
+        "Select shape (V) — click a shape to select it (Shift adds), drag to move; double-click a path to edit its points",
+    ),
+    entry(
+        Pick::Mode(Mode::Direct),
+        "direct",
+        "Direct select",
+        "square-mouse-pointer",
+        "Direct select (A) — click a shape to edit its points straight away; drag a point or handle to reshape",
+    ),
+    entry(
+        Pick::Mode(Mode::Group),
+        "group",
+        "Group select",
+        "mouse-pointer-click",
+        "Group select — click picks one shape inside its group; click it again for the whole group, again for the group around that",
+    ),
+    entry(Pick::Mode(Mode::Lasso), "lasso", "Lasso", "lasso", "Lasso — draw round shapes to select them (Shift adds)"),
+];
+
+const TYPE: &[Entry] = &[
+    entry(Pick::Tool(Tool::Text), "text", "Text", "type", "Text (T) — click empty to add; click to edit; drag to move"),
+    entry(
+        Pick::Mode(Mode::TypePath),
+        "typepath",
+        "Type on a path",
+        "text-path",
+        "Type on a path — click the outline of a shape or line to put text along it",
+    ),
+];
+
+const NAVIGATE: &[Entry] = &[
+    entry(
+        Pick::Tool(Tool::Hand),
+        "pan",
+        "Pan",
+        "hand",
+        "Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button",
+    ),
+    entry(
+        Pick::Tool(Tool::Zoom),
+        "zoom",
+        "Zoom",
+        "zoom-in",
+        "Zoom — click to zoom in, Alt+click to zoom out; drag right or left to zoom smoothly about where you pressed",
+    ),
+];
+
 const DRAW: &[Entry] = &[
     entry(Pick::Pen, "pen", "Pen", "pen-tool", "Pen (P) — click for corners, drag for curves"),
     entry(
@@ -58,6 +119,27 @@ const DRAW: &[Entry] = &[
         "Pencil",
         "pencil",
         "Pencil (Shift+N) — draw freehand; the line becomes an editable path",
+    ),
+    entry(
+        Pick::Mode(Mode::Smooth),
+        "smooth",
+        "Smooth",
+        "waves",
+        "Smooth — drag along a path to smooth that part with fewer points; drag again for smoother. Works on the selection, or on any shape if none is selected",
+    ),
+    entry(
+        Pick::Mode(Mode::Erase),
+        "erase",
+        "Path Eraser",
+        "eraser",
+        "Path Eraser — drag across a path to erase that part of its outline; a closed shape opens, a line splits",
+    ),
+    entry(
+        Pick::Mode(Mode::Join),
+        "join",
+        "Join",
+        "merge",
+        "Join — drag from one open end of a path to another to join them; to the same path’s other end to close it",
     ),
     entry(
         Pick::Shape(ShapeKind::Blob),
@@ -92,6 +174,27 @@ const SHAPES: &[Entry] = &[
     ),
     entry(Pick::Shape(ShapeKind::Star), "star", "Star", "star", "Star (U) — drag to draw; Shift constrains, Alt draws from the centre"),
     entry(Pick::Shape(ShapeKind::Line), "line", "Line", "slash", "Line (U) — drag to draw; Shift constrains, Alt draws from the centre"),
+    entry(
+        Pick::Shape(ShapeKind::Arc),
+        "arc",
+        "Arc",
+        "shape-arc",
+        "Arc — drag from one end to the other: a quarter curve; Shift: a quarter circle",
+    ),
+    entry(
+        Pick::Shape(ShapeKind::Spiral),
+        "spiral",
+        "Spiral",
+        "shape-spiral",
+        "Spiral — drag out from the centre; Segments and Decay in the tool options",
+    ),
+    entry(
+        Pick::Shape(ShapeKind::Grid),
+        "grid",
+        "Rectangular grid",
+        "grid-3x3",
+        "Rectangular grid — drag a box split into columns and rows; Shift: square, Alt: from the centre",
+    ),
 ];
 
 const MODIFY: &[Entry] = &[
@@ -110,11 +213,44 @@ const MODIFY: &[Entry] = &[
         "shapes",
         "Shape Builder (Shift+M) — select shapes, then drag across their pieces to merge them; Alt deletes pieces",
     ),
+    entry(
+        Pick::Mode(Mode::Free),
+        "free",
+        "Free Transform",
+        "move-3d",
+        "Free Transform — drag a corner to resize, the top knob to turn, a side handle across to stretch or along to slant (shear). Shift: keep proportions / scale or shear only · Alt: from the centre",
+    ),
+    entry(
+        Pick::Mode(Mode::Rotate),
+        "rotate",
+        "Rotate",
+        "rotate-cw",
+        "Rotate — drag to turn the selected shapes about their centre; click first to set another centre. Shift: 15° steps",
+    ),
+    entry(
+        Pick::Mode(Mode::Reflect),
+        "reflect",
+        "Reflect",
+        "flip-horizontal-2",
+        "Reflect — drag to mirror the selected shapes across a line through their centre, pointing at the cursor; click first to move the line. Shift: 45° steps",
+    ),
+    entry(
+        Pick::Mode(Mode::Scale),
+        "scale",
+        "Scale",
+        "scaling",
+        "Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions",
+    ),
 ];
 
 impl Fly {
+    pub const ALL: [Fly; 6] = [Fly::Select, Fly::Draw, Fly::Shapes, Fly::Modify, Fly::Type, Fly::Navigate];
+
     pub fn entries(self) -> &'static [Entry] {
         match self {
+            Fly::Select => SELECT,
+            Fly::Type => TYPE,
+            Fly::Navigate => NAVIGATE,
             Fly::Draw => DRAW,
             Fly::Shapes => SHAPES,
             Fly::Modify => MODIFY,
@@ -123,6 +259,9 @@ impl Fly {
 
     pub fn title(self) -> &'static str {
         match self {
+            Fly::Select => "Select",
+            Fly::Type => "Type",
+            Fly::Navigate => "Navigate",
             Fly::Draw => "Draw",
             Fly::Shapes => "Shapes",
             Fly::Modify => "Modify",
@@ -132,6 +271,9 @@ impl Fly {
     /// Its name in the layout file.
     pub fn id(self) -> &'static str {
         match self {
+            Fly::Select => "select",
+            Fly::Type => "type",
+            Fly::Navigate => "navigate",
             Fly::Draw => "draw",
             Fly::Shapes => "shapes",
             Fly::Modify => "modify",
@@ -150,7 +292,10 @@ pub struct State {
 
 /// None of Select Shape's modes (cut, width, Shape Builder) is on.
 pub fn no_mode(app: &App) -> bool {
-    let v = &app.canvas.vector;
+    plain(&app.canvas.vector)
+}
+
+pub fn plain(v: &crate::vselect::VectorState) -> bool {
     !(v.cutting || v.widthing || v.building)
 }
 
@@ -162,6 +307,8 @@ pub fn active(app: &App, p: Pick) -> bool {
         Pick::Pen => tool == Tool::Pen && !o.pen_curvature,
         Pick::Curvature => tool == Tool::Pen && o.pen_curvature,
         Pick::Shape(k) => tool == Tool::Shape && o.shape_kind == k,
+        Pick::Mode(m) => tool == Tool::SelectShape && no_mode(app) && v.mode == m,
+        Pick::Tool(t) => tool == t,
         Pick::Cut => tool == Tool::SelectShape && v.cutting,
         Pick::Width => tool == Tool::SelectShape && v.widthing,
         Pick::Builder => tool == Tool::SelectShape && v.building,
@@ -178,6 +325,10 @@ pub fn choose(app: &mut App, p: Pick, now: f64) {
             app.set_tool(Tool::Shape);
             app.canvas.options.shape_kind = kind;
         }
+        Pick::Mode(m) => {
+            vtools::pick(app, m);
+        }
+        Pick::Tool(t) => app.set_tool(t),
         Pick::Cut | Pick::Width | Pick::Builder => {
             app.set_tool(Tool::SelectShape);
             // Locked without a licence; the prompt says so.
@@ -186,6 +337,7 @@ pub fn choose(app: &mut App, p: Pick, now: f64) {
             }
             // Take the tool change now, or the next frame's sync clears the mode.
             app.canvas.vector.sync(&app.session);
+            vtools::set_mode(&mut app.canvas.vector, Mode::Select);
             match p {
                 Pick::Cut => crate::vcut::toggle(app, now),
                 Pick::Width => crate::vwidth::toggle(app, now),
@@ -195,12 +347,19 @@ pub fn choose(app: &mut App, p: Pick, now: f64) {
     }
 }
 
+/// The group's tools that Customise toolbar leaves in the dock.
+pub fn visible(app: &App, f: Fly) -> Vec<&'static Entry> {
+    f.entries().iter().filter(|e| !crate::customise_dock::hidden(app, &format!("{}:{}", f.id(), e.key))).collect()
+}
+
 /// The tool a group's button shows: the one in use, the last one picked
 /// from it, or its first.
+/// Tools hidden in Customise toolbar are left out.
 pub fn face(app: &App, f: Fly) -> &'static Entry {
-    let all = f.entries();
+    let shown = visible(app, f);
+    let all = if shown.is_empty() { f.entries().iter().collect() } else { shown };
     let last = app.layout.flyouts.get(f.id());
-    all.iter().find(|e| active(app, e.pick)).or_else(|| all.iter().find(|e| last.is_some_and(|k| k == e.key))).unwrap_or(&all[0])
+    all.iter().find(|e| active(app, e.pick)).or_else(|| all.iter().find(|e| last.is_some_and(|k| k == e.key))).copied().unwrap_or(all[0])
 }
 
 fn take(app: &mut App, f: Fly, e: &Entry, now: f64) {
@@ -265,7 +424,8 @@ pub fn show(app: &mut App, ctx: &egui::Context, below: bool) {
     let Some((f, at)) = app.toolbar.fly.open else { return };
     let now = ctx.input(|i| i.time);
     let view = ctx.content_rect();
-    let height = f.entries().len() as f32 * 28.0 + 40.0;
+    let entries = visible(app, f);
+    let height = entries.len() as f32 * 28.0 + 40.0;
     let (p, pivot): (Pos2, _) = if below && at.bottom() + height > view.bottom() {
         (at.left_top() - vec2(0.0, 6.0), egui::Align2::LEFT_BOTTOM)
     } else if below {
@@ -280,7 +440,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, below: bool) {
         widgets::popover_frame(ui).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
             ui.set_width(180.0);
             widgets::section_label(ui, f.title());
-            for e in f.entries() {
+            for e in entries {
                 if row(ui, e, active(app, e.pick)) {
                     picked = Some(e);
                 }

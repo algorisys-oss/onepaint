@@ -71,7 +71,8 @@ impl RefPoint {
         if self.col > 2 || self.row > 2 { RefPoint::TOP_LEFT } else { self }
     }
 
-    fn frac(self) -> [f64; 2] {
+    /// Its place in a box, 0 to 1 each way.
+    pub fn frac(self) -> [f64; 2] {
         let r = self.sane();
         [f64::from(r.col) / 2.0, f64::from(r.row) / 2.0]
     }

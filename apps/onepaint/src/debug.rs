@@ -18,7 +18,7 @@
 //!   selected under Select Shape; `ONEPAINT_VECTOR=nodes` edits the ellipse's points, `aim` aims the
 //!   rectangle's gradient, `build` overlaps the two shapes under Shape Builder, `isolate` groups the
 //!   first two and works inside the group with the shape rows open in Layers, `artboards` adds two
-//!   artboards under the Artboard tool, `textpath` sets type along the ellipse, `locked` shows the licence prompt.
+//!   artboards under the Artboard tool, `textpath` sets type along the ellipse, `props` docks Properties for them, `locked` shows the licence prompt.
 //! - `ONEPAINT_ANIM=1` turns the demo layers into frames (background role) with onion skins;
 //!   `ONEPAINT_ANIM=tracks` also converts them to exposure-sheet tracks with markers and a range;
 //!   `ONEPAINT_ANIM=pegs` opens the timing ops with two frames picked and slides a ghost off its pegs.
@@ -43,7 +43,8 @@
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
 //!   (`ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
-//! - `ONEPAINT_FLYOUT=draw|shapes|modify` opens that group of the vector toolbox (with `ONEPAINT_VECTOR=1`).
+//! - `ONEPAINT_FLYOUT=select|draw|shapes|modify|type|navigate` opens that group of the vector toolbox (with
+//!   `ONEPAINT_VECTOR=1`); `customise` opens Customise toolbar.
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
 //! - `ONEPAINT_EXIT=1` closes the app after the screenshot.
 
@@ -198,7 +199,8 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
         && let Some(bar) = app.toolbar.rect
     {
         use crate::tool_flyout::Fly;
-        if let Some(f) = [Fly::Draw, Fly::Shapes, Fly::Modify].into_iter().find(|f| f.id() == name) {
+        app.customise_dock = name == "customise";
+        if let Some(f) = Fly::ALL.into_iter().find(|f| f.id() == name) {
             let at = egui::Rect::from_min_size(egui::pos2(bar.left(), bar.top() + 64.0), egui::vec2(bar.width(), 28.0));
             app.toolbar.fly.open = Some((f, at));
         }
@@ -741,6 +743,10 @@ fn vector_scene(app: &mut App, mode: &str) {
             app.canvas.vector.aiming = true;
         }
         "build" => app.canvas.vector.building = true,
+        "props" => {
+            crate::dock::set_panel_open(app, crate::layout::PanelId::Layers, false);
+            crate::dock::set_panel_open(app, crate::layout::PanelId::Properties, true);
+        }
         // V4: the first two in a group, worked on inside (isolation), the
         // shapes listed in Layers.
         "isolate" => {

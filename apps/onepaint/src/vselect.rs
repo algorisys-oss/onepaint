@@ -8,6 +8,7 @@
 //! is one undo step: live frames coalesce and the release seals them.
 
 use crate::App;
+use crate::vtools::{Mode, ToolDrag, map_selected};
 use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::vector::points::{self, AnchorRef};
 use onepaint_engine::vector::transform_again::{AgainStep, is_identity_map};
@@ -25,8 +26,10 @@ type Pt = [f64; 2];
 const SLACK: f64 = 6.0;
 const GRAB: f64 = 8.0;
 const KNOB: f64 = 26.0;
-const DRAG_SLOP: f32 = 3.0;
+pub(crate) const DRAG_SLOP: f32 = 3.0;
 const DOUBLE_PX: f32 = 8.0;
+/// A finger lands less exactly than a mouse (v0.259.1).
+const DOUBLE_TOUCH_PX: f32 = 24.0;
 const DOUBLE_S: f64 = 0.4;
 /// Duplicate and paste offset, doc px.
 const STEP: f64 = 10.0;
@@ -82,6 +85,15 @@ pub struct VectorState {
     /// The points picked while editing points (happypaint v0.243.0):
     /// click, Shift+click or a box. Cleared when point editing ends.
     pub anchors: Vec<AnchorRef>,
+    /// The toolbox's Select mode (`vtools`), kept between layers.
+    pub mode: Mode,
+    /// The reference point a click set for Rotate, Scale and Reflect, with
+    /// the layer and selection it belongs to.
+    pub(crate) pivot: Option<(String, Vec<usize>, Pt)>,
+    /// Type on a path was clicked on the selected shape.
+    pub(crate) pending_type: bool,
+    /// This press is a finger's.
+    pub touch: bool,
     /// Cut mode (C): a click cuts an outline, a drag cuts shapes apart.
     pub cutting: bool,
     /// Width mode (Shift+W): a drag on a plain stroke shapes its width.
@@ -119,7 +131,7 @@ pub struct VectorState {
     /// of the selection.
     pub again: Option<AgainStep>,
     /// The map the move, scale or turn under way shows now.
-    drag_map: Option<Affine>,
+    pub(crate) drag_map: Option<Affine>,
     /// The pen's pressure at the latest pointer move (0.5 for a mouse).
     pub pen_pressure: f64,
 }
@@ -218,6 +230,7 @@ pub enum VDrag {
         live: bool,
         copy: bool,
         hit: usize,
+        shift: bool,
     },
     Scale {
         handle: select::Handle,
@@ -279,6 +292,14 @@ pub enum VDrag {
         on: Pt,
         live: bool,
     },
+    /// Free Transform's side handle.
+    Shear {
+        handle: select::Handle,
+        base: Vec<PathSpec>,
+        bx: select::Box2,
+    },
+    /// One of the toolbox's Select modes (`vtools`).
+    Tool(ToolDrag),
     /// Nothing to drag: release shows this notice.
     Say(String),
     /// The Shape tool's Pencil on a vector layer: the raw stroke shows while
@@ -341,9 +362,11 @@ pub(crate) fn indices_of(session: &Session, id: &str, ids: &HashSet<String>) -> 
     session.paths(id).iter().enumerate().filter(|(_, p)| p.id.as_ref().is_some_and(|i| ids.contains(i))).map(|(i, _)| i).collect()
 }
 
-/// `specs` with the selected ones mapped by `m`.
-fn map_selected(specs: &[PathSpec], sel: &[usize], m: &Affine) -> Vec<PathSpec> {
-    specs.iter().enumerate().map(|(i, s)| if sel.contains(&i) { affine(s, m) } else { s.clone() }).collect()
+/// `inside` grown to whole units: groups (within the isolated one) and
+/// symbol copies pick whole, except in the copy being edited.
+pub(crate) fn whole_units(vs: &VectorState, specs: &[PathSpec], t: Option<&[tree::VectorNode]>, inside: Vec<usize>) -> Vec<usize> {
+    let units = edit::expand_to_units(t, specs, &inside, crate::vops::scope(vs).as_deref());
+    if vs.isolation.as_ref().is_some_and(|i| i.symbol.is_some()) { units } else { crate::symbols_ui::whole_copies(specs, units) }
 }
 
 fn translate(dx: f64, dy: f64) -> Affine {
@@ -361,6 +384,9 @@ pub fn alt_is_ours(vs: &VectorState, session: &Session, d: Pt, scale: f64) -> bo
         return false;
     }
     let on_layer = vs.layer.as_deref() == Some(id);
+    if vs.mode.hides_handles() && session.tool() == Tool::SelectShape {
+        return true;
+    }
     if on_layer && (vs.widthing || vs.cutting || vs.nodes || vs.aiming || vs.building) {
         return true;
     }
@@ -402,6 +428,10 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     }
     if vs.cutting {
         return if editable { VDrag::Cut { pts: vec![d], down: p, far: false, straight: m.alt } } else { VDrag::Idle };
+    }
+    let pick = pickable(&specs, t.as_deref());
+    if let Some(vd) = crate::vtools::press(vs, &specs, &pick, d, p, m.shift, scale, editable) {
+        return vd;
     }
     // Point editing: the one selected shape's points and outline.
     if vs.nodes
@@ -454,7 +484,6 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
             return VDrag::Idle;
         }
         // Off every shape: a drag boxes points; a click ends point editing.
-        let pick = pickable(&specs, t.as_deref());
         if select::hit_test(&pick, d, SLACK / scale).is_none() {
             return VDrag::AnchorBox { index, from: d, to: d, base: vs.anchors.clone(), shift: m.shift, moved: false };
         }
@@ -467,10 +496,11 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     {
         return match handle {
             select::Handle::Rot => VDrag::Rotate { start: d, base: specs, bx, angle: 0.0 },
+            // Free Transform's side handles scale and shear.
+            _ if vs.mode == Mode::Free && select::is_side(handle) => VDrag::Shear { handle, base: specs, bx },
             _ => VDrag::Scale { handle, base: specs, bx },
         };
     }
-    let pick = pickable(&specs, t.as_deref());
     let hit = select::hit_test(&pick, d, SLACK / scale);
     if vs.nodes && hit != vs.sel.first().copied() {
         vs.nodes = false;
@@ -504,13 +534,16 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
             [vs.sel.clone(), unit].concat()
         };
         vs.select(&id, next);
+    } else if vs.mode == Mode::Group {
+        let next = crate::vtools::group_next(vs, &specs, &pick, t.as_deref(), hit);
+        vs.select(&id, next);
     } else if !vs.sel.contains(&hit) {
         vs.select(&id, unit);
     }
     if !vs.sel.contains(&hit) || !editable {
         return VDrag::Idle;
     }
-    VDrag::Move { grab: d, base: specs, press: p, live: false, copy: m.alt, hit }
+    VDrag::Move { grab: d, base: specs, press: p, live: false, copy: m.alt, hit, shift: m.shift }
 }
 
 pub fn drag(
@@ -532,12 +565,7 @@ pub fn drag(
             let pick = pickable(&specs, t.as_deref());
             let inside: Vec<usize> =
                 select::objects_in_rect(&pick, *start, *end).into_iter().filter(|&i| !pick[i].subpaths.is_empty()).collect();
-            let inside = edit::expand_to_units(t.as_deref(), &specs, &inside, crate::vops::scope(vs).as_deref());
-            let inside = if vs.isolation.as_ref().is_some_and(|i| i.symbol.is_some()) {
-                inside
-            } else {
-                crate::symbols_ui::whole_copies(&specs, inside)
-            };
+            let inside = whole_units(vs, &specs, t.as_deref(), inside);
             let next = if *shift { [before.clone(), inside].concat() } else { inside };
             vs.select(&id, next);
         }
@@ -566,6 +594,12 @@ pub fn drag(
             vs.drag_map = Some(m);
             commit(session, &id, map_selected(base, &vs.sel, &m), true);
         }
+        VDrag::Shear { handle, base, bx } => {
+            let m = select::side_shear_map(*bx, *handle, d, m.alt, m.shift);
+            vs.drag_map = Some(m);
+            commit(session, &id, map_selected(base, &vs.sel, &m), true);
+        }
+        VDrag::Tool(td) => crate::vtools::drag(td, vs, session, d, p, m.shift),
         VDrag::Rotate { start, base, bx, angle } => {
             let (mut map, mut a) = select::rotate_map(*bx, *start, d, m.shift);
             // Shift's 15° steps win over lining up with an edge.
@@ -679,7 +713,15 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
     // A move, Alt-drag copy, scale or turn that changed something is what
     // Transform Again repeats next.
     let map = vs.drag_map.take();
-    if let (Some(map), VDrag::Move { live: true, base, .. } | VDrag::Scale { base, .. } | VDrag::Rotate { base, .. }) = (map, &vd) {
+    if let (
+        Some(map),
+        VDrag::Move { live: true, base, .. }
+        | VDrag::Scale { base, .. }
+        | VDrag::Shear { base, .. }
+        | VDrag::Rotate { base, .. }
+        | VDrag::Tool(ToolDrag::Turn { base, .. }),
+    ) = (map, &vd)
+    {
         let copy = matches!(vd, VDrag::Move { copy: true, .. });
         let bx = select::geometry_box(vs.sel.iter().filter_map(|&i| base.get(i)));
         if let Some(bx) = bx.filter(|_| !is_identity_map(&map)) {
@@ -702,10 +744,13 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
             let sel = indices_of(session, &id, &ids);
             vs.select(&id, sel);
         }
-        VDrag::Move { live: false, hit, .. } => {
+        VDrag::Move { live: false, hit, shift, .. } => {
             // A click: a second one on the same shape edits its points
             // (a grouped shape's group is for isolation, V4).
-            let double = vs.last_click.is_some_and(|(t, q, h)| h == hit && time - t <= DOUBLE_S && q.distance(p) <= DOUBLE_PX);
+            let near = if vs.touch { DOUBLE_TOUCH_PX } else { DOUBLE_PX };
+            // With Direct Select one click is enough.
+            let double = (vs.mode == Mode::Direct && !shift)
+                || vs.last_click.is_some_and(|(t, q, h)| h == hit && time - t <= DOUBLE_S && q.distance(p) <= near);
             vs.last_click = Some((time, p, hit));
             if double {
                 vs.last_click = None;
@@ -841,9 +886,10 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                 let _ = session.execute(Command::SealHistory);
             }
         }
+        VDrag::Tool(td) => return crate::vtools::release(td, vs, session),
         VDrag::Say(msg) => return Some(msg),
         VDrag::Connector(c) => crate::connector_ui::release(&c, vs, session),
-        VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
+        VDrag::Move { .. } | VDrag::Scale { .. } | VDrag::Shear { .. } | VDrag::Rotate { .. } | VDrag::Node { .. } => {
             let _ = session.execute(Command::SealHistory);
         }
         VDrag::Aim { .. } | VDrag::Build { .. } => crate::vops::release(vd, vs, session),
@@ -881,6 +927,11 @@ impl NewShapeStyle {
     pub fn spec(&self, shape: &onepaint_stroke::shape::Shape) -> PathSpec {
         let line = matches!(shape, onepaint_stroke::shape::Shape::Line { .. });
         self.path_spec(onepaint_stroke::shape::shape_to_subpath(shape), !line)
+    }
+
+    /// Lines in the style, one object, never filled (Arc, Spiral, Grid).
+    pub fn lines(&self, subpaths: Vec<onepaint_stroke::bezier::Subpath>) -> PathSpec {
+        PathSpec { subpaths, ..self.path_spec(Default::default(), false) }
     }
 
     /// One subpath in the style (`vectorPathSpec`); `fillable` says whether
@@ -1216,7 +1267,9 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         let doc = [f64::from(session.doc().width), f64::from(session.doc().height)];
         crate::vsnap::overlay(painter, &t, &vs.hint, doc, &to);
     }
-    if vs.layer.as_deref() != Some(id.as_str()) || vs.sel.is_empty() {
+    let on_layer = vs.layer.as_deref() == Some(id.as_str());
+    crate::vtools::overlay(ui, vs, vd, &specs, on_layer, &to);
+    if !on_layer || vs.sel.is_empty() {
         return;
     }
     if vs.aiming || vs.building {
@@ -1266,7 +1319,8 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         VDrag::Move { live: true, copy: false, base, .. } => {
             base_box(base).map(|o| format!("Δx {:.0}  Δy {:.0}", b[0] - o[0], b[1] - o[1]))
         }
-        VDrag::Scale { .. } => Some(format!("{:.0} × {:.0}", b[2], b[3])),
+        VDrag::Tool(ToolDrag::Turn { live: true, read, .. }) => Some(read.clone()),
+        VDrag::Scale { .. } | VDrag::Shear { .. } => Some(format!("{:.0} × {:.0}", b[2], b[3])),
         VDrag::Rotate { angle, .. } => Some(format!("{:.1}°", angle.to_degrees())),
         _ => None,
     };
@@ -1280,7 +1334,7 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
     let editable = session.is_editable_vector_layer(&id);
     painter.add(egui::Shape::line(rect_pts(b, &to).to_vec(), line));
     // In Cut mode a press cuts rather than scales: no handles.
-    if !editable || vs.cutting {
+    if !editable || vs.cutting || vs.mode.hides_handles() {
         return;
     }
     let top = to(select::handle_point(b, select::Handle::N, 0.0));
@@ -1291,184 +1345,4 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         let at = to(select::handle_point(b, h, 0.0));
         painter.rect(egui::Rect::from_center_size(at, vec2(8.0, 8.0)), 0.0, Color32::WHITE, line, egui::StrokeKind::Middle);
     }
-}
-
-/// The arrowhead controls, folded behind Arrows ▾ (the bar is one full
-/// row): each end's kind, swap, the size of both, and ⋯
-/// for each end's own size, offset and flip.
-fn heads(ui: &mut Ui, next: &mut style::VectorStyle) {
-    use onepaint_stroke::arrowheads::{ArrowHeadKind, HEAD_OFFSET_MAX};
-    use onepaint_ui_kit::inline::{chip, dropdown_shown, inline_number};
-    use style::{HEAD_PCT_MAX, HEAD_PCT_MIN};
-    let id = ui.id().with("heads");
-    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if onepaint_ui_kit::inline::menu_chip(ui, "Arrows", open).on_hover_text("Arrowheads at the line's start and end").clicked() {
-        open = !open;
-        ui.data_mut(|d| d.insert_temp(id, open));
-    }
-    if !open {
-        return;
-    }
-    let names: Vec<&str> = std::iter::once("None").chain(ArrowHeadKind::ALL.iter().map(|k| k.label())).collect();
-    let pick = |ui: &mut Ui, label: &str, kind: &mut Option<ArrowHeadKind>| {
-        let at = kind.and_then(|k| ArrowHeadKind::ALL.iter().position(|x| *x == k)).map_or(0, |i| i + 1);
-        if let Some(i) = dropdown_shown(ui, label, names[at], &names, Some(at), true) {
-            *kind = i.checked_sub(1).map(|i| ArrowHeadKind::ALL[i]);
-        }
-    };
-    pick(ui, "Start", &mut next.start.kind);
-    ui.add_enabled_ui(next.start != next.end, |ui| {
-        if onepaint_ui_kit::icons::button(ui, "arrow-left-right", 24.0, false, "Swap the start and end arrowheads").clicked() {
-            std::mem::swap(&mut next.start, &mut next.end);
-        }
-    });
-    pick(ui, "End", &mut next.end.kind);
-    if next.start.kind.is_none() && next.end.kind.is_none() {
-        return;
-    }
-    let mut pct = next.head_scale();
-    if inline_number(ui, "Head", &mut pct, HEAD_PCT_MIN..=HEAD_PCT_MAX, "%", 0)
-        .on_hover_text("Arrowhead size: 100% is 4 × the line width long")
-        .changed()
-    {
-        (next.start.scale, next.end.scale) = (pct, pct);
-    }
-    let id = ui.id().with("head-options");
-    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if onepaint_ui_kit::icons::button(ui, "ellipsis", 24.0, open, "Arrowhead options: each end's size, offset along the line, and flip")
-        .clicked()
-    {
-        open = !open;
-        ui.data_mut(|d| d.insert_temp(id, open));
-    }
-    if !open {
-        return;
-    }
-    for (name, h) in [("Start", &mut next.start), ("End", &mut next.end)] {
-        let Some(kind) = h.kind else { continue };
-        inline_number(ui, &format!("{name} size"), &mut h.scale, HEAD_PCT_MIN..=HEAD_PCT_MAX, "%", 0);
-        inline_number(ui, &format!("{name} offset"), &mut h.offset, -HEAD_OFFSET_MAX..=HEAD_OFFSET_MAX, "px", 0)
-            .on_hover_text("Move the head along the line: + out past the end, − back over the line");
-        ui.add_enabled_ui(kind.flips(), |ui| {
-            if chip(ui, &format!("Flip {}", name.to_lowercase()), h.flip).on_hover_text("Point the head back into the line").clicked() {
-                h.flip = !h.flip;
-            }
-        });
-    }
-}
-
-/// The bar went from `shown` to `next`: that is now the style for new
-/// shapes, and Select Shape restyles its selection.
-fn apply_style(app: &mut App, shown: style::VectorStyle, next: style::VectorStyle) {
-    if next != shown {
-        let restyles = next.stroke != shown.stroke
-            || next.width != shown.width
-            || next.cap != shown.cap
-            || next.join != shown.join
-            || next.dash != shown.dash
-            || next.start != shown.start
-            || next.end != shown.end;
-        app.settings.vector_style = next.sane();
-        app.settings.save();
-        app.canvas.vector.style = next.sane();
-        if app.session.tool() == Tool::SelectShape && restyles {
-            restyle(app);
-        }
-    }
-}
-
-// ── The style bar ───────────────────────────────────────────────────────
-
-/// The vector style controls (Pen, Shape and Select Shape), and Select
-/// Shape's Fill, Recolour, Edit points, Arrange, Pathfinder and Path. With a selection the
-/// bar shows the first selected shape's style; an edit becomes the style
-/// for new shapes and restyles the selection (one undo step).
-pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
-    use onepaint_stroke::bezier::{LineCap, LineJoin};
-    use onepaint_ui_kit::inline::{chip, dropdown, inline_number};
-    use style::{DashPreset, FillFrom, StrokeStyle};
-    let selecting = app.session.tool() == Tool::SelectShape;
-    let saved = app.settings.vector_style.sane();
-    let first =
-        selecting.then(|| app.canvas.vector.sel.first().and_then(|&i| app.session.paths(app.session.active()).get(i).cloned())).flatten();
-    let shown = first.as_ref().and_then(|s| style::style_from_spec(s, &saved)).unwrap_or(saved);
-    let mut next = shown;
-    let kinds = ["Brush", "Plain"];
-    let cur = usize::from(shown.stroke == StrokeStyle::Plain);
-    if let Some(i) = crate::chrome::segmented(ui, &kinds, cur) {
-        next.stroke = if i == 1 { StrokeStyle::Plain } else { StrokeStyle::Brush };
-    }
-    if next.stroke == StrokeStyle::Plain {
-        let mut w = next.width;
-        if inline_number(ui, "W", &mut w, style::WIDTH_MIN..=style::WIDTH_MAX, "px", 1).changed() {
-            next.width = w;
-        }
-        let caps = [LineCap::Butt, LineCap::Round, LineCap::Square];
-        let at = caps.iter().position(|c| *c == next.cap).unwrap_or(1);
-        if let Some(i) = dropdown(ui, "Ends", &["Butt", "Round", "Square"], at, true) {
-            next.cap = caps[i];
-        }
-        let joins = [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel];
-        let at = joins.iter().position(|j| *j == next.join).unwrap_or(1);
-        if let Some(i) = dropdown(ui, "Corners", &["Miter", "Round", "Bevel"], at, true) {
-            next.join = joins[i];
-        }
-        let dashes = [DashPreset::Solid, DashPreset::Dash, DashPreset::Dot];
-        let at = dashes.iter().position(|d| *d == next.dash).unwrap_or(0);
-        if let Some(i) = dropdown(ui, "Line", &["Solid", "Dashed", "Dotted"], at, true) {
-            next.dash = dashes[i];
-        }
-    }
-    let at = usize::from(next.fill_from == FillFrom::Bg);
-    let from_label = if at == 1 { "Fill BG" } else { "Fill FG" };
-    if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, from_label, &["Fill from foreground", "Fill from background"], Some(at)) {
-        next.fill_from = if i == 1 { FillFrom::Bg } else { FillFrom::Fg };
-    }
-    apply_style(app, shown, next);
-    // Arrowheads come after the older controls, so those keep their places.
-    let arrows = |app: &mut App, ui: &mut Ui| {
-        let mut with = next;
-        if next.stroke == StrokeStyle::Plain {
-            heads(ui, &mut with);
-        }
-        apply_style(app, next, with);
-    };
-    if !selecting {
-        arrows(app, ui);
-        return None;
-    }
-    crate::vcut::bar(app, ui);
-    crate::vwidth::bar(app, ui);
-    let has = !app.canvas.vector.sel.is_empty();
-    if !has {
-        arrows(app, ui);
-        return None;
-    }
-    crate::connector_ui::bar(app, ui);
-    let colours = crate::vops::fill_picker(app, ui);
-    arrows(app, ui);
-    if onepaint_ui_kit::icons::button(
-        ui,
-        "palette",
-        26.0,
-        false,
-        "Recolour: stroke in the foreground colour; fills from the chosen swatch (a gradient runs foreground → background)",
-    )
-    .clicked()
-    {
-        recolor(app);
-    }
-    if app.canvas.vector.sel.len() == 1
-        && chip(ui, "Edit points", app.canvas.vector.nodes).on_hover_text("Edit points (Enter, or double-click)").clicked()
-    {
-        app.canvas.vector.nodes = !app.canvas.vector.nodes;
-    }
-    crate::vcut::average_menu(app, ui);
-    let dirs = [edit::Arrange::Front, edit::Arrange::Forward, edit::Arrange::Backward, edit::Arrange::Back];
-    let names = ["Bring to front", "Bring forward", "Send backward", "Send to back"];
-    if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, "Arrange", &names, None) {
-        arrange(app, dirs[i]);
-    }
-    crate::vops::shape_ops(app, ui);
-    colours
 }

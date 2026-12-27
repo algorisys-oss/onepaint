@@ -128,3 +128,4 @@ short by fixing entries, not by growing it.
 | 127 | Select Shape in the vector dock | A click on it ends Scissors, Width or Shape Builder | The mode stays on; Esc ends it | The button is unlit during a mode, so a click on it should do something |
 | 128 | Switching Pen and Curvature with a path half drawn | The path keeps the mode it began in; the switch is for the next one | The path is hidden until you switch back | Nothing disappears |
 | 129 | Shape Builder and gradient aiming | The task bar hides while aiming a gradient too | It stays up | It would cover the gradient's handles |
+| 130 | Shape opacity slider and number drags in Properties | Live while dragged, one undo step when let go | Applied when the control is let go | onepaint's vector edits are live everywhere |

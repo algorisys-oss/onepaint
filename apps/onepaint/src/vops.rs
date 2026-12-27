@@ -225,6 +225,7 @@ pub fn toggle_builder(app: &mut App, now: f64) {
     }
     let vs = &mut app.canvas.vector;
     (vs.building, vs.aiming, vs.nodes) = (true, false, false);
+    vs.mode = Default::default();
 }
 
 /// Swap the selection for `added` (at the front, or the back for Minus
@@ -707,9 +708,15 @@ pub fn shape_ops(app: &mut App, ui: &mut Ui) {
             None => {}
         }
     }
+    path_menu(app, ui);
+}
+
+/// Path ▾: every path operation.
+pub fn path_menu(app: &mut App, ui: &mut Ui) {
+    let now = ui.input(|i| i.time);
     let labels = path_items(app);
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-    if let Some(k) = menu_dropdown(ui, "Path", &labels, None) {
+    if let Some(k) = onepaint_ui_kit::inline::menu_dropdown(ui, "Path", &labels, None) {
         run_path_item(app, k, now);
     }
 }
@@ -818,7 +825,7 @@ fn colour(c: [f32; 3]) -> Color32 {
 
 /// Fill rings (even-odd) with screen-space scanline spans: egui fills only
 /// convex polygons, and pieces are not.
-fn fill_rings(painter: &egui::Painter, rings: &[Vec<Pos2>], color: Color32) {
+pub(crate) fn fill_rings(painter: &egui::Painter, rings: &[Vec<Pos2>], color: Color32) {
     let ys = rings.iter().flatten().map(|p| p.y);
     let (y0, y1) = ys.fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), y| (a.min(y), b.max(y)));
     if !y0.is_finite() || y1 - y0 > 4096.0 {

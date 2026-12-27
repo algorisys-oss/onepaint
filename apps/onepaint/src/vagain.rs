@@ -30,7 +30,7 @@ pub fn transform_again(app: &mut App, now: f64) -> bool {
         app.notify("Nothing to repeat yet: move, scale, turn or Transform Each the selection first", now);
         return false;
     };
-    let (layer, sel) = match target(app, "Select the shapes to transform, with Select Shape (A)") {
+    let (layer, sel) = match target(app, "Select the shapes to transform, with Select Shape (V)") {
         Ok(t) => t,
         Err(msg) => {
             app.notify(msg, now);

@@ -211,27 +211,27 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
             if chip(ui, "Fill", app.canvas.options.pen_fill).on_hover_text("Fill closed paths").clicked() {
                 app.canvas.options.pen_fill = !app.canvas.options.pen_fill;
             }
-            let _ = crate::vselect::style_bar(app, ui);
+            let _ = crate::vstyle::style_bar(app, ui);
             let r = menu_chip(ui, "Path", dock::showing(app, Popover::PenOptions, view)).on_hover_text("Selection, fill, stroke, mask");
             if r.clicked() {
                 open_below(app, Popover::PenOptions, r.rect, view);
             }
         }
         Tool::SelectShape => {
-            if let Some(at) = crate::vselect::style_bar(app, ui) {
+            if let Some(at) = crate::vstyle::style_bar(app, ui) {
                 open_below(app, Popover::GradientOptions, at, view);
             }
         }
         Tool::Shape => {
             use onepaint_stroke::shape::ShapeKind as K;
-            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Pencil, K::Blob, K::Connector];
+            let kinds = [K::Line, K::Ellipse, K::Rect, K::Polygon, K::Star, K::Arc, K::Spiral, K::Grid, K::Pencil, K::Blob, K::Connector];
+            let names = ["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Arc", "Spiral", "Rect. grid", "Pencil", "Blob", "Connector"];
             let o = &mut app.canvas.options;
             let cur = kinds.iter().position(|k| *k == o.shape_kind).unwrap_or(0);
-            if let Some(i) =
-                crate::chrome::segmented(ui, &["Line", "Ellipse", "Rectangle", "Polygon", "Star", "Pencil", "Blob", "Connector"], cur)
-            {
+            if let Some(i) = dropdown(ui, "Kind", &names, cur, false) {
                 o.shape_kind = kinds[i];
             }
+            extra_shape(ui, o);
             if matches!(o.shape_kind, K::Polygon | K::Star) {
                 let mut n = o.shape_sides as f32;
                 let label = if o.shape_kind == K::Star { "Points" } else { "Sides" };
@@ -261,12 +261,15 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
                 crate::connector_ui::options(ui, &mut o.connector);
             }
             // A blob is always a filled shape: Fill does not apply.
-            if !matches!(o.shape_kind, K::Line | K::Blob | K::Connector) && chip(ui, "Fill", o.shape_fill).clicked() {
+            if !matches!(o.shape_kind, K::Line | K::Blob | K::Connector)
+                && !o.shape_kind.is_extra()
+                && chip(ui, "Fill", o.shape_fill).clicked()
+            {
                 o.shape_fill = !o.shape_fill;
             }
             // On a vector layer the shape stays editable, in the vector style.
             if app.session.is_editable_vector_layer(app.session.active()) {
-                let _ = crate::vselect::style_bar(app, ui);
+                let _ = crate::vstyle::style_bar(app, ui);
             }
         }
         Tool::Artboard => crate::artboard_tool::bar(app, ui, now),
@@ -277,6 +280,35 @@ fn tool_options(app: &mut App, ui: &mut Ui, view: Rect, tool: Tool) {
                     crate::panel_ui::create_grid(app, l.rows, l.cols, now);
                 }
             }
+        }
+        _ => {}
+    }
+}
+
+/// The Spiral's turns and the Rectangular Grid's cells.
+pub fn extra_shape(ui: &mut Ui, o: &mut crate::canvas::ToolOptions) {
+    use onepaint_engine::vector::shape_extra::{GRID_DIV, SPIRAL_DECAY, SPIRAL_SEGMENTS};
+    use onepaint_stroke::shape::ShapeKind as K;
+    let whole = |r: std::ops::RangeInclusive<u32>| f64::from(*r.start())..=f64::from(*r.end());
+    let count = |ui: &mut Ui, label: &str, tip: &str, v: &mut u32, r| {
+        let mut n = f64::from(*v);
+        if inline_number(ui, label, &mut n, whole(r), "", 0).on_hover_text(tip).changed() {
+            *v = n.round() as u32;
+        }
+    };
+    match o.shape_kind {
+        K::Spiral => {
+            count(ui, "Segments", "Quarter turns", &mut o.extra.spiral_segments, SPIRAL_SEGMENTS);
+            let mut pct = o.extra.spiral_decay * 100.0;
+            let r = SPIRAL_DECAY.start() * 100.0..=SPIRAL_DECAY.end() * 100.0;
+            if inline_number(ui, "Decay", &mut pct, r, "%", 0).on_hover_text("Each quarter turn's radius, of the one outside it").changed()
+            {
+                o.extra.spiral_decay = pct / 100.0;
+            }
+        }
+        K::Grid => {
+            count(ui, "Columns", "Columns in the grid", &mut o.extra.grid_cols, GRID_DIV);
+            count(ui, "Rows", "Rows in the grid", &mut o.extra.grid_rows, GRID_DIV);
         }
         _ => {}
     }

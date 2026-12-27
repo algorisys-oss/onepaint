@@ -47,6 +47,7 @@ pub fn toggle(app: &mut App, now: f64) {
     // Cut mode belongs to this layer: a press elsewhere would clear it.
     vs.set_layer(&id);
     vs.cutting = true;
+    vs.mode = Default::default();
     app.notify("Cut: click an outline to cut the path there · drag across closed shapes to cut them (Alt: straight) · Esc to finish", now);
 }
 

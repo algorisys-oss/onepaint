@@ -177,10 +177,19 @@ fn placed_name(app: &App, id: &str) -> String {
 }
 
 /// The Symbols panel's Edit: select the first copy and edit it in place.
-fn edit(app: &mut App, id: &str, now: f64) {
-    for (layer, specs) in app.session.vector_layers() {
-        let parts = symbols::first_instance(&specs, id);
-        let Some(&first) = parts.first() else { continue };
+pub fn edit(app: &mut App, id: &str, now: f64) {
+    // The active layer's copy if it has one; never a locked layer, or a
+    // locked or hidden copy, which the canvas would not let you pick.
+    let active = app.session.active().to_string();
+    let mut layers = app.session.vector_layers();
+    layers.sort_by_key(|(l, _)| *l != active);
+    for (layer, specs) in layers {
+        if !app.session.is_editable_vector_layer(&layer) {
+            continue;
+        }
+        let of = |s: &PathSpec| s.symbol.as_ref().is_some_and(|l| l.id == id) && !s.locked && !s.hidden;
+        let Some(first) = specs.iter().position(of) else { continue };
+        let parts = symbols::instance_parts(&specs, first);
         let Some(link) = specs[first].symbol.clone() else { continue };
         if app.session.active() != layer {
             let _ = app.session.execute(Command::SetActiveLayer { id: layer.clone() });
@@ -194,6 +203,9 @@ fn edit(app: &mut App, id: &str, now: f64) {
         let e = SymbolEdit { layer: layer.clone(), id: link.id.clone(), instance: link.instance.clone(), before };
         vs.isolation = Some(crate::vselect::Isolation { group: String::new(), name: link.name.clone(), symbol: Some(e) });
         vs.select(&layer, vec![first]);
+        if let Some(b) = onepaint_engine::vector::select::geometry_box(parts.iter().filter_map(|&i| specs.get(i))) {
+            app.canvas.view.centre_on([b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]);
+        }
         app.notify(format!("Editing {} — every copy updates when you leave (Esc)", link.name), now);
         return;
     }
@@ -264,7 +276,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     let list = entries(app);
     if list.is_empty() {
         ui.label(
-            RichText::new("No symbols yet. Select shapes with Select Shape (A), then Path ▾ ▸ New Symbol.")
+            RichText::new("No symbols yet. Select shapes with Select Shape (V), then Path ▾ ▸ New Symbol.")
                 .font(theme::medium(12.0))
                 .color(t.fg_muted),
         );

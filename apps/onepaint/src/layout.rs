@@ -298,6 +298,8 @@ pub struct Layout {
     pub toolbar: ToolbarLayout,
     /// The tool each tool-bar group last held (`tool_flyout`).
     pub flyouts: BTreeMap<String, String>,
+    /// Vector tools left out of the dock (`customise_dock`).
+    pub hidden_tools: std::collections::BTreeSet<String>,
     #[serde(skip)]
     pub path: Option<PathBuf>,
 }
@@ -327,6 +329,7 @@ impl Default for Layout {
             groups: BTreeMap::new(),
             toolbar: ToolbarLayout::default(),
             flyouts: BTreeMap::new(),
+            hidden_tools: Default::default(),
             path: None,
         }
     }

@@ -1,5 +1,11 @@
 # Handoff
 
+NOW (2026-12-27): the v0.260.0 port is done and committed. Gates green: fmt,
+clippy, 1920 tests, format check. Next: push `dev`, fast-forward `main`,
+`scripts/release.sh 0.1.7 --yes --watch`, then check the site and downloads.
+If v0.1.7 is already tagged, only that last check is left.
+Divergence 130 is new.
+
 Last updated 2026-12-27. Read this first when picking the work back up.
 
 Current run (2026-12-26; user: "check happypaint for latest changes", then

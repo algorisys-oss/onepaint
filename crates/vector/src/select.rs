@@ -308,6 +308,11 @@ pub fn scale_map(b: Box2, handle: Handle, p: Pt, from_centre: bool, keep_aspect:
     Affine { a: sx, b: 0.0, c: 0.0, d: sy, e: fixed[0] - sx * fixed[0], f: fixed[1] - sy * fixed[1] }
 }
 
+/// A handle in the middle of a side.
+pub fn is_side(h: Handle) -> bool {
+    matches!(h, Handle::N | Handle::E | Handle::S | Handle::W)
+}
+
 /// Free Transform's side handle (happypaint v0.259.1): a drag across the
 /// side scales that axis, a drag along it shears, both at once, about the
 /// opposite side (`from_centre`: the centre). `constrain` keeps only the

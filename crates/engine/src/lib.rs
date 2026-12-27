@@ -96,6 +96,8 @@ pub enum Tool {
     Pen,
     /// Hand: drags pan the view.
     Hand,
+    /// Zoom: a click zooms in (Alt: out), a drag right or left smoothly.
+    Zoom,
     /// Comic panels: draw, cut, reshape and move frames (spec 30).
     Panel,
     /// Select Shape: pick, move, scale, rotate and point-edit the shapes of
@@ -109,7 +111,7 @@ pub enum Tool {
 impl Tool {
     /// Every tool, in declaration order. `index` is an exhaustive match, so
     /// adding a variant fails to compile until it is listed here too.
-    pub const ALL: [Tool; 21] = [
+    pub const ALL: [Tool; 22] = [
         Tool::Brush,
         Tool::Eraser,
         Tool::Fill,
@@ -131,6 +133,7 @@ impl Tool {
         Tool::Panel,
         Tool::SelectShape,
         Tool::Artboard,
+        Tool::Zoom,
     ];
 
     /// The tool's position in [`Tool::ALL`].
@@ -157,6 +160,7 @@ impl Tool {
             Tool::Panel => 18,
             Tool::SelectShape => 19,
             Tool::Artboard => 20,
+            Tool::Zoom => 21,
         }
     }
 }

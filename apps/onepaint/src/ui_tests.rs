@@ -12,16 +12,16 @@ fn harness_sized(w: f32, h: f32) -> Harness<'static, App> {
     Harness::builder().with_size(vec2(w, h)).with_max_steps(400).build_eframe(|cc| App::new(cc, None))
 }
 
-fn harness() -> Harness<'static, App> {
+pub(crate) fn harness() -> Harness<'static, App> {
     harness_sized(1200.0, 800.0)
 }
 
-fn press(h: &mut Harness<'_, App>, p: Pos2, pressed: bool, modifiers: egui::Modifiers) {
+pub(crate) fn press(h: &mut Harness<'_, App>, p: Pos2, pressed: bool, modifiers: egui::Modifiers) {
     h.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers });
     h.step();
 }
 
-fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
+pub(crate) fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
     h.event(Event::PointerMoved(from));
     h.step();
     press(h, from, true, Default::default());
@@ -33,7 +33,7 @@ fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
     h.run();
 }
 
-fn click_with(h: &mut Harness<'_, App>, p: Pos2, modifiers: egui::Modifiers) {
+pub(crate) fn click_with(h: &mut Harness<'_, App>, p: Pos2, modifiers: egui::Modifiers) {
     h.event(Event::PointerMoved(p));
     h.step();
     for pressed in [true, false] {
@@ -65,7 +65,18 @@ fn every_tool_is_reachable_from_the_tool_bar() {
     let mut h = harness();
     h.run();
     for (tool, label) in toolbar::tool_buttons() {
-        h.get_by_label(label).click();
+        if tool == Tool::Zoom {
+            // In the Navigate group, which shows Pan until then.
+            h.get_by_label("Pan (Navigate tools)").click();
+            h.run();
+            h.get_by_label("Pan (Navigate tools)").click();
+            h.run();
+            h.get_by_label("Zoom tool").click();
+        } else if tool == Tool::Hand {
+            h.get_by_label("Pan (Navigate tools)").click();
+        } else {
+            h.get_by_label(label).click();
+        }
         h.run();
         assert_eq!(h.state().session.tool(), tool, "{label}");
         // Leave Move so its transform doesn't linger between tools.
@@ -529,7 +540,7 @@ fn help_opens_the_manual() {
     assert_eq!(h.state().manual_section, want);
 }
 
-fn key(h: &mut Harness<'_, App>, key: egui::Key, modifiers: egui::Modifiers) {
+pub(crate) fn key(h: &mut Harness<'_, App>, key: egui::Key, modifiers: egui::Modifiers) {
     h.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
     h.step();
     h.event(Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
@@ -1103,7 +1114,7 @@ fn groups_isolate_and_shapes_compound_and_clip() {
     let id = h.state().session.active().to_string();
     let specs = vec![sq(100.0, 100.0, 100.0), sq(150.0, 150.0, 100.0), sq(400.0, 100.0, 100.0)];
     h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
     let sel = |h: &Harness<'_, App>| h.state().canvas.vector.sel.clone();
 
@@ -1256,7 +1267,7 @@ fn smart_guides_snap_a_moved_shape_to_its_neighbour() {
     // A at 300–400 (x), B further right at 600–700, both at y 300–400.
     let specs = vec![sq(300.0, 300.0), sq(600.0, 700.0)];
     h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     let at = |h: &Harness<'_, App>, d: [f64; 2]| {
         let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
         let s = v.doc_to_screen(d);
@@ -1323,7 +1334,7 @@ fn symbols_make_copy_edit_place_and_break() {
         .session
         .execute(Command::SetPathObjects { id: id.clone(), specs: vec![sq(100.0, 100.0), sq(250.0, 100.0)], tree: None, live: false })
         .unwrap();
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
     let at = |h: &Harness<'_, App>, d: [f64; 2]| {
         let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
@@ -1623,7 +1634,7 @@ fn shape_operations_build_combine_aim_and_offset() {
 
     // Select both with a marquee, then Shape Builder: drag from A's own
     // piece across the overlap merges them; B keeps the rest.
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     drag_doc(&mut h, [50.0, 50.0], [450.0, 350.0]);
     assert_eq!(h.state().canvas.vector.sel, [0, 1]);
     key(&mut h, egui::Key::M, egui::Modifiers::SHIFT);
@@ -1739,7 +1750,7 @@ fn select_shape_edits_the_shapes_of_a_vector_layer() {
     assert!((b0[0] - 100.0).abs() < 2.0 && (b0[2] - 200.0).abs() < 2.0, "{b0:?}");
 
     // Select Shape: a click inside picks it; a drag moves it, one step.
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     assert_eq!(h.state().session.tool(), Tool::SelectShape);
     click_doc(&mut h, [200.0, 150.0], egui::Modifiers::NONE);
     assert_eq!(h.state().canvas.vector.sel, [0]);
@@ -1878,7 +1889,7 @@ fn simplify_round_corners_and_join() {
     h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
     let id = h.state().session.active().to_string();
     h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     let paths = |h: &Harness<'_, App>| h.state().session.paths(&id);
     let count = |s: &PathSpec| s.subpaths.iter().map(|s| s.anchors.len()).sum::<usize>();
 
@@ -2014,7 +2025,7 @@ fn picked_points_move_average_and_delete() {
     h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
     let id = h.state().session.active().to_string();
     h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: vec![spec], tree: None, live: false }).unwrap();
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     h.state_mut().canvas.vector.select(&id, vec![0]);
     h.state_mut().canvas.vector.nodes = true;
     h.run();
@@ -2806,7 +2817,7 @@ fn transform_again_repeats_an_alt_drag_copy_and_select_same_finds_the_fills() {
     let (blue, red) = ([0.2, 0.4, 0.8], [0.9, 0.1, 0.1]);
     let specs = vec![sq(120.0, blue), sq(1500.0, red)];
     h.state_mut().session.execute(Command::SetPathObjects { id: vid.clone(), specs, tree: None, live: false }).unwrap();
-    key(&mut h, egui::Key::A, egui::Modifiers::NONE);
+    key(&mut h, egui::Key::V, egui::Modifiers::NONE);
     let at = |h: &Harness<'_, App>, d: [f64; 2]| {
         let (rect, v) = (h.state().canvas.screen_rect, h.state().canvas.view);
         let s = v.doc_to_screen(d);
@@ -3114,7 +3125,7 @@ fn settings_stay_as_wide_as_their_two_columns() {
 }
 
 /// A vector layer, made active, with the frame that follows it.
-fn on_vector_layer(h: &mut Harness<'_, App>) -> String {
+pub(crate) fn on_vector_layer(h: &mut Harness<'_, App>) -> String {
     h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
     h.run();
     h.state().session.active().to_string()
@@ -3140,7 +3151,14 @@ fn the_tool_dock_follows_the_layer() {
     for gone in ["Brush (B)", "Eraser (E)", "Smudge (S)", "Mixer brush (Shift+B)", "Fill (G)", "Gradient", "Liquify"] {
         assert!(h.query_by_label(gone).is_none(), "{gone} only paints pixels");
     }
-    for kept in ["Move / transform (V)", "Text (T)", "Eyedropper (I)", "Rectangle select (M)", toolbar::PAN_LABEL, "Select Shape (A)"] {
+    for kept in [
+        "Move / transform the layer (Ctrl+T)",
+        "Text (Type tools)",
+        "Eyedropper (I)",
+        "Rectangle select (M)",
+        toolbar::PAN_LABEL,
+        "Select shape (Select tools)",
+    ] {
         assert!(h.query_by_label(kept).is_some(), "{kept}");
     }
     assert_eq!(tool(&h), Tool::SelectShape, "the Brush gives way");
@@ -3249,7 +3267,7 @@ fn a_tool_group_opens_on_the_second_click() {
     h.step();
     h.step();
     assert!(h.state().session.tool() == Tool::SelectShape && h.state().canvas.vector.cutting);
-    h.get_by_label("Select Shape (A)").click();
+    h.get_by_label("Select shape (Select tools)").click();
     h.step();
     assert!(!h.state().canvas.vector.cutting);
 }

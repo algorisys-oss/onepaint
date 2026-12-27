@@ -29,6 +29,7 @@ mod canvas;
 mod chrome;
 mod clip;
 mod connector_ui;
+mod customise_dock;
 mod debug;
 mod dock;
 mod each_ui;
@@ -91,9 +92,14 @@ mod vcut;
 mod vector_io;
 mod vector_rows;
 mod vector_taskbar;
+#[cfg(test)]
+mod vector_tool_tests;
 mod vops;
+mod vprops;
 mod vselect;
 mod vsnap;
+mod vstyle;
+mod vtools;
 mod vwidth;
 
 use canvas::Canvas;
@@ -361,6 +367,8 @@ pub struct App {
     pub toast: Option<(String, f64)>,
     /// The buttons on the toast that offers a paint layer.
     pub dock_offer: Option<tool_dock::Offer>,
+    /// Customise toolbar is open.
+    pub customise_dock: bool,
     /// The tool dock following the active layer.
     pub dock_follow: tool_dock::Follow,
     /// The locked prompt (spec 67): its text and when it goes.
@@ -544,6 +552,7 @@ impl App {
             thumbs: thumbs::Thumbs::default(),
             toast: None,
             dock_offer: None,
+            customise_dock: false,
             dock_follow: Default::default(),
             locked: None,
             as_unlicensed: std::env::var("ONEPAINT_AS_UNLICENSED").is_ok_and(|v| v == "1"),
@@ -1464,6 +1473,9 @@ impl App {
         if !typing && self.session.tool() == Tool::SelectShape && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::M)) {
             vops::toggle_builder(self, now);
         }
+        // Read off the key event before it is taken: Ctrl may be up by now.
+        let held = |e: &egui::Event| matches!(e, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.command);
+        let ctrl_key = ctx.input(|i| i.events.iter().any(held));
         let mut fired = keymap::take_actions(ctx, &self.settings.keybindings, typing);
         fired.append(&mut self.queued_actions);
         let on = |a: Action| fired.contains(&a);
@@ -1769,6 +1781,12 @@ impl App {
                     self.notify("Nib dipped: full of ink", now);
                 }
             }
+            if on(Action::CustomiseToolbar) {
+                self.customise_dock = true;
+            }
+            if on(Action::ToolZoom) {
+                self.set_tool(Tool::Zoom);
+            }
             if on(Action::ToolPencil) {
                 self.set_tool(Tool::Shape);
                 self.canvas.options.shape_kind = onepaint_stroke::shape::ShapeKind::Pencil;
@@ -1790,7 +1808,7 @@ impl App {
                     vops::join(self, now);
                 }
             } else if on(Action::VectorJoin) {
-                self.notify("Select open paths with Select Shape (A) to join them", now);
+                self.notify("Select open paths with Select Shape (V) to join them", now);
             }
             if on(Action::VectorCut) {
                 vcut::toggle(self, now);
@@ -1802,7 +1820,7 @@ impl App {
                 text_shapes::create_outlines_here(self, now);
             }
             if on(Action::ToolSelectShape) {
-                self.set_tool(Tool::SelectShape);
+                vtools::key_direct(self, now);
             }
             if on(Action::ToolArtboard) {
                 self.set_tool(Tool::Artboard);
@@ -1815,8 +1833,9 @@ impl App {
                     timeline::step(self, 1);
                 }
             }
+            // V on a vector layer selects shapes; Ctrl/⌘+T always transforms.
             if on(Action::ToolMove) {
-                self.set_tool(Tool::Move);
+                if ctrl_key { self.set_tool(Tool::Move) } else { vtools::key_move(self) }
             }
             if self.session.transform_active() && sc(Modifiers::NONE, Key::Enter) {
                 self.commit_transform();
@@ -1959,6 +1978,7 @@ impl eframe::App for App {
         self.canvas.vector.sync(&self.session);
         // A symbol copy was left after editing: every copy follows it.
         symbols_ui::finish_edit(self, ui.input(|i| i.time));
+        vtools::finish_type(self, ui.input(|i| i.time));
         self.canvas.quick_shape = canvas::QuickShapePrefs {
             on: self.settings.quick_shape,
             hold_ms: self.settings.quick_shape_hold_ms,
@@ -1995,6 +2015,9 @@ impl eframe::App for App {
         sound_ui::after_canvas(self, ui.input(|i| i.time) * 1000.0);
         if let Some(tool) = self.canvas.wants_paint_layer.take() {
             tool_dock::offer(self, tool, ui.input(|i| i.time));
+        }
+        if let Some(kind) = self.canvas.wants_vector_layer.take() {
+            tool_dock::offer_vector(self, kind, ui.input(|i| i.time));
         }
         if let Some(msg) = self.canvas.notice.take() {
             self.notify(msg, ui.input(|i| i.time));
@@ -2092,6 +2115,7 @@ impl eframe::App for App {
         recolor_ui::show(self, &ctx);
         trace_ui::show(self, &ctx);
         each_ui::show(self, &ctx);
+        customise_dock::show(self, &ctx);
         loading::show(self, &ctx);
         let title = format!("{}{} — onepaint", if self.dirty() { "• " } else { "" }, self.session.doc().name);
         if title != self.title {

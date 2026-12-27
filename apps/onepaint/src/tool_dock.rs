@@ -34,13 +34,21 @@ pub struct Follow {
     pick: Option<Tool>,
 }
 
-/// A notice that offers a paint layer for `tool`. It shows its buttons for
+/// What a notice offers: a paint layer for the tool, or a vector one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Paint,
+    Vector,
+}
+
+/// A notice that offers a layer for `tool`. It shows its buttons for
 /// as long as `msg` is the notice on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
     pub msg: String,
     pub tool: Tool,
     pub layer: String,
+    pub want: Want,
 }
 
 pub fn is_paint_only(tool: Tool) -> bool {
@@ -110,7 +118,22 @@ fn tool_name(tool: Tool) -> &'static str {
 pub fn offer(app: &mut App, tool: Tool, now: f64) {
     let msg = format!("Vector layer — {} paints on a paint layer", tool_name(tool));
     app.toast = Some((msg.clone(), now + OFFER_SECS));
-    app.dock_offer = Some(Offer { msg, tool, layer: app.session.active().to_string() });
+    app.dock_offer = Some(Offer { msg, tool, layer: app.session.active().to_string(), want: Want::Paint });
+}
+
+/// Arc, Spiral and Rectangular Grid drawn on a paint layer: offer a vector
+/// layer to draw them on.
+pub fn offer_vector(app: &mut App, kind: onepaint_stroke::shape::ShapeKind, now: f64) {
+    use onepaint_stroke::shape::ShapeKind as K;
+    let name = match kind {
+        K::Arc => "The Arc",
+        K::Spiral => "The Spiral",
+        _ => "The Rectangular Grid",
+    };
+    let msg = format!("Paint layer — {name} draws editable shapes on a vector layer");
+    app.toast = Some((msg.clone(), now + OFFER_SECS));
+    let layer = app.session.active().to_string();
+    app.dock_offer = Some(Offer { msg, tool: Tool::Shape, layer, want: Want::Vector });
 }
 
 /// Pick a tool as a person asks for one (shortcut, command palette): a
@@ -129,7 +152,16 @@ pub fn pick(app: &mut App, tool: Tool, now: f64) -> bool {
 pub fn accept(app: &mut App, o: &Offer, convert: bool, now: f64) {
     app.toast = None;
     app.dock_offer = None;
-    let cmd = if convert { Command::RasterizePath { id: o.layer.clone() } } else { Command::AddLayer };
+    if o.want == Want::Vector && !app.require(Feature::VectorLayers) {
+        return;
+    }
+    let cmd = if o.want == Want::Vector {
+        Command::CreateVectorLayer { name: None }
+    } else if convert {
+        Command::RasterizePath { id: o.layer.clone() }
+    } else {
+        Command::AddLayer
+    };
     if let Err(e) = app.session.execute(cmd) {
         app.notify(e.to_string(), now);
         return;

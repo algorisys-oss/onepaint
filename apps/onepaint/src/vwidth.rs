@@ -48,6 +48,7 @@ pub fn toggle(app: &mut App, now: f64) {
     vs.anchors.clear();
     vs.set_layer(&id);
     vs.widthing = true;
+    vs.mode = Default::default();
     app.notify(HINT, now);
 }
 

@@ -351,7 +351,11 @@ fn toast(app: &mut App, ctx: &egui::Context, screen: egui::Rect) {
             popover_frame(ui).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(msg);
-                    if offer.is_some() {
+                    if offer.as_ref().is_some_and(|o| o.want == crate::tool_dock::Want::Vector) {
+                        if widgets::secondary_button(ui, "New vector layer above", 170.0).clicked() {
+                            accept = Some(false);
+                        }
+                    } else if offer.is_some() {
                         if widgets::secondary_button(ui, "New paint layer above", 160.0).clicked() {
                             accept = Some(false);
                         }
@@ -1450,6 +1454,11 @@ fn properties(app: &mut App, ui: &mut Ui) {
     if app.session.doc().layer(&active).is_some_and(|l| l.adjustment.is_some()) {
         crate::adjust::layer_panel(app, ui);
     } else if app.session.doc().find(&active).is_some() {
+        // A vector layer: the picked shapes first (happypaint v0.260.0).
+        if app.session.is_path_layer(&active) {
+            crate::vprops::panel(app, ui);
+            widgets::hairline(ui);
+        }
         // A pixel, text or path layer, or a group: its layer style (spec 56).
         crate::styles_ui::panel(app, ui);
     } else {
@@ -1828,11 +1837,16 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     crate::dock::fit_width(ui, 300.0);
     widgets::section_label(ui, "Shape");
-    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star, K::Pencil, K::Blob, K::Connector];
+    let kinds = [K::Line, K::Rect, K::Ellipse, K::Polygon, K::Star, K::Arc, K::Spiral, K::Grid, K::Pencil, K::Blob, K::Connector];
+    let names = ["Line", "Rect", "Ellipse", "Polygon", "Star", "Arc", "Spiral", "Rect. grid", "Pencil", "Blob", "Connector"];
     let cur = kinds.iter().position(|k| *k == app.canvas.options.shape_kind).unwrap_or(0);
-    if let Some(i) = segmented(ui, &["Line", "Rect", "Ellipse", "Polygon", "Star", "Pencil", "Blob", "Connector"], cur) {
-        app.canvas.options.shape_kind = kinds[i];
-    }
+    ui.horizontal_wrapped(|ui| {
+        for (i, name) in names.iter().enumerate() {
+            if onepaint_ui_kit::inline::chip(ui, name, i == cur).clicked() {
+                app.canvas.options.shape_kind = kinds[i];
+            }
+        }
+    });
     if matches!(app.canvas.options.shape_kind, K::Polygon | K::Star) {
         let mut n = app.canvas.options.shape_sides as f32;
         let label = if app.canvas.options.shape_kind == K::Star { "Points" } else { "Sides" };
@@ -1845,6 +1859,9 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
         if widgets::slider_row(ui, "Inner %", &mut pct, 10.0..=95.0, |v| format!("{v:.0}%")).changed() {
             app.canvas.options.shape_inner = onepaint_stroke::shape::clamp_inner(pct as f64 / 100.0);
         }
+    }
+    if app.canvas.options.shape_kind.is_extra() {
+        ui.horizontal(|ui| crate::options_row::extra_shape(ui, &mut app.canvas.options));
     }
     if app.canvas.options.shape_kind.is_freehand() {
         use onepaint_engine::vector::pencil::{MAX_PENCIL_SMOOTH, MIN_PENCIL_SMOOTH, clamp_pencil_smooth};
@@ -1862,7 +1879,7 @@ fn shape_options(app: &mut App, ui: &mut Ui) {
         ui.horizontal(|ui| crate::connector_ui::options(ui, &mut app.canvas.options.connector));
     }
     // A blob is always a filled shape: Fill does not apply.
-    if !matches!(app.canvas.options.shape_kind, K::Line | K::Blob | K::Connector) {
+    if !matches!(app.canvas.options.shape_kind, K::Line | K::Blob | K::Connector) && !app.canvas.options.shape_kind.is_extra() {
         widgets::toggle(ui, &mut app.canvas.options.shape_fill, "Fill");
     }
     ui.label(

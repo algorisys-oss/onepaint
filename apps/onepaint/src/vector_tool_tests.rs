@@ -1,0 +1,391 @@
+//! The vector toolbox of happypaint v0.259.1 to v0.260.0, driven with real
+//! pointer and key events (`test-vector-tools.mjs`, `test-vector-props.mjs`).
+
+use crate::layout::PanelId;
+use crate::tool_flyout::{Pick, choose};
+use crate::ui_tests::{click_with, drag, harness, key, on_vector_layer, press};
+use crate::vtools::{Mode, pick};
+use crate::{App, dock};
+use egui::{Event, Key, Modifiers, Pos2, pos2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use onepaint_engine::vector::select::geometry_box;
+use onepaint_engine::{Command, Tool};
+use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, PathStroke, ShapeBlend, StrokeKind, Subpath};
+use onepaint_stroke::shape::ShapeKind;
+
+type H<'a> = Harness<'a, App>;
+
+fn poly(pts: &[[f64; 2]], closed: bool) -> PathSpec {
+    let paint = PathFill { color: [0.2, 0.5, 0.9], opacity: 1.0, ..Default::default() };
+    let stroke = PathStroke { kind: Some(StrokeKind::Plain), size: 6.0, color: [0.1, 0.1, 0.1], opacity: 1.0, ..Default::default() };
+    PathSpec {
+        subpaths: vec![Subpath { anchors: pts.iter().map(|p| PathAnchor::corner(p[0], p[1])).collect(), closed }],
+        fill: closed.then_some(paint),
+        stroke: (!closed).then_some(stroke),
+        ..Default::default()
+    }
+}
+
+fn square(x: f64, y: f64) -> PathSpec {
+    poly(&[[x, y], [x + 200.0, y], [x + 200.0, y + 200.0], [x, y + 200.0]], true)
+}
+
+fn setup(specs: Vec<PathSpec>) -> (H<'static>, String) {
+    let mut h = harness();
+    h.run();
+    let id = on_vector_layer(&mut h);
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
+    h.run();
+    (h, id)
+}
+
+fn mode(h: &mut H<'_>, m: Mode) {
+    assert!(pick(h.state_mut(), m));
+    h.run();
+}
+
+fn at(h: &H<'_>, d: [f64; 2]) -> Pos2 {
+    let p = h.state().canvas.doc_to_win(d);
+    pos2(p[0] as f32, p[1] as f32)
+}
+
+fn drag_doc(h: &mut H<'_>, pts: &[[f64; 2]]) {
+    let win: Vec<Pos2> = pts.iter().map(|d| at(h, *d)).collect();
+    h.event(Event::PointerMoved(win[0]));
+    h.step();
+    press(h, win[0], true, Modifiers::NONE);
+    for w in win.windows(2) {
+        for i in 1..=10 {
+            h.event(Event::PointerMoved(w[0] + (w[1] - w[0]) * (i as f32 / 10.0)));
+            h.step();
+        }
+    }
+    press(h, win[win.len() - 1], false, Modifiers::NONE);
+    h.step();
+}
+
+fn click(h: &mut H<'_>, d: [f64; 2]) {
+    let p = at(h, d);
+    click_with(h, p, Modifiers::NONE);
+}
+
+fn sel(h: &H<'_>) -> Vec<usize> {
+    h.state().canvas.vector.sel.clone()
+}
+
+fn boxes(h: &H<'_>, id: &str) -> Vec<[f64; 4]> {
+    h.state().session.paths(id).iter().filter_map(|s| geometry_box([s])).collect()
+}
+
+fn near(a: f64, b: f64, tol: f64) {
+    assert!((a - b).abs() <= tol, "{a} is not {b}");
+}
+
+#[test]
+fn v_selects_shapes_on_a_vector_layer_and_a_edits_points() {
+    let (mut h, id) = setup(vec![square(500.0, 300.0)]);
+    let paint = h.state().session.doc().root[0].id().to_string();
+    h.state_mut().set_tool(Tool::Pen);
+    key(&mut h, Key::V, Modifiers::NONE);
+    assert_eq!((h.state().session.tool(), h.state().canvas.vector.mode), (Tool::SelectShape, Mode::Select));
+    click(&mut h, [600.0, 400.0]);
+    assert!(sel(&h) == [0] && !h.state().canvas.vector.nodes);
+    // A: one click on a shape shows its points; A again goes back.
+    key(&mut h, Key::A, Modifiers::NONE);
+    assert_eq!(h.state().canvas.vector.mode, Mode::Direct);
+    click(&mut h, [600.0, 400.0]);
+    assert!(h.state().canvas.vector.nodes);
+    key(&mut h, Key::A, Modifiers::NONE);
+    assert_eq!(h.state().canvas.vector.mode, Mode::Select);
+    // Ctrl+T transforms the layer, and so does V with several layers picked.
+    key(&mut h, Key::T, Modifiers::COMMAND);
+    assert_eq!(h.state().session.tool(), Tool::Move);
+    h.state_mut().set_tool(Tool::Pen);
+    h.state_mut().layer_picks = vec![id.clone(), paint.clone()];
+    key(&mut h, Key::V, Modifiers::NONE);
+    assert_eq!(h.state().session.tool(), Tool::Move);
+    // On a paint layer V is Move.
+    h.state_mut().layer_picks.clear();
+    h.state_mut().set_tool(Tool::Brush);
+    h.state_mut().session.execute(Command::SetActiveLayer { id: paint }).unwrap();
+    h.run();
+    key(&mut h, Key::V, Modifiers::NONE);
+    assert_eq!(h.state().session.tool(), Tool::Move);
+}
+
+#[test]
+fn group_select_takes_one_shape_then_its_group() {
+    let (mut h, id) = setup(vec![square(300.0, 300.0), square(600.0, 300.0), square(900.0, 300.0)]);
+    mode(&mut h, Mode::Select);
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    crate::vops::group(h.state_mut(), false, 0.0);
+    h.state_mut().canvas.vector.select(&id, vec![]);
+    h.run();
+    mode(&mut h, Mode::Group);
+    click(&mut h, [400.0, 400.0]);
+    assert_eq!(sel(&h), [0]);
+    click(&mut h, [400.0, 400.0]);
+    assert_eq!(sel(&h), [0, 1]);
+}
+
+#[test]
+fn the_lasso_picks_what_it_goes_round() {
+    let (mut h, id) = setup(vec![square(300.0, 300.0), square(800.0, 300.0)]);
+    mode(&mut h, Mode::Lasso);
+    let before = boxes(&h, &id);
+    drag_doc(&mut h, &[[250.0, 250.0], [550.0, 250.0], [550.0, 550.0], [250.0, 550.0], [250.0, 260.0]]);
+    assert_eq!(sel(&h), [0]);
+    assert_eq!(boxes(&h, &id), before, "nothing moved");
+}
+
+#[test]
+fn rotate_scale_and_reflect_turn_about_the_reference_point() {
+    let (mut h, id) = setup(vec![poly(&[[500.0, 300.0], [700.0, 300.0], [700.0, 400.0], [500.0, 400.0]], true)]);
+    mode(&mut h, Mode::Rotate);
+    // Nothing picked: a notice says what to do.
+    drag_doc(&mut h, &[[800.0, 350.0], [800.0, 450.0]]);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Rotate: select shapes first")));
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    let undo = h.state().session.history_len();
+    // From the right of the centre to below it: a quarter turn.
+    drag_doc(&mut h, &[[800.0, 350.0], [750.0, 480.0], [600.0, 550.0]]);
+    let b = boxes(&h, &id)[0];
+    near(b[2], 100.0, 2.0);
+    near(b[3], 200.0, 2.0);
+    near(b[0] + b[2] / 2.0, 600.0, 1.0);
+    assert_eq!(h.state().session.history_len(), undo + 1, "one undo step");
+    // Transform Again turns it back upright.
+    key(&mut h, Key::D, Modifiers::COMMAND);
+    near(boxes(&h, &id)[0][2], 200.0, 3.0);
+
+    // A click sets the reference point; Scale is about it.
+    mode(&mut h, Mode::Scale);
+    let b = boxes(&h, &id)[0];
+    click(&mut h, [b[0], b[1]]);
+    assert_eq!(h.state().session.history_len(), undo + 2, "a click changes nothing");
+    drag_doc(&mut h, &[[b[0] + 100.0, b[1] + 50.0], [b[0] + 200.0, b[1] + 100.0]]);
+    let c = boxes(&h, &id)[0];
+    near(c[0], b[0], 2.0);
+    near(c[2], b[2] * 2.0, 6.0);
+
+    // Reflect across an upright line right of the shape.
+    mode(&mut h, Mode::Reflect);
+    let x = c[0] + c[2] + 30.0;
+    click(&mut h, [x, c[1]]);
+    drag_doc(&mut h, &[[x, c[1] + 20.0], [x, c[1] + 150.0]]);
+    near(boxes(&h, &id)[0][0], x + 30.0, 4.0);
+}
+
+#[test]
+fn free_transform_shears_from_a_side() {
+    let (mut h, id) = setup(vec![square(500.0, 300.0)]);
+    mode(&mut h, Mode::Free);
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.run();
+    // The right side dragged down slants the top and bottom edges.
+    drag_doc(&mut h, &[[700.0, 400.0], [700.0, 480.0]]);
+    let b = boxes(&h, &id)[0];
+    near(b[2], 200.0, 2.0);
+    near(b[3], 280.0, 4.0);
+}
+
+#[test]
+fn the_path_brushes_smooth_erase_and_join() {
+    let line = |y: f64| poly(&[[300.0, y], [900.0, y]], false);
+    let (mut h, id) = setup(vec![line(300.0), line(500.0)]);
+    mode(&mut h, Mode::Erase);
+    drag_doc(&mut h, &[[600.0, 260.0], [600.0, 340.0]]);
+    assert_eq!(h.state().session.paths(&id).len(), 3, "the line splits");
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!(h.state().session.paths(&id).len(), 2, "in one step");
+    // Join the two right-hand ends.
+    mode(&mut h, Mode::Join);
+    drag_doc(&mut h, &[[900.0, 300.0], [900.0, 500.0]]);
+    let specs = h.state().session.paths(&id);
+    assert!(specs.len() == 1 && !specs[0].subpaths[0].closed && specs[0].subpaths[0].anchors.len() == 4, "{specs:?}");
+    // And its own two ends.
+    drag_doc(&mut h, &[[300.0, 300.0], [300.0, 500.0]]);
+    assert!(h.state().session.paths(&id)[0].subpaths[0].closed);
+    // Smooth off the outline says how; along a zigzag it changes it.
+    let zig: Vec<[f64; 2]> = (0..20).map(|i| [300.0 + 30.0 * f64::from(i), if i % 2 == 0 { 600.0 } else { 612.0 }]).collect();
+    h.state_mut()
+        .session
+        .execute(Command::SetPathObjects { id: id.clone(), specs: vec![poly(&zig, false)], tree: None, live: false })
+        .unwrap();
+    mode(&mut h, Mode::Smooth);
+    let before = h.state().session.paths(&id);
+    drag_doc(&mut h, &[[300.0, 200.0], [500.0, 200.0]]);
+    assert_eq!(h.state().session.paths(&id), before);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Smooth:")));
+    drag_doc(&mut h, &[[300.0, 606.0], [870.0, 606.0]]);
+    let after = h.state().session.paths(&id);
+    assert!(after[0].subpaths[0].anchors.len() < before[0].subpaths[0].anchors.len(), "fewer points");
+}
+
+#[test]
+fn a_locked_layer_keeps_its_shapes() {
+    let (mut h, id) = setup(vec![square(500.0, 300.0)]);
+    let props = onepaint_engine::LayerProps { locked: Some(true), ..Default::default() };
+    h.state_mut().session.execute(Command::SetLayerProps { id: id.clone(), props }).unwrap();
+    h.run();
+    let before = h.state().session.paths(&id);
+    for m in [Mode::Rotate, Mode::Scale, Mode::Reflect, Mode::Free, Mode::Smooth, Mode::Erase, Mode::Join] {
+        mode(&mut h, m);
+        h.state_mut().canvas.vector.select(&id, vec![0]);
+        drag_doc(&mut h, &[[480.0, 350.0], [720.0, 390.0]]);
+        assert_eq!(h.state().session.paths(&id), before, "{m:?}");
+    }
+}
+
+#[test]
+fn type_on_a_path_starts_with_a_click_on_an_outline() {
+    let (mut h, _) = setup(vec![square(500.0, 300.0)]);
+    mode(&mut h, Mode::TypePath);
+    click(&mut h, [200.0, 200.0]);
+    assert_eq!(h.state().session.tool(), Tool::SelectShape);
+    click(&mut h, [600.0, 300.0]);
+    assert_eq!(h.state().session.tool(), Tool::Text);
+    let app = h.state();
+    assert!(app.session.texts(app.session.active())[0].on_path.is_some());
+}
+
+#[test]
+fn arc_spiral_and_grid_are_unfilled_shapes_on_a_vector_layer() {
+    let (mut h, id) = setup(Vec::new());
+    h.state_mut().canvas.options.shape_fill = true;
+    for (n, kind) in [ShapeKind::Arc, ShapeKind::Spiral, ShapeKind::Grid].into_iter().enumerate() {
+        choose(h.state_mut(), Pick::Shape(kind), 0.0);
+        h.run();
+        drag_doc(&mut h, &[[400.0, 300.0], [700.0, 500.0]]);
+        let specs = h.state().session.paths(&id);
+        assert_eq!(specs.len(), n + 1, "{kind:?}: one object");
+        assert!(specs[n].fill.is_none() && specs[n].stroke.is_some(), "{kind:?}");
+    }
+    // On a paint layer nothing is drawn; the notice makes a vector layer.
+    let paint = h.state().session.doc().root[0].id().to_string();
+    h.state_mut().session.execute(Command::SetActiveLayer { id: paint }).unwrap();
+    h.run();
+    choose(h.state_mut(), Pick::Shape(ShapeKind::Spiral), 0.0);
+    h.step();
+    let (n, layers) = (h.state().session.history_len(), h.state().session.doc().root.len());
+    drag_doc(&mut h, &[[400.0, 300.0], [700.0, 500.0]]);
+    assert_eq!(h.state().session.history_len(), n);
+    h.get_by_label("New vector layer above").click();
+    h.run();
+    let app = h.state();
+    assert_eq!(app.session.doc().root.len(), layers + 1);
+    assert!(app.session.is_path_layer(app.session.active()) && app.session.tool() == Tool::Shape);
+}
+
+#[test]
+fn the_zoom_tool_clicks_and_drags() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().set_tool(Tool::Zoom);
+    h.run();
+    let c = h.state().canvas.screen_rect.center();
+    let scale = |h: &H<'_>| h.state().canvas.view.scale;
+    let under = |h: &H<'_>| {
+        let app = h.state();
+        app.canvas.view.screen_to_doc([f64::from(c.x - app.canvas.stage.left()), f64::from(c.y - app.canvas.stage.top())])
+    };
+    let (s0, d0) = (scale(&h), under(&h));
+    click_with(&mut h, c, Modifiers::NONE);
+    near(scale(&h), s0 * 2.0, 1e-6);
+    near(under(&h)[0], d0[0], 0.01);
+    click_with(&mut h, c, Modifiers::ALT);
+    near(scale(&h), s0, 1e-6);
+    drag(&mut h, c, c + egui::vec2(200.0, 0.0));
+    near(scale(&h), s0 * 2.0, 1e-3);
+    near(under(&h)[0], d0[0], 0.01);
+    assert_eq!(h.state().session.history_len(), 0, "nothing painted");
+}
+
+#[test]
+fn the_vector_toolbar_can_be_customised() {
+    let (mut h, _) = setup(Vec::new());
+    h.get_by_label("Vector tools").click();
+    h.run();
+    assert!(h.state().customise_dock);
+    for tool in ["Scissors and Knife", "Width", "Shape Builder", "Free Transform", "Rotate", "Reflect", "Scale", "Rectangle", "Connector"] {
+        let name = h.query_all_by_label(tool).last().unwrap_or_else(|| panic!("{tool}"));
+        name.click();
+        h.run();
+    }
+    h.get_by_label("Done").click();
+    h.run();
+    assert_eq!(h.state().layout.hidden_tools.len(), 9);
+    assert!(h.query_all_by_label_contains("(Modify tools)").count() == 0, "an empty group leaves");
+    assert!(h.query_by_label("Ellipse (Shapes tools)").is_some(), "the next tool takes the button");
+    h.state_mut().customise_dock = true;
+    h.run();
+    h.get_by_label("Reset").click();
+    h.run();
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().layout.hidden_tools.is_empty() && !h.state().customise_dock);
+    assert!(h.query_by_label("Scissors and Knife (Modify tools)").is_some());
+}
+
+#[test]
+fn properties_follow_the_selected_shapes() {
+    let (mut h, id) = setup(vec![square(500.0, 300.0), PathSpec { blend: Some(ShapeBlend::Screen), ..square(800.0, 300.0) }]);
+    mode(&mut h, Mode::Select);
+    dock::set_panel_open(h.state_mut(), PanelId::Properties, true);
+    h.run();
+    assert!(h.query_by_label("No shapes selected").is_some());
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.run();
+    assert!(h.query_by_label("1 shape selected").is_some());
+    let undo = h.state().session.history_len();
+    crate::vprops::set_look(h.state_mut(), None, Some(0.5), Some(ShapeBlend::Multiply));
+    h.run();
+    let s = &h.state().session.paths(&id)[0];
+    assert_eq!((s.opacity, s.blend), (Some(0.5), Some(ShapeBlend::Multiply)));
+    assert_eq!(h.state().session.history_len(), undo + 1);
+    // Full opacity and Normal leave nothing in the file.
+    crate::vprops::set_look(h.state_mut(), None, Some(1.0), Some(ShapeBlend::Normal));
+    let s = h.state().session.paths(&id)[0].clone();
+    assert_eq!((s.opacity, s.blend), (None, None));
+
+    // Two shapes that differ read mixed.
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    h.run();
+    assert!(h.query_by_label("2 shapes selected").is_some());
+    crate::vprops::set_look(h.state_mut(), None, None, Some(ShapeBlend::Darken));
+    h.run();
+    assert!(h.state().session.paths(&id).iter().all(|s| s.blend == Some(ShapeBlend::Darken)), "one choice sets both");
+
+    // Shapes that differ in opacity: the field reads mixed, and typing the
+    // value it would fall back to still sets it.
+    let look = [PathSpec { opacity: Some(0.3), ..square(500.0, 300.0) }, square(800.0, 300.0)];
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: look.to_vec(), tree: None, live: false }).unwrap();
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    h.run();
+    let field = h
+        .get_all_by_role_and_label(egui::accesskit::Role::SpinButton, "Opacity")
+        .find(|n| n.value().as_deref() == Some("mixed"))
+        .expect("the shape's opacity reads mixed")
+        .rect();
+    click_with(&mut h, field.center(), Modifiers::NONE);
+    key(&mut h, Key::A, Modifiers::COMMAND);
+    h.event(Event::Text("100".into()));
+    h.step();
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    assert!(h.state().session.paths(&id).iter().all(|s| s.opacity.is_none()));
+
+    // A typed width, with arithmetic, about the reference point.
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.state_mut().settings.transform_ref = onepaint_engine::transform_numeric::RefPoint::TOP_LEFT;
+    h.run();
+    let w = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "W").rect().center();
+    click_with(&mut h, w, Modifiers::NONE);
+    key(&mut h, Key::A, Modifiers::COMMAND);
+    h.event(Event::Text("*2".into()));
+    h.step();
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    let b = boxes(&h, &id)[0];
+    near(b[0], 500.0, 0.01);
+    near(b[2], 400.0, 0.01);
+}

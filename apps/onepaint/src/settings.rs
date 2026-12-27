@@ -312,6 +312,8 @@ const SOUNDS: (&str, &str) = (
     "Drawing sounds",
     "The sound of the real tool while you draw: a pencil's scratch, charcoal's rasp, a nib on paper, a felt marker, the airbrush's hiss. Louder and brighter as you draw faster or press harder. Other brushes stay silent.",
 );
+const DOCK_TOOLS: (&str, &str) =
+    ("Vector toolbar tools", "Choose which tools the vector toolbar shows; a group with none left is not shown.");
 const DOCK: (&str, &str) = (
     "Tool dock follows the layer",
     "On a vector layer the tool dock shows the vector tools and hides the ones that only paint pixels; a paint layer brings them back. Off keeps one dock for every layer.",
@@ -370,7 +372,8 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
     let docs = [AUTOSAVE, PICTURE, TABS, MAX_TABS];
     let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, SIDE, PLACEMENT, SOUNDS];
     let cursor = [CURSOR, CURSOR_COLOR, SCROLLBARS, TITLE_BAR, TIP, THICKNESS];
-    let interface = [UI_SIZE, DOCK];
+    let interface = [UI_SIZE, DOCK, DOCK_TOOLS];
+    let hidden = app.layout.hidden_tools.len();
     let keys = shortcut_hits(&q, &s.keybindings);
     if !any(&docs) && !any(&brush) && !any(&cursor) && !any(&interface) && !hit(STEPS) && keys == 0 {
         ui.label(RichText::new("No setting matches.").color(t.fg_muted));
@@ -499,6 +502,17 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
                 row(ui, DOCK.0, DOCK.1);
                 let label = if s.dock_follows_layer { "On" } else { "Off" };
                 widgets::toggle(ui, &mut s.dock_follows_layer, label);
+            }
+            if hit(DOCK_TOOLS) {
+                row(ui, DOCK_TOOLS.0, DOCK_TOOLS.1);
+                ui.horizontal(|ui| {
+                    if widgets::secondary_button(ui, "Customise…", 110.0).clicked() {
+                        app.customise_dock = true;
+                    }
+                    if hidden > 0 {
+                        ui.label(egui::RichText::new(format!("{hidden} hidden")).color(onepaint_ui_kit::Tokens::get(ui.ctx()).fg_muted));
+                    }
+                });
             }
             if any(&interface) {
                 widgets::hairline(ui);

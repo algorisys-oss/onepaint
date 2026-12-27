@@ -134,6 +134,23 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "B, E, G… offer New paint layer above or Convert to paint; the current tool stays until you choose",
             ),
             (
+                "V, A and Ctrl+T",
+                "On a vector layer V is Select Shape and A is Direct Select (one click shows a shape's points); Ctrl/⌘+T moves the whole layer",
+            ),
+            (
+                "Rotate, Reflect, Scale",
+                "Modify group: click to set the reference point, then drag. Free Transform also shears: drag the middle of a side along it",
+            ),
+            (
+                "Smooth, Path Eraser, Join",
+                "Draw group: drag along an outline to smooth it, across it to remove that part, or from one open end to another to join them",
+            ),
+            (
+                "Properties",
+                "The sliders button on the task bar: typed position, size and turn, opacity and blend of each shape, fill, stroke and corners",
+            ),
+            ("Customise toolbar", "Click the VECTOR heading to choose which tools the vector toolbar shows"),
+            (
                 "Task bar",
                 "Under selected shapes: Unite, Minus Front, Group, Clipping mask and Compound path (two or more); Edit points and Ungroup (one); Join, Delete and More",
             ),
@@ -147,7 +164,7 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Brush or Plain stroke; Plain has a width, ends, corners and dashes. The fill comes from the foreground or background swatch",
             ),
             (
-                "Select Shape (A)",
+                "Select Shape (V)",
                 "Click a shape to pick it, Shift-click to add or remove, drag on empty canvas to pick what the box touches",
             ),
             ("Move, copy", "Drag a picked shape; Alt-drag moves a copy. Ctrl/⌘+J duplicates, Ctrl/⌘+C / X / V copy, cut and paste shapes"),

@@ -42,6 +42,31 @@ pub fn inline_number(
     number_field(ui, label, value, range, suffix, decimals, None)
 }
 
+/// [`inline_number`] for several things at once: `None` (they differ) shows
+/// "mixed", and any typed number, even `fallback`, counts as a change.
+#[allow(clippy::too_many_arguments)]
+pub fn inline_number_mixed(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut Option<f64>,
+    fallback: f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+    decimals: usize,
+) -> Response {
+    let Some(v) = value.as_mut() else {
+        // Off the fallback by less than any decimal shown, so typing it differs.
+        const OFF: f64 = 1e-7;
+        let mut v = if fallback > *range.start() { fallback - OFF } else { fallback + OFF };
+        let r = field(ui, label, &mut v, range, suffix, decimals, None, true);
+        if r.changed() {
+            *value = Some((v * 1e6).round() / 1e6);
+        }
+        return r;
+    };
+    number_field(ui, label, v, range, suffix, decimals, None)
+}
+
 /// `Label [12.5 mm]`: a length kept in document px and shown in a display
 /// unit (`unit`, `px_per` px each). A typed number may name another unit
 /// (`10mm`, `2in`, `72pt + 10mm`): `factor` gives how many `unit`s one of it
@@ -76,6 +101,20 @@ fn number_field(
     decimals: usize,
     units: Option<crate::eval_expr::UnitFactor<'_>>,
 ) -> Response {
+    field(ui, label, value, range, suffix, decimals, units, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+    decimals: usize,
+    units: Option<crate::eval_expr::UnitFactor<'_>>,
+    mixed: bool,
+) -> Response {
     let t = Tokens::get(ui.ctx());
     let l = ui.label(egui::RichText::new(label).font(theme::medium(12.0)).color(t.fg_muted));
     // The base for `*2` and `50%` is the value when typing began: egui
@@ -99,16 +138,17 @@ fn number_field(
         let s = if unit.is_empty() || units.is_some() { s } else { s.strip_suffix(unit.as_str()).unwrap_or(s) };
         crate::eval_expr::evaluate_with_units(s, base, units)
     };
-    ui.add(
-        egui::DragValue::new(value)
-            .range(range)
-            .suffix(suffix)
-            .max_decimals(decimals)
-            .speed(1.0)
-            .custom_parser(parse)
-            .update_while_editing(false),
-    )
-    .labelled_by(l.id)
+    let mut drag = egui::DragValue::new(value)
+        .range(range)
+        .suffix(if mixed { "" } else { suffix })
+        .max_decimals(decimals)
+        .speed(1.0)
+        .custom_parser(parse)
+        .update_while_editing(false);
+    if mixed {
+        drag = drag.custom_formatter(|_, _| "mixed".into());
+    }
+    ui.add(drag).labelled_by(l.id)
 }
 
 /// A chip that reads pressed when `on`; the caller flips it on click.

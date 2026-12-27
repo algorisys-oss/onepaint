@@ -64,7 +64,7 @@ const ITEMS: &[Item] = &[
     Item::Tool(Tool::Text, "type", "Text (T)"),
     Item::Tool(Tool::Pen, "pen-tool", "Pen (P)"),
     Item::Tool(Tool::Shape, "square", "Shape (U)"),
-    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
+    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (V or A on a vector layer)"),
     Item::Sep,
     Item::Tool(
         Tool::Artboard,
@@ -82,7 +82,7 @@ const ITEMS: &[Item] = &[
     Item::Undo,
     Item::Redo,
     Item::Sep,
-    Item::Tool(Tool::Hand, "hand", PAN_LABEL),
+    Item::Fly(Fly::Navigate),
     Item::ClearLayer,
     Item::Zen,
     Item::Ink,
@@ -93,15 +93,15 @@ const ITEMS: &[Item] = &[
 /// tools and Pan are in both.
 const VECTOR_ITEMS: &[Item] = &[
     Item::Kind,
-    Item::Tool(Tool::SelectShape, "mouse-pointer-2", "Select Shape (A)"),
-    Item::Tool(Tool::Move, "move", "Move / transform (V)"),
+    Item::Fly(Fly::Select),
+    Item::Tool(Tool::Move, "move", "Move / transform the layer (Ctrl+T)"),
     Item::Sep,
     Item::Fly(Fly::Draw),
     Item::Fly(Fly::Shapes),
     Item::Connector,
     Item::Fly(Fly::Modify),
     Item::Sep,
-    Item::Tool(Tool::Text, "type", "Text (T)"),
+    Item::Fly(Fly::Type),
     Item::Tool(Tool::Eyedropper, "pipette", "Eyedropper (I)"),
     Item::Tool(
         Tool::Artboard,
@@ -118,7 +118,7 @@ const VECTOR_ITEMS: &[Item] = &[
     Item::Undo,
     Item::Redo,
     Item::Sep,
-    Item::Tool(Tool::Hand, "hand", PAN_LABEL),
+    Item::Fly(Fly::Navigate),
     Item::ClearLayer,
     Item::Zen,
     Item::Ink,
@@ -134,7 +134,9 @@ impl Item {
     }
 }
 
-pub const PAN_LABEL: &str = "Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button";
+/// The Navigate group's button while it holds Pan.
+#[cfg(test)]
+pub const PAN_LABEL: &str = "Pan (Navigate tools)";
 pub const GRIP_LABEL: &str = "Drag to move · double-click to flip orientation";
 
 /// Tools without a button of their own, and how they are reached (none now).
@@ -146,9 +148,13 @@ pub const NO_BUTTON: &[(Tool, &str)] = &[];
 pub fn tool_buttons() -> Vec<(Tool, &'static str)> {
     ITEMS
         .iter()
-        .filter_map(|i| match i {
-            Item::Tool(t, _, l) => Some((*t, *l)),
-            _ => None,
+        .flat_map(|i| match i {
+            Item::Tool(t, _, l) => vec![(*t, *l)],
+            Item::Fly(f) => {
+                let tool = |e: &tool_flyout::Entry| if let Pick::Tool(t) = e.pick { Some((t, e.label)) } else { None };
+                f.entries().iter().filter_map(tool).collect()
+            }
+            _ => Vec::new(),
         })
         .collect()
 }
@@ -157,7 +163,28 @@ pub fn tool_buttons() -> Vec<(Tool, &'static str)> {
 fn items(app: &App) -> Vec<Item> {
     let (sliders, ink) = (app.settings.side_sliders, crate::dip_ink_ui::shown(app));
     let all = if crate::tool_dock::vector(app) { VECTOR_ITEMS } else { ITEMS };
-    all.iter().copied().filter(|i| !(sliders && matches!(i, Item::Undo | Item::Redo)) && (*i != Item::Ink || ink)).collect()
+    let vector = crate::tool_dock::vector(app);
+    let mut out: Vec<Item> = all
+        .iter()
+        .copied()
+        .filter(|i| !(sliders && matches!(i, Item::Undo | Item::Redo)) && (*i != Item::Ink || ink) && !(vector && left_out(app, *i)))
+        .collect();
+    // A group with every tool hidden leaves no gap.
+    out.dedup_by(|a, b| *a == Item::Sep && matches!(b, Item::Sep | Item::Kind));
+    out
+}
+
+/// Hidden in Customise toolbar: the tool, or every tool of the group.
+fn left_out(app: &App, i: Item) -> bool {
+    let hidden = |k| crate::customise_dock::hidden(app, k);
+    match i {
+        Item::Fly(f) => tool_flyout::visible(app, f).is_empty(),
+        Item::Connector => hidden("tool:connector"),
+        Item::Tool(Tool::Move, ..) => hidden("tool:move"),
+        Item::Tool(Tool::Eyedropper, ..) => hidden("tool:eyedropper"),
+        Item::Tool(Tool::Artboard, ..) => hidden("tool:artboard"),
+        _ => false,
+    }
 }
 
 fn button_count(items: &[Item]) -> usize {
@@ -233,7 +260,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, view: Rect, stage_bottom: f32, t
                         ui.add_space(GROUP_GAP);
                     }
                     if row.items == [Item::Kind] {
-                        kind_heading(ui, grid.x);
+                        kind_heading(app, ui, grid.x);
                         continue;
                     }
                     ui.horizontal(|ui| {
@@ -463,9 +490,7 @@ fn item(app: &mut App, ui: &mut Ui, it: Item, view: Rect) {
     let tool = app.session.tool();
     match it {
         Item::Tool(t, icon, label) => {
-            // Select Shape's modes have buttons of their own in the vector dock.
-            let vector = crate::tool_dock::vector(app);
-            let on = tool == t && !(vector && t == Tool::SelectShape && !tool_flyout::no_mode(app));
+            let on = tool == t;
             if button(ui, icon, on, label).clicked() {
                 // Again on the brush or eraser: the brushes. Other tools'
                 // options are in the options row (spec 65).
@@ -473,9 +498,8 @@ fn item(app: &mut App, ui: &mut Ui, it: Item, view: Rect) {
                     dock::toggle(app, Popover::Brushes, view);
                 }
                 app.set_tool(t);
-                if vector && t == Tool::SelectShape {
-                    let v = &mut app.canvas.vector;
-                    (v.cutting, v.widthing, v.building) = (false, false, false);
+                if t == Tool::SelectShape {
+                    crate::vtools::set_mode(&mut app.canvas.vector, crate::vtools::Mode::Select);
                 }
             }
         }
@@ -515,13 +539,19 @@ fn button(ui: &mut Ui, icon: &str, on: bool, label: &str) -> egui::Response {
     icons::sized_button(ui, icon, BTN, ICON, on, label, label)
 }
 
-/// VECTOR over the vector toolbox.
-fn kind_heading(ui: &mut Ui, width: f32) {
+/// VECTOR over the vector toolbox: opens Customise toolbar.
+fn kind_heading(app: &mut App, ui: &mut Ui, width: f32) {
     let t = Tokens::get(ui.ctx());
-    let (rect, r) = ui.allocate_exact_size(vec2(width, KIND_H), Sense::hover());
+    let (rect, r) = ui.allocate_exact_size(vec2(width, KIND_H), Sense::click());
+    if r.hovered() {
+        ui.painter().rect_filled(rect, t.radius_sm, t.hover);
+    }
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, "VECTOR", onepaint_ui_kit::theme::semibold(9.0), t.accent);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Vector tools"));
-    r.on_hover_text("The active layer is a vector layer: these are the vector tools (Settings ▸ Tool dock follows the layer)");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Vector tools"));
+    let tip = "The active layer is a vector layer: these are the vector tools. Click to choose which ones show";
+    if r.on_hover_text(tip).clicked() {
+        app.customise_dock = true;
+    }
 }
 
 #[cfg(test)]

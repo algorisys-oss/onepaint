@@ -34,13 +34,13 @@ On a **vector layer** the rail shows the vector tools instead, under a small VEC
 - **Eraser** (`E`) erases with eraser brushes, or with any brush when you pick **All brushes** in its library.
 - **Fill** (`G`) fills the area of similar colour you click. **Tolerance** sets how similar; **Grow** spreads the fill a few pixels under line art. **Wash** turns the fill into a watercolour wash that spreads and dries.
 - **Eyedropper** (`I`) picks a colour from what you see. With any tool, `Alt`-click does the same, and on a touch screen you can touch and hold.
-- **Move** (`V`) moves, scales and rotates the layer or the selection. Use the options row to flip, rotate in steps, **Distort** the corners or **Warp** a grid, then **Apply** (or press `Enter`) or **Cancel** (`Esc`).
+- **Move** (`V`, or `Ctrl/⌘+T`) moves, scales and rotates the layer or the selection. Use the options row to flip, rotate in steps, **Distort** the corners or **Warp** a grid, then **Apply** (or press `Enter`) or **Cancel** (`Esc`).
 - **Smudge** (`S`) drags paint around with the current brush's shape.
 - **Mixer** (`Shift+B`) mixes the paint on the brush with the paint on the canvas. See *Wet media and paper*.
 - **Gradient** fills with a gradient as you drag, either into the pixels or as a live gradient fill layer.
 - **Liquify** pushes, twirls, pinches or expands the picture, or reconstructs it back.
 - **Text** (`T`), **Pen** (`P`), **Shape** (`U`) and **Panel** have sections of their own below.
-- **Pan** (`H`) moves the view.
+- **Pan** (`H`) moves the view. **Zoom** shares its button: click to zoom in, `Alt`-click to zoom out, or drag right and left.
 - **Selection tools:** rectangle (`M`), ellipse, lasso (`L`), polygon and magic wand (`W`). See *Selections and transform*.
 
 The rail also has **Undo** and **Redo** (when the side sliders are off), **Clear layer** and **Zen mode**.
@@ -123,9 +123,15 @@ Click with the Text tool to add text; turn on **Wrap** in the text panel to wrap
 
 Pick a vector layer and the tool rail swaps to the **vector toolbox**. The painting tools (Brush, Eraser, Smudge, Mixer, Fill, Gradient and Liquify) are hidden, because they only paint pixels; a paint layer brings them back. A tool that works on both kinds of layer stays picked. A painting tool gives way to **Select Shape**, or to the vector tool you used last. **Settings ▸ Interface ▸ Tool dock follows the layer** turns this off.
 
-- **A button with a corner mark** holds a group: **Draw** (Pen, Curvature, Pencil, Blob Brush), **Shapes** (Rectangle, Ellipse, Polygon, Star, Line) and **Modify** (Scissors and Knife, Width, Shape Builder). Click it to use the tool it shows. Click it again, right-click it, or press and hold with a finger or pen to list the group by name. `Esc` closes the list.
+- **A button with a corner mark** holds a group: **Select** (Select Shape, Direct Select, Group Select, Lasso), **Draw** (Pen, Curvature, Pencil, Blob Brush, Smooth, Path Eraser, Join), **Shapes** (Rectangle, Ellipse, Polygon, Star, Line, Arc, Spiral, Rectangular grid, Connector), **Modify** (Free Transform, Rotate, Reflect, Scale, Scissors and Knife, Width, Shape Builder), **Type** (Text, Type on a path) and **Navigate** (Pan, Zoom). Click it to use the tool it shows. Click it again, right-click it, or press and hold with a finger or pen to list the group by name. `Esc` closes the list.
+- **`V` is Select Shape** on a vector layer and **`A` is Direct Select**, which shows a shape's points with one click. `Ctrl/⌘+T` moves the whole layer.
+- **Rotate, Reflect and Scale** work on the selected shapes about a reference point. Click to set the point, then drag. **Free Transform** also shears: drag the middle of a side along that side.
+- **Smooth, Path Eraser and Join** are brushes for paths. Drag along an outline to smooth it, across it to remove that part, or from one open end to another to join them.
+- **Arc, Spiral and Rectangular grid** are drawn as lines, with their own settings in the options row. They need a vector layer; on a paint layer the notice offers one.
+- **Customise toolbar**: click the VECTOR heading, or use **Settings ▸ Interface ▸ Vector toolbar tools**, to choose which tools the rail shows. A hidden tool still works from the command palette.
 - **A painting shortcut on a vector layer**, such as `B` or `E`, keeps your tool and offers **New paint layer above** or **Convert to paint**. So does touching the layer with a painting tool.
-- **The task bar** appears under the shapes you select. With two or more: Unite, Minus Front, Group, Clipping mask and Compound path. With one: Edit points and Ungroup. Always: Join, Delete and **More**, the full shape menu. It hides while you drag, and while you edit points, cut, set widths or use Shape Builder.
+- **The task bar** appears under the shapes you select. With two or more: Unite, Minus Front, Group, Clipping mask and Compound path. With one: Edit points and Ungroup. Always: Join, Delete, **Properties** and **More**, the full shape menu. It hides while you drag, and while you edit points, cut, set widths or use Shape Builder.
+- **The Properties panel** follows the selected shapes. Type an exact position, size or turn; lengths take units (`10mm`, `2in`) and arithmetic (`*2`, `50%`). Below are fill, stroke, corner radius, and the settings of a connector or symbol. **Opacity** and **Blend** belong to the shape itself: its fill, stroke and arrowheads fade together, and it blends with the shapes below it on the same layer. A field reads *mixed* when the shapes differ.
 
 ## Rulers, guides, symmetry and perspective
 Open the **Guides** button in the header, or the **View ▸ Guides** menu.
