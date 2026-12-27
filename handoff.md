@@ -67,6 +67,20 @@ are left out.
   Files: `packaging/{linux,windows,macos,icons}`, `scripts/icons.py`,
   `build.yml`, `scripts/update_feed.py`, site, README, manual. Test with a
   `workflow_dispatch` run on `dev` before tagging.
+- User, 2026-12-27: "Also once done check if our file format is compatible
+  with happypaint, also the app is performance, no unnecessary renderings
+  etc.". Files: `scripts/format-compat/run.sh`, all 20 pass (18 of
+  happypaint's own from every generation, 2 made with every field).
+  Drawing: guard tests `an_idle_window_draws_no_frames`,
+  `hovering_does_not_composite_the_drawing_again`; the selection outline now
+  rests while another window has the keyboard. These go into v0.1.7.
+- Trial build 52094728100 (2026-12-27): Linux, five distributions and Windows
+  passed; macOS found no runner and was started again. Ship only once macOS
+  has passed too, since its `.dmg` steps have never run.
+- happypaint has unreleased v0.260.0 work (vector properties panel, shape
+  opacity and blend mode): not ported. User, 2026-12-27: "lets wait
+  happypaint to complete its work". So v0.1.7 is on hold too: do not tag or
+  publish until the user says so, or says to ship without v0.260.0.
 - Presets and tips come from `scripts/export-brushes`; Pencil Tooth is
   generated in Rust, so don't copy its PNG.
 - `THIRD_PARTY_NOTICES.md` (spectral.js, photocraft) ships in every archive.

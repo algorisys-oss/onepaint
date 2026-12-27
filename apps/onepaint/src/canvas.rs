@@ -607,6 +607,9 @@ pub struct Canvas {
     /// Spec 38 warm-up: the layer it is for, and its tiles still to warm.
     warm_layer: Option<String>,
     warm_queue: Vec<(i32, i32)>,
+    /// Frames that composited any tile.
+    #[cfg(test)]
+    pub composite_frames: usize,
     /// Brush cursor look (Settings ▸ Cursor).
     pub cursor: CursorPrefs,
     /// Present-only view modes (grayscale, print preview, gamut warning).
@@ -704,6 +707,8 @@ impl Canvas {
             cpu_only: Default::default(),
             lod: 0,
             warm_layer: None,
+            #[cfg(test)]
+            composite_frames: 0,
             warm_queue: Vec::new(),
             view_modes: Default::default(),
             press: None,
@@ -2161,8 +2166,9 @@ impl Canvas {
                 },
             ));
         }
-        if session.selection().is_some() {
+        if session.selection().is_some() && ui.input(|i| i.focused) {
             // Marching ants animate; ~20 fps is plenty and keeps idle CPU low.
+            // They stand still while another window has the keyboard.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
         self.draw_overlays(ui, rect, session, hover, space_held, r_held, &resp);
@@ -2258,6 +2264,10 @@ impl Canvas {
             programs = progs;
             cpu.extend(forced);
             order = cpu;
+        }
+        #[cfg(test)]
+        {
+            self.composite_frames += 1;
         }
         let batch = rayon::current_num_threads().max(1);
         let start = std::time::Instant::now();

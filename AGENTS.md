@@ -183,6 +183,7 @@ cargo fmt --all
 cargo run -p onepaint          # or ./dev-start.sh
 scripts/release.sh             # tag a release; only when the user asks
 scripts/site.py OUT 0.1.5      # build the website into OUT
+scripts/format-compat/run.sh   # happypaint reads what onepaint saves (needs bun)
 ```
 
 The UI is tested with `egui_kittest`: tests in `apps/onepaint/src/main.rs`

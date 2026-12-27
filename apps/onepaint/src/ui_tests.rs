@@ -3367,3 +3367,89 @@ fn the_curvature_pen_fits_a_curve_through_the_clicks() {
     let specs = h.state().session.paths(&id);
     assert!(specs.len() == 2 && !specs[1].subpaths[0].closed);
 }
+
+/// How long the app would sleep now, once it has had two seconds to settle.
+fn idle_sleep(h: &mut Harness<'_, App>) -> std::time::Duration {
+    let mut sleep = std::time::Duration::ZERO;
+    for _ in 0..120 {
+        h.step();
+        sleep = h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        if sleep >= std::time::Duration::from_secs(1) {
+            break;
+        }
+    }
+    sleep
+}
+
+/// Nothing may ask for frames for ever: a painting app left open must not
+/// drain the battery.
+#[test]
+fn an_idle_window_draws_no_frames() {
+    let mut h = harness();
+    let mut busy = Vec::new();
+    for tool in Tool::ALL {
+        h.state_mut().set_tool(tool);
+        let sleep = idle_sleep(&mut h);
+        if sleep < std::time::Duration::from_secs(1) {
+            busy.push(format!("{tool:?}: {sleep:?}"));
+        }
+    }
+    h.state_mut().set_tool(Tool::Brush);
+    for p in [
+        Popover::Manual,
+        Popover::Brushes,
+        Popover::Color,
+        Popover::NewDoc,
+        Popover::Selection,
+        Popover::Fill,
+        Popover::Adjustments,
+        Popover::Filter,
+        Popover::Guides,
+        Popover::Export,
+        Popover::Help,
+        Popover::Gallery,
+        Popover::Settings,
+        Popover::BrushStudio,
+        Popover::CommandPalette,
+        Popover::Licence,
+    ] {
+        h.state_mut().popover = Some(p);
+        let sleep = idle_sleep(&mut h);
+        if sleep < std::time::Duration::from_secs(1) {
+            busy.push(format!("{p:?}: {sleep:?}"));
+        }
+        h.state_mut().popover = None;
+    }
+    assert!(busy.is_empty(), "these keep drawing: {busy:#?}");
+}
+
+/// The selection outline moves only in the window being used.
+#[test]
+fn the_selection_outline_rests_in_the_background() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().session.execute(Command::SelectAll).unwrap();
+    assert!(idle_sleep(&mut h) < std::time::Duration::from_secs(1), "it moves in front");
+    h.input_mut().focused = false;
+    h.event(Event::WindowFocused(false));
+    assert!(idle_sleep(&mut h) >= std::time::Duration::from_secs(1), "it rests behind");
+}
+
+/// Moving the pointer or opening a menu redraws the window, not the drawing.
+#[test]
+fn hovering_does_not_composite_the_drawing_again() {
+    let mut h = harness();
+    idle_sleep(&mut h);
+    let before = h.state().canvas.composite_frames;
+    assert!(before > 0, "the first frames composite it");
+    for i in 0..40 {
+        h.event(Event::PointerMoved(pos2(200.0 + 15.0 * i as f32, 150.0 + 10.0 * i as f32)));
+        h.step();
+    }
+    h.state_mut().popover = Some(Popover::Settings);
+    idle_sleep(&mut h);
+    assert_eq!(h.state().canvas.composite_frames, before);
+    h.state_mut().popover = None;
+    drag(&mut h, pos2(500.0, 400.0), pos2(600.0, 420.0));
+    assert!(h.state().canvas.composite_frames > before, "a stroke does");
+}
