@@ -1,0 +1,105 @@
+/* The colours are the app's own theme tokens (crates/ui_kit/src/theme.rs). */
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(fonts/Inter-Regular.ttf); }
+@font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(fonts/Inter-SemiBold.ttf); }
+
+:root {
+  color-scheme: light dark;
+  --bg: #f2f2f4;
+  --raised: #ffffff;
+  --border: #d9d9de;
+  --fg: #1d1d1f;
+  --muted: #5f5f65;
+  --accent: #1f62d0;
+  --on-accent: #ffffff;
+  --s1: 8px;
+  --s2: 16px;
+  --s3: 32px;
+  --s4: 72px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1a1a1a;
+    --raised: #242424;
+    --border: #38383d;
+    --fg: #f2f2f2;
+    --muted: #a8a8a8;
+    --accent: #7eacff;
+    --on-accent: #10131a;
+  }
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: var(--s2); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 1.0625rem/1.6 Inter, system-ui, sans-serif;
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 32px); }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+img { display: block; max-width: 100%; height: auto; }
+code, kbd { font: 0.88em ui-monospace, "JetBrains Mono", monospace; overflow-wrap: anywhere; }
+kbd, .manual code { background: var(--raised); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+
+h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; margin: 0 0 var(--s2); }
+h1 { font-size: clamp(2.1rem, 5.5vw, 3.5rem); letter-spacing: -0.025em; max-width: 17ch; }
+h2 { font-size: 1.75rem; letter-spacing: -0.015em; }
+h3 { font-size: 1.0625rem; margin-bottom: var(--s1); }
+p { margin: 0 0 var(--s2); max-width: 65ch; }
+.muted { color: var(--muted); }
+
+header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding-block: var(--s2); }
+.name { font-weight: 600; color: var(--fg); text-decoration: none; margin-right: auto; }
+nav { display: flex; flex-wrap: wrap; gap: 0 var(--s2); }
+nav a { color: var(--fg); text-decoration: none; padding: 6px 0; }
+nav a:hover { text-decoration: underline; }
+
+.hero { padding-top: clamp(32px, 7vw, 72px); }
+.lead { font-size: 1.25rem; color: var(--muted); max-width: 52ch; margin-bottom: var(--s3); }
+.shot { border: 1px solid var(--border); border-radius: 10px; margin: var(--s3) 0 0; overflow: hidden; background: var(--raised); }
+.shot figcaption { padding: 12px var(--s2); color: var(--muted); font-size: 0.94rem; }
+
+.button {
+  display: inline-block;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  text-decoration: none;
+  padding: 12px 20px;
+  border-radius: 8px;
+}
+.button:hover { filter: brightness(1.08); }
+
+section { padding-top: var(--s4); }
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--s3); }
+.features p { margin: 0; color: var(--muted); }
+
+.systems { list-style: none; margin: var(--s3) 0; padding: 0; border-top: 1px solid var(--border); }
+.systems li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s3);
+  align-items: center;
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.systems p { margin: 0 0 var(--s1); }
+.systems p:last-child { margin: 0; }
+@media (max-width: 640px) { .systems li { grid-template-columns: minmax(0, 1fr); } }
+
+footer { margin-top: var(--s4); border-top: 1px solid var(--border); padding: var(--s3) 0; color: var(--muted); font-size: 0.94rem; }
+
+.manual { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: var(--s4); padding-top: var(--s3); }
+.manual aside ol { list-style: none; margin: 0; padding: 0; position: sticky; top: var(--s2); max-height: calc(100vh - 32px); overflow: auto; }
+.manual aside a { display: block; padding: 4px 0; color: var(--muted); text-decoration: none; font-size: 0.94rem; }
+.manual aside a:hover { color: var(--fg); text-decoration: underline; }
+.manual h1 { font-size: 2.25rem; }
+.manual section { padding-top: var(--s3); }
+.manual ul { padding-left: 1.2em; max-width: 68ch; }
+.manual li { margin-bottom: var(--s1); }
+@media (max-width: 800px) {
+  .manual { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .manual aside ol { position: static; max-height: none; columns: 2; }
+}

@@ -182,6 +182,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo run -p onepaint          # or ./dev-start.sh
 scripts/release.sh             # tag a release; only when the user asks
+scripts/site.py OUT 0.1.5      # build the website into OUT
 ```
 
 The UI is tested with `egui_kittest`: tests in `apps/onepaint/src/main.rs`
@@ -204,8 +205,13 @@ pipeline without asking again:
 3. On `main`, run `scripts/release.sh --yes --watch`. If the tag for the
    current `Cargo.toml` version already exists, bump the patch version
    (`scripts/release.sh X.Y.Z+1 --yes --watch`).
-4. Report the release URL, or the failing job and its log, then switch back
-   to `dev`.
+4. Check the website: `.github/workflows/pages.yml` redeploys GitHub Pages
+   after the release build, from `site/` and the in-app manual
+   (`scripts/site.py`). If Pages is off, turn it on once with
+   `gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow`, then
+   run the workflow. Update `site/` when a feature it names has changed.
+5. Report the release and website URLs, or the failing job and its log, then
+   switch back to `dev`.
 
 This pushes a tag and publishes a GitHub Release (Linux x86_64, Windows
 x86_64, universal macOS). The phrase means release; it is not the `/ship`

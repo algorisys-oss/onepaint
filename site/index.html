@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>onepaint: a native painting app for Linux, Windows and macOS</title>
+<meta name="description" content="An open-source painting app with natural-media brushes, vector layers, comic panels, animation and PSD support. Runs natively on Linux, Windows and macOS.">
+<meta property="og:title" content="onepaint">
+<meta property="og:description" content="An open-source painting app that runs natively on Linux, Windows and macOS.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="name" href="./">onepaint</a>
+  <nav aria-label="Main">
+    <a href="#download">Download</a>
+    <a href="manual.html">Manual</a>
+    <a href="{{repo}}">Source</a>
+  </nav>
+</div></header>
+
+<main class="wrap">
+  <div class="hero">
+    <h1>A painting app that lives on your computer</h1>
+    <p class="lead">onepaint is open source and runs natively on Linux, Windows and macOS. Your graphics card does the heavy work, and your drawings stay on your disk.</p>
+    <a class="button" href="#download">Download {{version}}</a>
+    <figure class="shot">
+      <img src="img/workspace.png" width="{{workspace.w}}" height="{{workspace.h}}" alt="The onepaint window: menus and brush options across the top, tools on the left, a painted canvas in the middle and the Layers panel on the right.">
+    </figure>
+  </div>
+
+  <section aria-labelledby="what">
+    <h2 id="what">What you can do with it</h2>
+    <div class="features">
+      <div><h3>Paint with real-media brushes</h3><p>Pencils, inks, oils, watercolour that spreads while wet, and airbrushes. Colours mix like pigment: blue and yellow make green.</p></div>
+      <div><h3>Bring your Photoshop files</h3><p>Opens and exports PSD with layers, groups, masks and blend modes. It also imports Photoshop and Procreate brushes.</p></div>
+      <div><h3>Edit without losing the original</h3><p>Adjustment layers, layer styles, masks and clipping change how a layer looks and leave its pixels alone.</p></div>
+      <div><h3>Draw vectors in the same file</h3><p>Pen, shapes, arrowheads and connectors on vector layers, with Pathfinder, Scissors and Shape Builder. Needs a licence.</p></div>
+      <div><h3>Make comics</h3><p>Cut a page into panels, ink inside the frames, fill with screentone and add speech balloons.</p></div>
+      <div><h3>Animate</h3><p>Frames with onion skins, an exposure sheet, and export to MP4, GIF or a PNG sequence.</p></div>
+    </div>
+    <figure class="shot">
+      <img src="img/comic.png" loading="lazy" width="{{comic.w}}" height="{{comic.h}}" alt="A comic page cut into panels, with the Panel tool picked.">
+      <figcaption>The Panel tool on a comic page.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="download">
+    <h2 id="download">Download onepaint {{version}}</h2>
+    <p>Your graphics card needs Vulkan, Metal, DirectX 12 or OpenGL. Once installed, onepaint tells you when a new version is out and can update itself.</p>
+    <ul class="systems">
+      <li>
+        <div><h3>Windows 10 and 11 (64-bit)</h3>
+        <p>Unzip it and run <code>onepaint.exe</code>.</p>
+        <p class="muted">The app isn’t code-signed, so Windows may show a warning. Choose <b>More info</b>, then <b>Run anyway</b>.</p></div>
+        <a class="button" href="{{download}}-windows-x86_64.zip">Download for Windows</a>
+      </li>
+      <li>
+        <div><h3>macOS 11 or newer (Apple silicon and Intel)</h3>
+        <p>Unzip it and move <code>onepaint.app</code> to Applications.</p>
+        <p class="muted">The app isn’t notarised by Apple. The first time, right-click it and choose <b>Open</b>. If macOS still refuses, run <code>xattr -dr com.apple.quarantine /Applications/onepaint.app</code> in Terminal.</p></div>
+        <a class="button" href="{{download}}-macos-universal.zip">Download for macOS</a>
+      </li>
+      <li>
+        <div><h3>Linux (64-bit)</h3>
+        <p>Unpack it with <code>tar -xzf</code> and run <code>./onepaint</code>. Works with Wayland and X11.</p>
+        <p class="muted">Needs glibc 2.35 or newer: Ubuntu 22.04, Fedora 36, Debian 12 or later.</p></div>
+        <a class="button" href="{{download}}-linux-x86_64.tar.gz">Download for Linux</a>
+      </li>
+    </ul>
+    <h3>What needs a licence</h3>
+    <p>The download is free and never expires. Without a licence a drawing can have up to 10 layers, and vector layers, shapes and artboards are locked. Opening, saving and exporting always work.</p>
+    <h3>Pen tablets</h3>
+    <p>Pressure, tilt, twist and the eraser end work on Linux with Wayland. Windows has pressure only. macOS and Linux with X11 have no pen pressure yet; there, line weight follows your speed.</p>
+    <p><a href="{{repo}}/releases">All versions and release notes</a> · <a href="{{repo}}#build-from-source">Build from source</a></p>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  onepaint is open source under the <a href="{{repo}}/blob/main/LICENSE">AGPL-3.0</a>. Found a problem? <a href="{{repo}}/issues">Report it</a>.
+</div></footer>
+</body>
+</html>
