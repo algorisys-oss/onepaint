@@ -295,6 +295,10 @@ pub fn styled_tile(
             }
         }
     }
+    // Nothing of the node within reach: no effect draws here either.
+    if alpha.iter().all(|a| *a <= 0.0) {
+        return vec![0.0; (TILE * TILE * 4) as usize];
+    }
     let field = Field::new(region, alpha, (reach + 4) as f32, doc, reach == 0);
     let space = frame.space;
     let linear = space == onepaint_color::Space::Linear;

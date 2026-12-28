@@ -124,3 +124,16 @@ The top level is `{app, doc, thumbnail?, nodes}`.
 - Pixels outside the canvas are dropped on save. happypaint's `overflow`
   support comes in a later slice; until then, existing `overflow` chunks are
   preserved untouched.
+
+## Saving again (2026-12-29)
+`engine::SaveJob` keeps what a save made for the session's next one:
+- **Chunks** (`formats::ChunkCache`): colour, mask, relief and off-canvas
+  tiles, found by the tile's address. A new canvas size or depth starts over.
+- **The page's picture** as 8-bit RGBA, and its PNG. `engine::damage` compares
+  the two documents; only the tiles that can differ are composited again. The
+  thumbnail is made from the same picture. Any change to the page itself
+  (size, depth, DPI, colour space, `extra`) redraws all of it.
+
+The full-size PNG, here and in Export, is encoded in strips across cores
+(`formats::png_strips`), and float tiles deflate at level 2 (files about 4 %
+larger, any reader). `engine/examples/save_timing.rs` times a real file.

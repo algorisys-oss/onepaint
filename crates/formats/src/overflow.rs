@@ -41,52 +41,38 @@ pub(crate) fn bounds(s: &Surface, doc: Rect) -> Option<Rect> {
     (x1 >= x0).then(|| Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
 }
 
-/// One encoded overflow tile: its grid position and bytes.
-pub(crate) struct OverflowTile {
-    pub x: i32,
-    pub y: i32,
-    pub bytes: Vec<u8>,
-}
-
-/// The layer's off-canvas pixels as encoded tiles, ty-major then tx, each
-/// zero on the canvas; transparent tiles skipped. 8-bit straight sRGB PNGs,
-/// or exact float tiles when `float` is set.
-pub(crate) fn encode_tiles(
+/// The layer's off-canvas pixels on tile `(tx, ty)`, encoded, zero on the
+/// canvas and outside `rect`; `None` when none are left. An 8-bit straight
+/// sRGB PNG, or an exact float tile when `float` is set.
+pub(crate) fn encode_tile(
     s: &Surface,
     doc: Rect,
     rect: Rect,
+    (tx, ty): (i32, i32),
     space: Space,
     float: Option<FloatFormat>,
-) -> Result<Vec<OverflowTile>, FormatError> {
-    use rayon::prelude::*;
-    let keys: Vec<(i32, i32)> = rect.tiles().filter(|&(tx, ty)| s.tile(tx, ty).is_some_and(|t| !t.is_empty())).collect();
-    let tiles: Vec<Option<OverflowTile>> = keys
-        .par_iter()
-        .map(|&(tx, ty)| {
-            let tr = Rect::from_tile(tx, ty);
-            let mut px = s.read_rect(tr);
-            let mut any = false;
-            for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let (x, y) = (tr.x + i as i32 % TILE, tr.y + i as i32 / TILE);
-                if doc.contains(x, y) || !rect.contains(x, y) {
-                    p.fill(0.0);
-                }
-                any |= p[3] > 0.0;
-            }
-            if !any {
-                return Ok(None);
-            }
-            let bytes = match float {
-                Some(fmt) => tile_float::encode(&px, TILE as u32, TILE as u32, fmt)?,
-                None => {
-                    let rgba: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|p| space.to_srgb8([p[0], p[1], p[2], p[3]])).collect();
-                    encode_png_rgba8(TILE as u32, TILE as u32, &rgba)?
-                }
-            };
-            Ok(Some(OverflowTile { x: tx, y: ty, bytes }))
-        })
-        .collect::<Result<_, FormatError>>()?;
-    Ok(tiles.into_iter().flatten().collect())
+) -> Result<Option<Vec<u8>>, FormatError> {
+    let tr = Rect::from_tile(tx, ty);
+    let mut px = s.read_rect(tr);
+    let mut any = false;
+    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (tr.x + i as i32 % TILE, tr.y + i as i32 / TILE);
+        if doc.contains(x, y) || !rect.contains(x, y) {
+            p.fill(0.0);
+        }
+        any |= p[3] > 0.0;
+    }
+    if !any {
+        return Ok(None);
+    }
+    match float {
+        Some(fmt) => tile_float::encode(&px, TILE as u32, TILE as u32, fmt),
+        None => {
+            let rgba: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|p| space.to_srgb8([p[0], p[1], p[2], p[3]])).collect();
+            encode_png_rgba8(TILE as u32, TILE as u32, &rgba)
+        }
+    }
+    .map(Some)
 }
 
 /// Paste decoded pixels at (x0, y0), `w` wide, keeping only those off the

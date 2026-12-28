@@ -17,7 +17,11 @@
 //!       second, …), each byte stored as the difference from the one before.
 //! ```
 
-use crate::{FormatError, deflate_raw};
+use crate::{FormatError, deflate_raw_at};
+
+/// Half the time of the default level 6 on painted tiles, for files about 4 %
+/// larger. Any level reads back the same.
+const LEVEL: u32 = 2;
 use half::f16;
 use std::io::Read;
 
@@ -111,7 +115,7 @@ pub fn encode(px: &[f32], width: u32, height: u32, format: FloatFormat) -> Resul
     out.extend_from_slice(&[0; 3]);
     out.extend_from_slice(&width.to_le_bytes());
     out.extend_from_slice(&height.to_le_bytes());
-    out.extend_from_slice(&deflate_raw(&to_planes(&bytes, format.bytes())));
+    out.extend_from_slice(&deflate_raw_at(&to_planes(&bytes, format.bytes()), LEVEL));
     Ok(out)
 }
 

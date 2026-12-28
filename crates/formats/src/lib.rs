@@ -13,6 +13,7 @@ pub mod icc_embed;
 mod image;
 pub mod palette;
 pub mod pdf;
+mod png_strips;
 mod progress;
 pub mod psd;
 pub mod psd_adjust;
@@ -93,7 +94,12 @@ pub(crate) fn corrupt(s: impl Into<String>) -> FormatError {
 
 /// Raw RFC 1951 deflate (no zlib header), as `CompressionStream('deflate-raw')`.
 pub fn deflate_raw(data: &[u8]) -> Vec<u8> {
-    let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    deflate_raw_at(data, 6)
+}
+
+/// [`deflate_raw`] at a compression level, 0–9.
+pub(crate) fn deflate_raw_at(data: &[u8], level: u32) -> Vec<u8> {
+    let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(level));
     // Writing into a Vec cannot fail.
     let _ = e.write_all(data);
     e.finish().unwrap_or_default()
@@ -543,6 +549,8 @@ fn num(v: f64) -> Value {
 #[derive(Default)]
 pub struct ChunkCache {
     map: HashMap<(String, u8, i32, i32), Cached>,
+    /// The canvas and depth the chunks were made for; another page starts over.
+    page: Option<(Rect, Depth)>,
 }
 
 struct Cached {
@@ -576,6 +584,9 @@ enum Variant {
     F32 = 3,
     Mask = 4,
     Height = 5,
+    /// Off-canvas paint; also depends on the canvas and depth
+    /// ([`ChunkCache::page`]).
+    Overflow = 6,
 }
 
 /// A chunk's bytes and the ref it was written at.
@@ -639,10 +650,11 @@ impl Writer {
         enc: impl Fn(&Job<'_>) -> Result<Option<Vec<u8>>, FormatError> + Sync,
     ) -> Result<Vec<(i32, i32, String, Value)>, FormatError> {
         use rayon::prelude::*;
-        // A layer's colour, mask and relief tiles each have their own slot.
+        // A layer's colour, mask, relief and off-canvas tiles each have their own slot.
         let slot = match variant {
             Variant::Mask => 1,
             Variant::Height => 2,
+            Variant::Overflow => 3,
             _ => 0,
         };
         let hits: Vec<Option<Cached>> = jobs
@@ -703,12 +715,15 @@ impl Writer {
                 continue;
             };
             let tile = s.tile(tx, ty);
-            if !mask && tile.is_none_or(|t| t.is_empty()) {
+            if !mask && tile.is_none() {
                 continue;
             }
             jobs.push(Job { tx, ty, clip, tile });
         }
         let enc = |j: &Job<'_>| -> Result<Option<Vec<u8>>, FormatError> {
+            if !mask && j.tile.is_none_or(|t| t.is_empty()) {
+                return Ok(None);
+            }
             let r = j.clip;
             let px = s.read_rect(r);
             if let Some(fmt) = float {
@@ -748,6 +763,22 @@ impl Writer {
         }
         let stored = self.chunks_for(id, Variant::Height, &jobs, |j| encode_height_png(h, j.clip))?;
         Ok(stored.into_iter().map(|(tx, ty, hash, chunk)| json!({"key": pack_key(tx, ty), "hash": hash, "chunk": chunk})).collect())
+    }
+
+    /// The layer's paint off the canvas, within `rect`, ty-major then tx.
+    fn overflow_tiles(&mut self, id: &str, s: &Surface, doc: Rect, rect: Rect) -> Result<Vec<Value>, FormatError> {
+        let jobs: Vec<Job<'_>> = rect
+            .tiles()
+            .filter_map(|(tx, ty)| {
+                let clip = rect.intersect(&Rect::from_tile(tx, ty))?;
+                // A tile wholly on the canvas holds none of it.
+                let off = doc.intersect(&clip) != Some(clip);
+                s.tile(tx, ty).filter(|_| off).map(|t| Job { tx, ty, clip, tile: Some(t) })
+            })
+            .collect();
+        let (space, float) = (self.space, self.float);
+        let stored = self.chunks_for(id, Variant::Overflow, &jobs, |j| overflow::encode_tile(s, doc, rect, (j.tx, j.ty), space, float))?;
+        Ok(stored.into_iter().map(|(x, y, _, chunk)| json!({"x": x, "y": y, "chunk": chunk})).collect())
     }
 
     fn node(&mut self, n: &Node, doc: Rect, src: Option<&HappySource>) -> Result<Value, FormatError> {
@@ -818,8 +849,7 @@ impl Writer {
                 if l.adjustment.is_none()
                     && let Some(rect) = overflow::bounds(&l.pixels, doc)
                 {
-                    let tiles = overflow::encode_tiles(&l.pixels, doc, rect, self.space, self.float)?;
-                    let tiles: Vec<Value> = tiles.into_iter().map(|t| json!({"x": t.x, "y": t.y, "chunk": self.push(&t.bytes)})).collect();
+                    let tiles = self.overflow_tiles(&l.id, &l.pixels, doc, rect)?;
                     let mut ov = json!({"rect": {"x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h}, "tiles": tiles});
                     if let Some(fmt) = self.float {
                         ov["fmt"] = json!(fmt.as_str());
@@ -896,8 +926,11 @@ pub fn write_happypaint_parts(
         chunks: Vec::new(),
         dedup: HashMap::new(),
         old: std::mem::take(cache),
-        new: ChunkCache::default(),
+        new: ChunkCache { page: Some((doc.bounds(), doc.depth)), ..Default::default() },
     };
+    if w.old.page != w.new.page {
+        w.old.map.clear();
+    }
     let src = HappySource::of(doc);
     // Chunk order as happypaint writes it: pictures, assets, the PSD shell, nodes.
     let thumb = pictures.thumbnail_jpeg.map(|t| w.push(t));

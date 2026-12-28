@@ -4,6 +4,7 @@ use crate::icc_embed::embed_icc;
 use crate::{FormatError, premul_linear_to_srgb8};
 use onepaint_color::cmyk::Press;
 use onepaint_color::icc::{RgbSpace, build_icc_profile};
+use rayon::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -84,14 +85,27 @@ pub fn flat_to_rgba8(px: &[f32], w: u32, h: u32, nw: u32, nh: u32, opaque: bool)
     to_rgba8(px, (w, h), (nw, nh), opaque, false)
 }
 
+/// A pixel (premultiplied linear sRGB) as straight 8-bit RGBA, in Display P3 if `p3`.
+fn px8(p: &[f32; 4], p3: bool) -> [u8; 4] {
+    let q = if p3 { std::array::from_fn(|i| SRGB_TO_P3[i].iter().zip(p).map(|(m, v)| m * v).sum()) } else { [p[0], p[1], p[2]] };
+    premul_linear_to_srgb8([q[0], q[1], q[2], p[3]])
+}
+
+/// Pixels at 100 % as Export PNG stores them.
+pub fn page_rgba8(px: &[f32], p3: bool) -> Vec<u8> {
+    px.as_chunks::<4>().0.iter().flat_map(|p| px8(p, p3)).collect()
+}
+
 fn to_rgba8(px: &[f32], (w, h): (u32, u32), (nw, nh): (u32, u32), opaque: bool, p3: bool) -> Vec<u8> {
+    if (nw, nh) == (w, h) && !opaque {
+        return px.par_chunks(w.max(1) as usize * 4).flat_map_iter(|row| page_rgba8(row, p3)).collect();
+    }
     let src: Vec<[f32; 4]> = px
         .as_chunks::<4>()
         .0
         .iter()
         .map(|p| {
-            let q = if p3 { std::array::from_fn(|i| SRGB_TO_P3[i].iter().zip(p).map(|(m, v)| m * v).sum()) } else { [p[0], p[1], p[2]] };
-            let c = premul_linear_to_srgb8([q[0], q[1], q[2], p[3]]);
+            let c = px8(p, p3);
             let a = c[3] as f32 / 255.0;
             [c[0] as f32 * a, c[1] as f32 * a, c[2] as f32 * a, c[3] as f32]
         })
@@ -116,6 +130,14 @@ fn to_rgba8(px: &[f32], (w, h): (u32, u32), (nw, nh): (u32, u32), opaque: bool, 
 /// Linear sRGB → linear Display P3 (happypaint `srgb2displayP3`).
 const SRGB_TO_P3: [[f32; 3]; 3] = [[0.822_462_1, 0.177_538, 0.0], [0.033_194_1, 0.966_805_8, 0.0], [0.017_082_7, 0.072_397_4, 0.910_519_9]];
 
+/// Straight RGBA8 (in Display P3 if `p3`) as Export PNG writes it: with its
+/// DPI and colour profile.
+pub fn encode_png(rgba: &[u8], w: u32, h: u32, dpi: f64, p3: bool) -> Result<Vec<u8>, FormatError> {
+    let space = if p3 { RgbSpace::DisplayP3 } else { RgbSpace::Srgb };
+    let png = crate::png_strips::encode_rgba8(w, h, rgba, (dpi / 0.0254).round() as u32)?;
+    Ok(embed_icc(&png, &build_icc_profile(space), space.name()))
+}
+
 /// Encode a flattened canvas (premultiplied linear f32 RGBA). Returns the
 /// bytes and the output size. CMYK TIFF separates through the built-in press.
 pub fn export_flat(px: &[f32], w: u32, h: u32, o: &ExportOptions) -> Result<(Vec<u8>, u32, u32), FormatError> {
@@ -131,20 +153,7 @@ pub fn export_flat_with(px: &[f32], w: u32, h: u32, o: &ExportOptions, press: &P
     let opaque = matches!(o.format, ExportFormat::Jpeg | ExportFormat::Ppm) || (o.format == ExportFormat::Tiff && o.cmyk);
     let rgba = to_rgba8(px, (w, h), (nw, nh), opaque, p3);
     let bytes = match o.format {
-        ExportFormat::Png => {
-            let err = |e: png::EncodingError| FormatError::Image(e.to_string());
-            let mut out = Vec::new();
-            {
-                let mut enc = png::Encoder::new(&mut out, nw, nh);
-                enc.set_color(png::ColorType::Rgba);
-                enc.set_depth(png::BitDepth::Eight);
-                let ppm = (o.dpi / 0.0254).round() as u32;
-                enc.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
-                let mut wr = enc.write_header().map_err(err)?;
-                wr.write_image_data(&rgba).map_err(err)?;
-            }
-            embed_icc(&out, &build_icc_profile(space), space.name())
-        }
+        ExportFormat::Png => encode_png(&rgba, nw, nh, o.dpi, p3)?,
         ExportFormat::Jpeg => {
             use image::codecs::jpeg::{JpegEncoder, PixelDensity};
             let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();

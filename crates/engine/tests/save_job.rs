@@ -81,3 +81,71 @@ fn a_file_from_a_later_onepaint_is_refused() {
     let same = onepaint_formats::write_happypaint(&d, None, APP_VERSION).unwrap();
     assert!(decode_happypaint(&same, &Progress::default()).is_ok());
 }
+
+/// The page's pictures are kept between saves and only what changed is
+/// redrawn; they must be what a save with nothing kept writes.
+#[test]
+fn a_kept_picture_is_what_a_fresh_save_makes() {
+    use onepaint_compose::testdocs::*;
+    let mut docs: Vec<(String, onepaint_doc::Document)> = Vec::new();
+    for seed in 0..2 {
+        let base = || random_doc(seed, 520, 400, false);
+        docs.push((format!("random {seed}"), base()));
+        docs.push((format!("adjusted {seed}"), with_adjustments(base(), seed)));
+        docs.push((format!("spatial {seed}"), with_spatial_n(base(), seed, 1)));
+        docs.push((format!("relief {seed}"), with_relief(base(), seed)));
+    }
+    docs.extend(styled_docs().into_iter().chain(styled_through_docs()).enumerate().map(|(i, d)| (format!("styled {i}"), d)));
+    let pictures = |b: &[u8]| (onepaint_formats::read_saved_picture(b).unwrap().png, onepaint_formats::read_thumbnail(b).unwrap());
+    for (at, (name, doc)) in docs.into_iter().enumerate() {
+        let mut r = Rng::new(at as u64 * 101 + 7);
+        let mut s = Session::from_document(doc);
+        let ids = layer_ids(&s.doc().root);
+        s.save_happypaint().unwrap();
+        for step in 0..3 {
+            let id = ids[r.below(ids.len() as u32) as usize].clone();
+            let what = match r.below(4) {
+                0 => Command::SetLayerProps { id, props: LayerProps { opacity: Some(r.f()), ..Default::default() } },
+                1 => Command::SetLayerProps { id, props: LayerProps { visible: Some(r.chance(0.5)), ..Default::default() } },
+                2 => Command::Undo,
+                _ => Command::SetActiveLayer { id },
+            };
+            let label = format!("{name}, step {step}, {what:?}");
+            let _ = s.execute(what);
+            // A dab on whichever layer is active (some refuse it).
+            let (x, y) = (r.below(s.doc().width) as f64, r.below(s.doc().height) as f64);
+            s.stroke_begin(onepaint_stroke::StrokePoint::at(x, y, 0.8, 0.0));
+            s.stroke_extend(&[onepaint_stroke::StrokePoint::at(x + 9.0, y + 4.0, 0.8, 16.0)]);
+            s.stroke_end();
+            let kept = s.save_happypaint().unwrap();
+            let fresh = Session::from_document(s.doc().clone()).save_happypaint().unwrap();
+            assert!(pictures(&kept) == pictures(&fresh), "{label}");
+        }
+    }
+}
+
+/// Paint on a styled layer shows as far as the style draws, past the tiles
+/// painted: a glow beside a tile's edge lands on the next tile.
+#[test]
+fn a_kept_picture_has_the_glow_round_new_paint() {
+    use onepaint_doc::styles::{EffectKind, LayerStyles, default_effect};
+    use onepaint_stroke::StrokePoint;
+    let mut s = Session::new(768, 256, Some(Rgba::WHITE));
+    s.execute(Command::AddLayer).unwrap();
+    let mut glow = default_effect(EffectKind::OuterGlow);
+    (glow.size, glow.opacity, glow.color, glow.blend_mode) = (40.0, 1.0, [0.0; 3], onepaint_doc::BlendMode::Normal);
+    let styles = LayerStyles { fill_opacity: 1.0, effects: vec![glow] }.to_json();
+    let id = s.active().to_string();
+    s.execute(Command::SetLayerProps { id, props: LayerProps { styles: Some(Some(styles)), ..Default::default() } }).unwrap();
+    s.save_happypaint().unwrap();
+    // Ends 6 px or so short of the second tile.
+    s.stroke_begin(StrokePoint::at(200.0, 128.0, 1.0, 0.0));
+    s.stroke_extend(&[StrokePoint::at(238.0, 128.0, 1.0, 16.0)]);
+    s.stroke_end();
+    let picture = |b: Vec<u8>| onepaint_formats::decode_png_rgba8(&onepaint_formats::read_saved_picture(&b).unwrap().png).unwrap().2;
+    let kept = picture(s.save_happypaint().unwrap());
+    let painted = s.doc().root.last().unwrap().as_layer().unwrap().pixels.tile_keys();
+    assert_eq!(painted, [(0, 0)], "the paint stays on the first tile");
+    assert_ne!(kept[(128 * 768 + 257) * 4..][..4], [255; 4], "the glow reaches the second");
+    assert!(kept == picture(Session::from_document(s.doc().clone()).save_happypaint().unwrap()));
+}

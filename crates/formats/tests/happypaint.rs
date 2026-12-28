@@ -1170,3 +1170,27 @@ fn off_canvas_paint_round_trips_in_8_bit() {
     assert!(px.get(310, 205)[0] > 0.99 && px.get(-38, -8)[1] > 0.99, "off-canvas paint is back");
     assert!(px.get(260, 160)[2] > 0.99, "and the canvas paint");
 }
+
+/// Off-canvas paint is kept between writes like the rest, and made anew when
+/// the canvas under it changes though its tiles don't.
+#[test]
+fn cached_off_canvas_paint_follows_the_canvas() {
+    for depth in [Depth::Rgba8, Depth::Rgba16F] {
+        let mut d = Document::new_in(300, 300, None, depth);
+        let Node::Layer(l) = &mut d.root[0] else { panic!("a layer") };
+        for i in 0..700 {
+            l.pixels.set(i - 100, i / 2 - 20, [0.25, 0.5, 0.0, 0.5]);
+        }
+        let mut cache = ChunkCache::default();
+        let first = write_happypaint_cached(&d, None, "t", &mut cache).unwrap();
+        assert!(write_happypaint_cached(&d, None, "t", &mut cache).unwrap() == first, "nothing changed");
+        (d.width, d.height) = (200, 260);
+        let resized = write_happypaint_cached(&d, None, "t", &mut cache).unwrap();
+        assert!(resized == write_happypaint(&d, None, "t").unwrap(), "a smaller canvas");
+        let Node::Layer(l) = &mut d.root[0] else { panic!("a layer") };
+        l.pixels.set(-50, 5, [0.0, 0.0, 1.0, 1.0]);
+        let painted = write_happypaint_cached(&d, None, "t", &mut cache).unwrap();
+        assert!(painted == write_happypaint(&d, None, "t").unwrap(), "painted off the canvas");
+        assert!(painted != resized);
+    }
+}

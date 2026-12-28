@@ -88,6 +88,36 @@ pub fn thumbnail_jpeg(px: &[f32], w: u32, h: u32, max_w: u32, max_h: u32) -> Res
 
 /// [`thumbnail_jpeg`] for pixels in a document `space` (spec 50).
 pub fn thumbnail_jpeg_in(px: &[f32], w: u32, h: u32, max_w: u32, max_h: u32, space: onepaint_color::Space) -> Result<Vec<u8>, FormatError> {
+    thumbnail(w, h, max_w, max_h, space, |i| [px[i], px[i + 1], px[i + 2], px[i + 3]])
+}
+
+/// Linear Display P3 → linear sRGB.
+const P3_TO_SRGB: [[f32; 3]; 3] =
+    [[1.224_940_1, -0.224_940_4, 0.0], [-0.042_056_9, 1.042_057_1, 0.0], [-0.019_637_6, -0.078_636_1, 1.098_273_5]];
+
+/// [`thumbnail_jpeg`] of a picture already in straight 8-bit RGBA (Display P3 if `p3`).
+pub fn thumbnail_of_rgba8(rgba: &[u8], w: u32, h: u32, max_w: u32, max_h: u32, p3: bool) -> Result<Vec<u8>, FormatError> {
+    if rgba.len() != w as usize * h as usize * 4 || rgba.is_empty() {
+        return Err(FormatError::Image("thumbnail size mismatch".into()));
+    }
+    let linear: [f32; 256] = std::array::from_fn(|v| srgb_to_linear(v as f32 / 255.0));
+    thumbnail(w, h, max_w, max_h, onepaint_color::Space::Linear, |i| {
+        let a = rgba[i + 3] as f32 / 255.0;
+        let c = [0, 1, 2].map(|k| linear[rgba[i + k] as usize] * a);
+        let [r, g, b] = if p3 { P3_TO_SRGB.map(|m| m[0] * c[0] + m[1] * c[1] + m[2] * c[2]) } else { c };
+        [r, g, b, a]
+    })
+}
+
+/// `at(i)`: the premultiplied pixel whose four values start at `i`.
+fn thumbnail(
+    w: u32,
+    h: u32,
+    max_w: u32,
+    max_h: u32,
+    space: onepaint_color::Space,
+    at: impl Fn(usize) -> [f32; 4],
+) -> Result<Vec<u8>, FormatError> {
     let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
     let (tw, th) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
     let mut rgb = Vec::with_capacity((tw * th * 3) as usize);
@@ -101,9 +131,8 @@ pub fn thumbnail_jpeg_in(px: &[f32], w: u32, h: u32, max_w: u32, max_h: u32, spa
             let mut n = 0.0;
             for sy in y0..y1.max(y0 + 1) {
                 for sx in x0..x1.max(x0 + 1) {
-                    let i = ((sy * w + sx) * 4) as usize;
-                    for c in 0..4 {
-                        acc[c] += px[i + c];
+                    for (sum, v) in acc.iter_mut().zip(at((sy as usize * w as usize + sx as usize) * 4)) {
+                        *sum += v;
                     }
                     n += 1.0;
                 }

@@ -9,6 +9,14 @@ real window, and the bench gate was not run; nobody has listened to the
 drawing sounds; dragging a layer's opacity on 8192 x 100 layers took 30-32 ms
 a frame in v0.1.7, over the 16.7 ms target. Divergence 130 came with v0.1.7.
 
+Save time (2026-12-29; user: "ok, continue", after saving was offered as the
+next step, then "yes ship it"): going out as v0.1.9. Spec 05, "Saving again". 50-layer drawing,
+load 7-11: first save 7.5 s, after a stroke 1.6 s, nothing changed 0.4 s.
+Before, every save redid the page's flatten (5-10 s) and its PNG (7-12 s).
+A first save still composites the page on the CPU (3 s; layer styles are half)
+and encodes every tile; reusing the opened file's chunks would skip the latter.
+`zlib-rs` was tried: larger files than miniz at the same speed, not kept.
+
 50-layer performance test (2026-12-28; user: "create a test drawing with 50
 layers ... see how the app is performing", "save the file for me"). Tool:
 `crates/gpu/examples/artwork` (`make`, `measure`, `why`). Drawing

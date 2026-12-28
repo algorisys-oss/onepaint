@@ -76,7 +76,15 @@ impl Damage {
         let pairs = (0..head).map(|i| (i, i)).chain((0..tail).map(|k| (a.len() - tail + k, b.len() - tail + k)));
         for (i, j) in pairs {
             let changed = match (&a[i], &b[j]) {
-                (Node::Layer(x), Node::Layer(y)) => !same_layer(x, y),
+                (Node::Layer(x), Node::Layer(y)) if same_but_pixels(x, y) => {
+                    // Painted on: only the tiles painted, as far as its style
+                    // draws. An adjustment's or a fill's own pixels don't show.
+                    if x.visible && x.opacity > 0.0 && x.adjustment.is_none() {
+                        let grow = grow + reach(x.styles());
+                        self.rects.extend(changed_tiles(&x.pixels, &y.pixels).map(|(tx, ty)| Rect::from_tile(tx, ty).inflate(grow)));
+                    }
+                    false
+                }
                 (Node::Group(x), Node::Group(y)) if same_group(x, y) => {
                     if x.visible && x.opacity > 0.0 {
                         self.lists(&x.children, &y.children, grow + reach(x.styles()))?;
@@ -132,8 +140,9 @@ fn reach(s: Option<LayerStyles>) -> i32 {
     s.filter(LayerStyles::is_active).map_or(0, |s| s.reach() + 1)
 }
 
-/// Whether the two draw alike: everything but names, locks and the like.
-fn same_layer(a: &Layer, b: &Layer) -> bool {
+/// Whether the two draw alike but for their pixels: everything that shows,
+/// so not names, locks and the like.
+fn same_but_pixels(a: &Layer, b: &Layer) -> bool {
     a.visible == b.visible
         && a.opacity == b.opacity
         && a.blend_mode == b.blend_mode
@@ -141,7 +150,6 @@ fn same_layer(a: &Layer, b: &Layer) -> bool {
         && a.inherit_alpha == b.inherit_alpha
         && a.mask_enabled == b.mask_enabled
         && same_opt(&a.mask, &b.mask)
-        && same_surface(&a.pixels, &b.pixels)
         && same_opt(&a.height, &b.height)
         && a.adjustment == b.adjustment
         && a.extra == b.extra
@@ -162,5 +170,12 @@ fn same_opt(a: &Option<Surface>, b: &Option<Surface>) -> bool {
 
 /// The very same tiles (an edited tile moves to a new address).
 fn same_surface(a: &Surface, b: &Surface) -> bool {
-    a.tile_count() == b.tile_count() && a.tiles().all(|((x, y), t)| b.tile(x, y).is_some_and(|u| Arc::ptr_eq(t, u)))
+    changed_tiles(a, b).next().is_none()
+}
+
+/// The tiles only one of the two has, or that differ.
+fn changed_tiles<'a>(a: &'a Surface, b: &'a Surface) -> impl Iterator<Item = (i32, i32)> + 'a {
+    let changed = a.tiles().filter(|((x, y), t)| !b.tile(*x, *y).is_some_and(|u| Arc::ptr_eq(t, u)));
+    let added = b.tiles().filter(|((x, y), _)| a.tile(*x, *y).is_none());
+    changed.chain(added).map(|(k, _)| k)
 }

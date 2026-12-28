@@ -36,6 +36,7 @@ mod doc_key_ops;
 pub mod layer_limit;
 mod pdf_ops;
 pub mod recording;
+mod save_job;
 mod saved_selection_ops;
 mod selection_ops;
 pub mod sharp;
@@ -53,6 +54,7 @@ pub mod transform_numeric;
 mod wet_ops;
 pub use guides::Guides;
 pub use onepaint_brush::symmetry::{Symmetry, SymmetryMode};
+pub use save_job::SaveJob;
 pub use saved_selection_ops::SavedSelection;
 pub use smudge_ops::{MixerSettings, PaintSettings};
 pub mod view;
@@ -494,52 +496,10 @@ impl Preferences {
     }
 }
 
-/// A save's slow part, made by [`Session::prepare_save`]: the thumbnail
-/// composite and the encode. It owns a snapshot of the document (tiles are
-/// shared copy-on-write), so it runs on any thread while editing goes on.
-pub struct SaveJob {
-    doc: onepaint_doc::Document,
-    /// What the thumbnail composites, when it differs from `doc` (smart
-    /// filters applied, spatial adjustments rendered).
-    shown: Option<onepaint_doc::Document>,
-    cache: std::sync::Arc<std::sync::Mutex<onepaint_formats::ChunkCache>>,
-    /// Carry the full-size picture ([`Preferences::save_picture`]).
-    picture: bool,
-    /// Custom tips and grains the path brushes use (happypaint v0.241.26).
-    assets: Vec<onepaint_formats::Asset>,
-}
-
-impl SaveJob {
-    /// The `.happypaint` bytes. Tiles unchanged since this session's last
-    /// save reuse their encoded chunks.
-    pub fn run(self) -> Result<Vec<u8>, EngineError> {
-        let mut flat = onepaint_compose::flatten(self.shown.as_ref().unwrap_or(&self.doc), None);
-        self.doc.space().convert(&mut flat, onepaint_color::Space::Linear);
-        let (w, h) = (self.doc.width, self.doc.height);
-        let thumb = onepaint_formats::thumbnail_jpeg(&flat, w, h, 320, 240).ok();
-        // What Export PNG makes at 100 %: DPI and colour profile included.
-        let picture = self
-            .picture
-            .then(|| {
-                let o = onepaint_formats::export::ExportOptions {
-                    dpi: self.doc.dpi,
-                    display_p3: self.doc.color_space == "display-p3",
-                    ..Default::default()
-                };
-                onepaint_formats::export::export_flat(&flat, w, h, &o).ok().map(|(png, _, _)| png)
-            })
-            .flatten();
-        let pictures =
-            onepaint_formats::SaveParts { thumbnail_jpeg: thumb.as_deref(), composite_png: picture.as_deref(), assets: &self.assets };
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(onepaint_formats::write_happypaint_parts(&self.doc, &pictures, APP_VERSION, &mut cache)?)
-    }
-}
-
 pub struct Session {
-    /// Encoded chunks from the last save, so the next re-encodes only
-    /// changed tiles. Shared with a [`SaveJob`] running elsewhere.
-    save_cache: std::sync::Arc<std::sync::Mutex<onepaint_formats::ChunkCache>>,
+    /// What the last save made, so the next redoes only what changed.
+    /// Shared with a [`SaveJob`] running elsewhere.
+    save_cache: Arc<std::sync::Mutex<save_job::SaveCache>>,
     /// Panel coverage kept between frames' plans (spec 44).
     plan_cache: onepaint_compose::program::PlanCache,
     /// Outline view (happypaint v0.252.12): path layers stay out of the
