@@ -8,6 +8,33 @@ drawing sounds; dragging a layer's opacity on 8192 x 100 layers takes 30-32 ms
 a frame, over the 16.7 ms target.
 Divergence 130 is new.
 
+50-layer performance test (2026-12-28; user: "create a test drawing with 50
+layers ... see how the app is performing", "save the file for me"). Tool:
+`crates/gpu/examples/artwork` (`make`, `measure`, `why`). Drawing
+and PNG: `~/Pictures/onepaint-test/harbour-50-layers.*` (4096 x 3072, six
+Pass Through groups). Iris Xe, load average 8-14, so compare rows, not
+absolute times. Found, then fixed (user, 2026-12-28: "yes fix it", then
+"ship it": going out as v0.1.8):
+1. A styled layer in a Pass Through group sent the whole page to the CPU.
+   Now styles in Pass Through groups run on the GPU, and a tile out of a
+   style's reach ignores it (`Planner::styled_here`, `styles::reads_backdrop`).
+2. Styles turned the split cache off. Cached segments may now hold filtered
+   tiles (`gpu::compose::plan_spatial` runs stages by filter depth), Pass
+   Through groups at 100% split at the layer inside (spec 38), and distance
+   fields are kept (`gpu::styles`, 64 MB; spec 56).
+3. Every tree edit redrew the page. `engine::damage` works out the tiles for
+   property edits, insert, delete, duplicate, move and tree undo/redo; panels,
+   transforms and animation still redraw all.
+As saved, whole page: 192 -> 0 CPU tiles; big-layer opacity drag 330-510 ->
+about 160-230 ms; a small layer's 10 ms; 24 px brush 180-205 -> 24 ms.
+Still over 16.7 ms: big-layer drags (75-130 ms even without styles: tiles
+under the two adjustment layers run unsplit), large or wet brushes, and a
+save (18 s). A style that blends still replans and redraws everything under it
+on its own tiles (`Styled::under` could use the split too, but a fill pass
+can't read the cache it writes). GPU memory is 2 GB with styles, 1.4 without.
+New tests: `engine/tests/damage.rs`, and styled ones in `compose/tests/
+{styles,split}.rs` and `gpu/tests/compose.rs`.
+
 Last updated 2026-12-27. Read this first when picking the work back up.
 
 Current run (2026-12-26; user: "check happypaint for latest changes", then

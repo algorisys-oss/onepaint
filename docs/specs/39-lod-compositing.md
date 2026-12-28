@@ -53,7 +53,10 @@ level L (64× at 1/8 scale) and makes zoomed-out display cheaper and smoother.
 Per level, the set of tiles whose content there is stale:
 
 - An edit (`take_dirty_tiles`) or a document reset marks a tile stale at
-  **every** level.
+  **every** level. An edit of the layer tree marks only the tiles it can
+  change (`engine::damage`: the edited nodes' own tiles, their styles'
+  reach and the reach of any blur), so a rename marks none. Edits that touch
+  more than the tree (panels, transforms, animation) mark them all.
 - Compositing a tile at level `L` on the GPU, then downsampling it
   (below), makes it fresh at `L..=L_MAX`.
 - A CPU-composited tile is uploaded at level 0 and downsampled, so it is

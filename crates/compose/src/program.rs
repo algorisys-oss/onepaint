@@ -8,6 +8,8 @@
 //! flattening against [`crate::composite_tile`].
 
 use crate::blend::{blend_px_at, blend_px_if, blend_px_in, clip_over};
+use crate::plan_cache::Clip;
+pub use crate::plan_cache::{PlanCache, VCover};
 use crate::{
     GHOST_PEG_KEY, GHOST_TINT_KEY, StrokeMode, StrokeOverlay, apply_stroke_px, apply_stroke_px_at, panel_clip, panel_parts, passes_through,
     riders,
@@ -122,183 +124,6 @@ impl Coverage {
     pub fn new(values: Vec<f32>) -> Self {
         let rgba: Vec<f32> = values.iter().flat_map(|&c| [c; 4]).collect();
         Self { tile: Arc::new(Tile::from_f32(&rgba)), values }
-    }
-}
-
-/// A panel clip as the planner caches it.
-#[derive(Clone)]
-enum Clip {
-    Full,
-    Empty,
-    Partial(Arc<Coverage>),
-}
-
-/// State the planner keeps between frames (spec 44): panel coverage by panel
-/// spec and tile, so a panel border isn't rasterized, nor its coverage tile
-/// uploaded, on every frame. Owned by the session; plans without one
-/// recompute everything.
-#[derive(Default)]
-pub struct PlanCache {
-    coverage: std::sync::Mutex<std::collections::HashMap<(u64, i32, i32), Clip>>,
-    /// Prepared adjustments by kind, params and document frame, so LUTs,
-    /// ramps and pattern tiles are built once, not per tile and frame.
-    adjust: std::sync::Mutex<std::collections::HashMap<u64, PreparedAdjust>>,
-    /// Whether a tile is fully opaque, by its address (the `Weak` keeps the
-    /// address from being reused while the entry lives).
-    opaque: std::sync::Mutex<std::collections::HashMap<usize, (std::sync::Weak<Tile>, bool)>>,
-    /// Feathered mask tiles by the mask tiles they read (held weakly, so a
-    /// freed address can't match), the feather, the tile and the document size.
-    feather: std::sync::Mutex<std::collections::HashMap<u64, Feathered>>,
-    /// Flattened vector masks by their JSON, and their coverage by mask and tile.
-    vflat: std::sync::Mutex<std::collections::HashMap<String, Arc<crate::vmask::Flat>>>,
-    vcover: std::sync::Mutex<std::collections::HashMap<(u64, i32, i32), VCover>>,
-}
-
-/// A vector mask's coverage of one tile, as the planner keeps it.
-#[derive(Clone, Debug)]
-pub enum VCover {
-    Empty,
-    Full,
-    Partial(Arc<Tile>),
-}
-
-/// Cached vector mask coverage tiles kept at most; past this the cache starts over.
-const MAX_CACHED_VCOVER: usize = 4096;
-
-type Feathered = (Vec<Option<std::sync::Weak<Tile>>>, Option<Arc<Tile>>);
-
-/// Cached feathered mask tiles kept at most; past this the cache starts over.
-const MAX_CACHED_FEATHER: usize = 1024;
-
-type PreparedAdjust = (Arc<onepaint_filters::Prepared>, Arc<onepaint_filters::gpu::GpuAdjust>);
-
-/// Cached adjustments kept at most; past this the cache starts over.
-const MAX_CACHED_ADJUST: usize = 256;
-
-/// Cached coverage entries kept at most; past this the cache starts over.
-const MAX_CACHED_CLIPS: usize = 4096;
-/// Cached opacity flags kept at most (dead tiles are dropped first).
-const MAX_CACHED_OPAQUE: usize = 1 << 16;
-
-/// Every pixel's alpha is exactly 1 (f16 0x3c00).
-fn is_opaque(t: &Tile) -> bool {
-    t.is_opaque()
-}
-
-impl PlanCache {
-    fn get(&self, key: &(u64, i32, i32)) -> Option<Clip> {
-        self.coverage.lock().ok()?.get(key).cloned()
-    }
-
-    fn put(&self, key: (u64, i32, i32), c: Clip) {
-        if let Ok(mut m) = self.coverage.lock() {
-            if m.len() >= MAX_CACHED_CLIPS {
-                m.clear();
-            }
-            m.insert(key, c);
-        }
-    }
-
-    fn adjust(&self, key: u64, make: impl FnOnce() -> Option<PreparedAdjust>) -> Option<PreparedAdjust> {
-        if let Some(hit) = self.adjust.lock().ok().and_then(|m| m.get(&key).cloned()) {
-            return Some(hit);
-        }
-        let v = make()?;
-        let Ok(mut m) = self.adjust.lock() else { return Some(v) };
-        if m.len() >= MAX_CACHED_ADJUST {
-            m.clear();
-        }
-        // Another thread may have prepared it meanwhile: share theirs.
-        Some(m.entry(key).or_insert(v).clone())
-    }
-
-    /// The feathered mask tile `make` builds from the `window` tiles, unless
-    /// one was built from the same tiles before.
-    fn feathered(&self, key: u64, window: &[Option<Arc<Tile>>], make: impl FnOnce() -> Option<Arc<Tile>>) -> Option<Arc<Tile>> {
-        let same = |w: &[Option<std::sync::Weak<Tile>>]| {
-            w.len() == window.len()
-                && w.iter().zip(window).all(|(a, b)| match (a, b) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) => a.strong_count() > 0 && std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)),
-                    _ => false,
-                })
-        };
-        if let Some(hit) = self.feather.lock().ok().and_then(|m| m.get(&key).filter(|e| same(&e.0)).map(|e| e.1.clone())) {
-            return hit;
-        }
-        let v = make();
-        if let Ok(mut m) = self.feather.lock() {
-            if m.len() >= MAX_CACHED_FEATHER {
-                m.clear();
-            }
-            m.insert(key, (window.iter().map(|t| t.as_ref().map(Arc::downgrade)).collect(), v.clone()));
-        }
-        v
-    }
-
-    /// `v`'s coverage of tile `(tx, ty)`, flattened once per mask.
-    fn vector_cover(&self, v: &onepaint_doc::VectorMask, tx: i32, ty: i32) -> VCover {
-        let json = v.key();
-        let flat = {
-            let hit = self.vflat.lock().ok().and_then(|m| m.get(&json).cloned());
-            hit.unwrap_or_else(|| {
-                let f = Arc::new(crate::vmask::flatten(v));
-                if let Ok(mut m) = self.vflat.lock() {
-                    if m.len() >= MAX_CACHED_ADJUST {
-                        m.clear();
-                    }
-                    m.insert(json.clone(), f.clone());
-                }
-                f
-            })
-        };
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        json.hash(&mut h);
-        let key = (h.finish(), tx, ty);
-        if let Some(hit) = self.vcover.lock().ok().and_then(|m| m.get(&key).cloned()) {
-            return hit;
-        }
-        let c = match crate::vmask::cover(&flat, tx, ty) {
-            crate::vmask::Cover::Empty => VCover::Empty,
-            crate::vmask::Cover::Full => VCover::Full,
-            crate::vmask::Cover::Partial(t) => VCover::Partial(Arc::new(t)),
-        };
-        if let Ok(mut m) = self.vcover.lock() {
-            if m.len() >= MAX_CACHED_VCOVER {
-                m.clear();
-            }
-            m.insert(key, c.clone());
-        }
-        c
-    }
-
-    /// Whether every pixel of `t` has alpha exactly 1, cached by tile.
-    fn opaque(&self, t: &Arc<Tile>) -> bool {
-        let key = Arc::as_ptr(t) as usize;
-        if let Some(hit) = self.opaque.lock().ok().and_then(|m| m.get(&key).filter(|(w, _)| w.strong_count() > 0).map(|e| e.1)) {
-            return hit;
-        }
-        let v = is_opaque(t);
-        if let Ok(mut m) = self.opaque.lock() {
-            if m.len() >= MAX_CACHED_OPAQUE {
-                m.retain(|_, (w, _)| w.strong_count() > 0);
-                if m.len() >= MAX_CACHED_OPAQUE {
-                    m.clear();
-                }
-            }
-            m.insert(key, (Arc::downgrade(t), v));
-        }
-        v
-    }
-
-    /// Coverage entries held (tests).
-    pub fn len(&self) -> usize {
-        self.coverage.lock().map_or(0, |m| m.len())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }
 
@@ -426,7 +251,7 @@ pub fn op_sources(ops: &[Op]) -> Box<dyn Iterator<Item = &Arc<Tile>> + '_> {
                 .chain(relief)
                 .chain(c.vmask.iter())
                 // A spatial layer reads its backdrop programs' tiles (spec 52).
-                .chain(c.spatial.iter().flat_map(|s| s.backdrop.iter().flat_map(|(_, p)| op_sources(&p.ops))))
+                .chain(c.spatial.iter().flat_map(|s| s.programs().flat_map(|p| op_sources(&p.ops))))
         });
         content.chain(extra.into_iter().flatten())
     }))
@@ -568,14 +393,46 @@ struct Planner<'a> {
     /// The Background snapshot was taken: top-level ops can't be cut, and
     /// the program can't split (a cached prefix would lose it).
     snapshot: bool,
-    /// A spatial layer was planned: no split (the GPU fills segments in a
-    /// pass that can't read the filtered images; spec 52).
-    spatial: std::cell::Cell<bool>,
+    /// A whole-canvas layer was planned: no split (mid-stroke its image may
+    /// lag behind its key, and a segment would keep the stale one; spec 53).
+    whole: std::cell::Cell<bool>,
     /// This call's whole-canvas layers (spec 53).
     wholes: &'a Wholes,
-    /// The open Pass Through groups around the nodes being planned: a
-    /// spatial layer in one filters what lies below them too.
-    through: crate::spatial::Through,
+}
+
+/// The open Pass Through groups around the nodes being planned, innermost
+/// first: a spatial or styled layer in one reads what lies below them too.
+#[derive(Clone, Copy)]
+struct Open<'b> {
+    nodes: &'b [Node],
+    /// The group's place in `nodes`.
+    at: usize,
+    outer: Option<&'b Open<'b>>,
+}
+
+/// What a layer above `below` inside the `open` groups reads
+/// (`spatial::backdrop_nodes`).
+fn backdrop_of<'n>(below: &'n [Node], open: Option<&Open>) -> std::borrow::Cow<'n, [Node]> {
+    fn through(o: &Open) -> crate::spatial::Through {
+        crate::spatial::enter(&o.outer.map(through).unwrap_or_default(), o.nodes, o.at)
+    }
+    match open {
+        None => below.into(),
+        Some(o) => crate::spatial::backdrop_nodes(below, &through(o)).into(),
+    }
+}
+
+/// Whether anything in `nodes` may draw on the tiles of `r`: a layer with
+/// pixels there, a live stroke, or an adjustment (a fill draws anywhere).
+fn may_draw(nodes: &[Node], r: onepaint_raster::Rect, ov: Option<&StrokeOverlay>) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::Group(g) => may_draw(&g.children, r, ov),
+        Node::Layer(l) => {
+            let stroke = ov.filter(|o| o.layer_id == l.id && !o.mask);
+            l.adjustment.is_some()
+                || r.tiles().any(|(x, y)| l.pixels.tile(x, y).is_some() || stroke.is_some_and(|o| o.stroke.tile(x, y).is_some()))
+        }
+    })
 }
 
 /// A top-level node (with its clip family) and the ops it produced.
@@ -625,7 +482,7 @@ pub fn plan_tiles_cached(
     use rayon::prelude::*;
     let wholes = plan_wholes(doc, ov, cache);
     let planned: Vec<Result<TileProgram, (i32, i32)>> =
-        keys.par_iter().map(|&(tx, ty)| plan(doc, tx, ty, ov, hot, cache, &wholes).ok_or((tx, ty))).collect();
+        keys.par_iter().map(|&(tx, ty)| plan(doc, &doc.root, tx, ty, ov, hot, cache, &wholes).ok_or((tx, ty))).collect();
     let mut progs = Vec::with_capacity(planned.len());
     let mut cpu = Vec::new();
     for p in planned {
@@ -644,7 +501,7 @@ const MIN_SEGMENT_SOURCES: usize = 2;
 pub fn plan_tile_split(doc: &Document, tx: i32, ty: i32, ov: Option<&StrokeOverlay>, hot: Option<&str>) -> Option<TileProgram> {
     // A whole-canvas layer is planned once for many tiles (`plan_tiles_cached`);
     // alone, a tile leaves it to the CPU.
-    plan(doc, tx, ty, ov, hot, None, &Wholes::default())
+    plan(doc, &doc.root, tx, ty, ov, hot, None, &Wholes::default())
 }
 
 /// Whole-canvas spatial layers (spec 53) planned for one call, by layer id:
@@ -678,15 +535,11 @@ fn plan_wholes(doc: &Document, ov: Option<&StrokeOverlay>, cache: Option<&PlanCa
         let kind = crate::spatial::spatial_kind(l).expect("walk keeps spatial layers");
         let params = l.adjustment.as_ref().map(|a| a.params.clone()).unwrap_or_default();
         let whole = crate::spatial::whole_supported(kind, &params).then(|| {
-            let mut sub = doc.clone_shallow();
-            sub.root = below;
-            sub.source = None;
-            sub.set_paper(None);
             let keys: Vec<_> = doc.bounds().tiles().collect();
             let none = Wholes::default();
             let backdrop = keys
                 .par_iter()
-                .map(|&(x, y)| plan(&sub, x, y, ov, None, cache, &none).map(|p| ((x, y), Arc::new(p))))
+                .map(|&(x, y)| plan(doc, &below, x, y, ov, None, cache, &none).map(|p| ((x, y), Arc::new(p))))
                 .collect::<Option<Vec<_>>>()?;
             let nested = backdrop.iter().any(|(_, p)| op_contents(&p.ops).any(|c| c.spatial.is_some()));
             (!nested).then(|| Arc::new(crate::spatial::Whole::new(l.id.clone(), kind, params, crate::doc_frame(doc), backdrop)))
@@ -696,8 +549,12 @@ fn plan_wholes(doc: &Document, ov: Option<&StrokeOverlay>, cache: Option<&PlanCa
     out
 }
 
+/// Plan `root` on one tile: the document's own nodes, or some of them as a
+/// filter's or a style's source (those take no paper tooth).
+#[allow(clippy::too_many_arguments)]
 fn plan(
     doc: &Document,
+    root: &[Node],
     tx: i32,
     ty: i32,
     ov: Option<&StrokeOverlay>,
@@ -720,21 +577,20 @@ fn plan(
         regs: vec![0],
         cut: None,
         reveal: Reveal::Clear,
-        background: crate::background_reveals(&doc.root),
+        background: crate::background_reveals(root),
         snapshot: false,
-        spatial: Default::default(),
+        whole: Default::default(),
         wholes,
-        through: Vec::new(),
     };
-    p.nodes(&doc.root).ok()?;
+    p.nodes(root, None).ok()?;
     // The paper shades the finished composite (spec 43), after every unit.
-    if let Some(paper) = doc.paper() {
+    if let Some(paper) = doc.paper().filter(|_| std::ptr::eq(root, doc.root.as_slice())) {
         let amt = onepaint_brush::paper::visible_amount(paper.strength());
         if let Some(tex) = onepaint_brush::paper::PaperTexture::new(&paper, doc.dpi).filter(|_| amt > 0.0) {
             p.ops.push(Op::Paper { shade: Arc::new(PaperShade { tex, amt }), tx, ty });
         }
     }
-    let split = hot.filter(|_| !p.snapshot && !p.spatial.get()).and_then(|_| split(&p.ops, &p.units, [tx * TILE, ty * TILE]));
+    let split = hot.filter(|_| !p.snapshot && !p.whole.get()).and_then(|_| split(&p.ops, &p.units, [tx * TILE, ty * TILE]));
     let prog = TileProgram { tx, ty, ops: p.ops, split, space: doc.space() };
     let mut seen: Vec<*const Tile> = prog.sources().map(Arc::as_ptr).collect();
     seen.sort_unstable();
@@ -751,13 +607,19 @@ impl Planner<'_> {
     /// lies below it, planned on every tile within its reach: the layers
     /// `below` it in its container, inside any open Pass Through groups
     /// (`spatial::backdrop_nodes`).
-    fn spatial_content(&self, l: &Layer, kind: onepaint_filters::Kind, below: &[Node]) -> Result<Option<Content>, Unsupported> {
+    fn spatial_content(
+        &self,
+        l: &Layer,
+        kind: onepaint_filters::Kind,
+        below: &[Node],
+        open: Option<&Open>,
+    ) -> Result<Option<Content>, Unsupported> {
         let params = l.adjustment.as_ref().map(|a| a.params.clone()).unwrap_or_default();
         let r = onepaint_filters::reach(kind, &params);
         if r >= onepaint_filters::GLOBAL_REACH {
             // A whole-canvas layer (spec 53): its backdrop was planned before the tiles.
             let whole = self.wholes.0.get(&l.id).cloned().flatten().ok_or(Unsupported)?;
-            self.spatial.set(true);
+            self.whole.set(true);
             return self.content_with(l, Some(Arc::new(crate::spatial::SpatialSrc::of_whole(whole, (self.tx, self.ty)))));
         }
         if !crate::spatial::gpu_supported(kind, &params) || r > TILE {
@@ -767,52 +629,48 @@ impl Planner<'_> {
         let bounds = self.doc.bounds();
         let t = onepaint_raster::Rect::from_tile(tx, ty);
         let region = onepaint_raster::Rect::new(t.x - r, t.y - r, t.w + 2 * r, t.h + 2 * r).intersect(&bounds).ok_or(Unsupported)?;
-        let mut sub = self.doc.clone_shallow();
-        sub.root = crate::spatial::backdrop_nodes(below, &self.through);
-        sub.source = None;
-        sub.set_paper(None);
-        let backdrop = region
-            .tiles()
-            .map(|(x, y)| plan(&sub, x, y, self.ov, None, self.cache, &Wholes::default()).map(|p| ((x, y), Arc::new(p))).ok_or(Unsupported))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.spatial.set(true);
+        let below = backdrop_of(below, open);
+        let backdrop = region.tiles().map(|(x, y)| Ok(((x, y), self.plan_on(&below, x, y)?))).collect::<Result<Vec<_>, Unsupported>>()?;
         let src = crate::spatial::SpatialSrc::new(kind, params, (tx, ty), region, self.frame, backdrop);
         self.content_with(l, Some(Arc::new(src)))
     }
 
-    /// A ghost group's content through its peg (spec 55): the group's
-    /// children planned on the tiles the inverse transform reaches, which
-    /// the filter resamples. The GPU assembles them in a 3 × 3-tile image,
-    /// so a peg that shrinks past that stays on the CPU.
+    /// `nodes` alone on tile `(x, y)`, as another content's source.
+    fn plan_on(&self, nodes: &[Node], x: i32, y: i32) -> Result<Arc<TileProgram>, Unsupported> {
+        plan(self.doc, nodes, x, y, self.ov, None, self.cache, &Wholes::default()).map(Arc::new).ok_or(Unsupported)
+    }
+
+    /// Whether a styled node draws on this tile: `nodes` (the layer, or the
+    /// group's children) have pixels within its effects' reach.
+    fn styled_here(&self, styles: &onepaint_doc::styles::LayerStyles, nodes: &[Node]) -> bool {
+        let near = onepaint_raster::Rect::from_tile(self.tx, self.ty).inflate(styles.reach() + 4).intersect(&self.doc.bounds());
+        near.is_some_and(|near| may_draw(nodes, near, self.ov))
+    }
+
     /// A styled node's content (spec 56): `alone` (the node by itself)
     /// planned on the tiles within the styles' margin, the layers `below`
     /// it on this tile as what its effects blend against, and the styles.
     /// The GPU assembles 3 × 3 tiles, so wider margins stay on the CPU.
-    fn styled_content(&self, styles: onepaint_doc::styles::LayerStyles, alone: Vec<Node>, below: &[Node]) -> Result<Content, Unsupported> {
-        if self.reveal == Reveal::Below {
-            return Err(Unsupported);
-        }
+    fn styled_content(
+        &self,
+        styles: onepaint_doc::styles::LayerStyles,
+        alone: &[Node],
+        below: &[Node],
+        open: Option<&Open>,
+    ) -> Result<Content, Unsupported> {
+        let bounds = self.doc.bounds();
+        let around = |m: i32| onepaint_raster::Rect::from_tile(self.tx, self.ty).inflate(m).intersect(&bounds);
         let m = crate::styles::margin(&styles);
         if m > TILE {
             return Err(Unsupported);
         }
-        let t = onepaint_raster::Rect::from_tile(self.tx, self.ty);
-        let region = onepaint_raster::Rect::new(t.x - m, t.y - m, t.w + 2 * m, t.h + 2 * m).intersect(&self.doc.bounds()).unwrap_or(t);
-        let sub = |root: Vec<Node>| {
-            let mut d = self.doc.clone_shallow();
-            d.root = root;
-            d.source = None;
-            d.set_paper(None);
-            d
-        };
-        let (own, under) = (sub(alone), sub(below.to_vec()));
-        let plan_on =
-            |d: &Document, x: i32, y: i32| plan(d, x, y, self.ov, None, self.cache, &Wholes::default()).map(Arc::new).ok_or(Unsupported);
-        let content = region.tiles().map(|(x, y)| Ok(((x, y), plan_on(&own, x, y)?))).collect::<Result<Vec<_>, Unsupported>>()?;
-        let under = plan_on(&under, self.tx, self.ty)?;
-        self.spatial.set(true);
-        let styled = crate::spatial::Styled { styles, under };
-        let src = crate::spatial::SpatialSrc::of_styled(styled, (self.tx, self.ty), region, self.frame, content);
+        let region = around(m).ok_or(Unsupported)?;
+        let content = region.tiles().map(|(x, y)| Ok(((x, y), self.plan_on(alone, x, y)?))).collect::<Result<Vec<_>, Unsupported>>()?;
+        // Normal effects never look at what's under them: the layers below
+        // stay out of the source, and a change there leaves its key alone.
+        let below = if crate::styles::reads_backdrop(&styles) { backdrop_of(below, open) } else { Default::default() };
+        let under = self.plan_on(&below, self.tx, self.ty)?;
+        let src = crate::spatial::SpatialSrc::of_styled(styles, under, (self.tx, self.ty), region, self.frame, content);
         Ok(Content {
             base: None,
             stroke: None,
@@ -825,6 +683,10 @@ impl Planner<'_> {
         })
     }
 
+    /// A ghost group's content through its peg (spec 55): the group's
+    /// children planned on the tiles the inverse transform reaches, which
+    /// the filter resamples. The GPU assembles them in a 3 × 3-tile image,
+    /// so a peg that shrinks past that stays on the CPU.
     /// `None`: nothing over the document reaches the tile.
     fn pegged_content(&self, g: &onepaint_doc::Group) -> Result<Option<Content>, Unsupported> {
         let peg = crate::ghost_peg(g).ok_or(Unsupported)?;
@@ -836,18 +698,13 @@ impl Planner<'_> {
         if cols > 3 || rows > 3 {
             return Err(Unsupported);
         }
-        let mut sub = self.doc.clone_shallow();
-        sub.root = g.children.clone();
-        sub.source = None;
-        sub.set_paper(None);
         let backdrop = ys
             .clone()
             .flat_map(|y| xs.clone().map(move |x| (x, y)))
-            .map(|(x, y)| plan(&sub, x, y, self.ov, None, self.cache, &Wholes::default()).map(|p| ((x, y), Arc::new(p))).ok_or(Unsupported))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|(x, y)| Ok(((x, y), self.plan_on(&g.children, x, y)?)))
+            .collect::<Result<Vec<_>, Unsupported>>()?;
         // The content tiles whole, beyond the document's edge too, as the oracle reads them.
         let region = onepaint_raster::Rect::new(xs.start() * TILE, ys.start() * TILE, cols * TILE, rows * TILE);
-        self.spatial.set(true);
         let spatial = Some(Arc::new(crate::spatial::SpatialSrc::of_peg(peg, (self.tx, self.ty), region, self.frame, backdrop)));
         Ok(Some(Content {
             base: None,
@@ -1061,7 +918,7 @@ impl Planner<'_> {
         Ok(())
     }
 
-    fn nodes(&mut self, nodes: &[Node]) -> Result<(), Unsupported> {
+    fn nodes(&mut self, nodes: &[Node], open: Option<&Open>) -> Result<(), Unsupported> {
         let mut i = 0;
         while i < nodes.len() {
             // An adjustment layer is never a clip base (as in `composite_nodes`).
@@ -1082,15 +939,28 @@ impl Planner<'_> {
             let j = riders(nodes, i);
             let top = self.depth == 1;
             let mut start = self.ops.len();
+            // A Pass Through group that neither fades nor holds a knockout is
+            // its children, drawn in place (as `pass_through` does): at the
+            // top level each is then a unit of its own, so the split falls
+            // at the hot layer. The active group itself stays whole, as its
+            // opacity is what a drag changes.
+            if let Node::Group(g) = &nodes[i]
+                && passes_through(g, &nodes[i + 1..j])
+                && g.visible
+                && g.opacity >= 1.0
+                && !(top && self.hot == Some(g.id.as_str()))
+                && !g.children.iter().any(|n| matches!(n, Node::Layer(l) if l.knockout().is_some()))
+            {
+                self.nodes(&g.children, Some(&Open { nodes, at: i, outer: open }))?;
+                i = j;
+                continue;
+            }
             match &nodes[i] {
                 Node::Group(g) if passes_through(g, &nodes[i + 1..j]) => {
                     if g.visible && g.opacity > 0.0 && !g.children.is_empty() {
                         self.push(Op::PushCopy)?;
                         let outer = std::mem::replace(&mut self.reveal, Reveal::Below);
-                        let inner = crate::spatial::enter(&self.through, nodes, i);
-                        let around = std::mem::replace(&mut self.through, inner);
-                        self.nodes(&g.children)?;
-                        self.through = around;
+                        self.nodes(&g.children, Some(&Open { nodes, at: i, outer: open }))?;
                         self.reveal = outer;
                         self.depth -= 1;
                         self.regs.pop();
@@ -1119,6 +989,8 @@ impl Planner<'_> {
                         let styled = g.styles().filter(|s| s.is_active());
                         if framed_out {
                             // Only the border reaches this tile.
+                        } else if styled.as_ref().is_some_and(|st| !self.styled_here(st, &art)) {
+                            self.push(Op::PushZero)?;
                         } else if let Some(st) = styled {
                             // Layer styles (spec 56): the register starts as the styled
                             // group; riders and pegs stay on the CPU.
@@ -1126,7 +998,7 @@ impl Planner<'_> {
                             if riders || g.extra.contains_key(GHOST_PEG_KEY) {
                                 return Err(Unsupported);
                             }
-                            let content = self.styled_content(st, art.to_vec(), &nodes[..i])?;
+                            let content = self.styled_content(st, &art, &nodes[..i], open)?;
                             self.push(Op::PushContent(content))?;
                         } else if g.extra.contains_key(GHOST_PEG_KEY) {
                             if art.len() != g.children.len() {
@@ -1140,9 +1012,7 @@ impl Planner<'_> {
                         } else {
                             self.push(Op::PushZero)?;
                             let outer = std::mem::replace(&mut self.reveal, Reveal::Clear);
-                            let around = std::mem::take(&mut self.through);
-                            self.nodes(&art)?;
-                            self.through = around;
+                            self.nodes(&art, None)?;
                             self.reveal = outer;
                         }
                         // A panel's frame clips the group before its riders go on.
@@ -1162,6 +1032,7 @@ impl Planner<'_> {
                         let family = &nodes[i + 1..j];
                         let styled = l.styles().filter(|s| s.is_active()).filter(|_| l.adjustment.is_none());
                         let content = match (styled, crate::spatial::spatial_kind(l)) {
+                            (Some(st), _) if !self.styled_here(&st, &nodes[i..=i]) => None,
                             (Some(st), _) => {
                                 // Layer styles (spec 56); families, inherit alpha and
                                 // knockouts stay on the CPU.
@@ -1173,9 +1044,9 @@ impl Planner<'_> {
                                 alone.set_styles(None);
                                 alone.set_blend_if(None);
                                 alone.set_knockout(None);
-                                Some(self.styled_content(st, vec![Node::Layer(alone)], &nodes[..i])?)
+                                Some(self.styled_content(st, &[Node::Layer(alone)], &nodes[..i], open)?)
                             }
-                            (None, Some(kind)) => self.spatial_content(l, kind, &nodes[..i])?,
+                            (None, Some(kind)) => self.spatial_content(l, kind, &nodes[..i], open)?,
                             (None, None) => self.content(l)?,
                         };
                         let punch = |c: &Content| Op::Knockout { content: c.clone(), opacity: l.opacity, reveal: self.reveal };
@@ -1207,7 +1078,7 @@ impl Planner<'_> {
                 }
             }
             // The Background is drawn: keep it for the knockouts above.
-            if top && i == 0 && self.background {
+            if top && i == 0 && open.is_none() && self.background {
                 self.ops.push(Op::Snapshot);
                 self.snapshot = true;
                 self.reveal = Reveal::Background;
@@ -1225,9 +1096,16 @@ impl Planner<'_> {
                 let knocks = matches!(&nodes[i], Node::Layer(l) if l.knockout().is_some());
                 // A spatial layer reads the backdrop around it (spec 52).
                 let spatial = matches!(&nodes[i], Node::Layer(l) if crate::spatial::spatial_kind(l).is_some());
+                // And a style with a blend mode: its image follows what is under it.
+                let st = match &nodes[i] {
+                    Node::Layer(l) => l.styles(),
+                    Node::Group(g) => g.styles(),
+                };
+                let reads = self.ops.len() > start && st.is_some_and(|s| s.is_active() && crate::styles::reads_backdrop(&s));
                 let folds = !through
                     && !knocks
                     && !spatial
+                    && !reads
                     && match &nodes[i] {
                         Node::Group(g) => g.blend_mode.effective() == BlendMode::Normal,
                         // Blend If reads the backdrop.

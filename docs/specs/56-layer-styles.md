@@ -98,8 +98,22 @@ programs on the tiles within `effect_reach + 4`.
   against). A layer's content plan is the layer alone (opacity 1, Normal,
   no styles); its mask is in it, so the source's content carries no mask
   of its own. A group's is its children, and its register starts as the
-  styled content (`PushContent`, as ghost pegs). Riders, inherit alpha,
-  knockout and Pass Through containers stay on the CPU.
+  styled content (`PushContent`, as ghost pegs). Riders, inherit alpha and
+  knockout stay on the CPU, on the tiles the style reaches.
+- **Pass Through containers** (2026-12-28). The backdrop program is the
+  layers below inside every open group (`spatial::backdrop_nodes`, as a
+  blur reads), which is what the tree compositor's target holds there.
+- **Only where it shows** (2026-12-28). A tile with none of the node's
+  pixels within `reach + 4` gets no styled source, so one styled layer no
+  longer decides how the rest of the page is drawn. The backdrop program is
+  planned only when an effect has a blend mode other than Normal
+  (`styles::reads_backdrop`); otherwise nothing under the node is in the
+  source's key, and edits there don't restyle it.
+- **Kept distance fields** (2026-12-28). The exact transform was about two
+  thirds of a frame that restyles tiles because something under them
+  changed. `gpu::styles` keeps each tile's field (64 MB, least recently used
+  first out), keyed on the node's own content, reach and level
+  (`Styled::field_key`), and then only runs the style pass.
 - **CPU interpreter.** Runs the programs, quantizes them to f16 as the GPU
   cache does, and calls the oracle's style pass.
 - **GPU.** The content programs and the backdrop fill cache slots (spec

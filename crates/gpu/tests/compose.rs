@@ -1154,6 +1154,105 @@ fn layer_styles_match_the_tree_compositor() {
     }
 }
 
+/// Styles in Pass Through groups, whole and split at every layer, cold (the
+/// segment fills read tiles styled just before) and warm, and after a warm-up.
+#[test]
+fn styled_layers_in_cached_segments_match_the_tree_compositor() {
+    use onepaint_compose::testdocs::styled_through_docs;
+    let Some((device, queue)) = device() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let (w, h) = (700, 500);
+    let tex = target(&device, w, h);
+    let view = onepaint_gpu::mip::level_view(&tex, 0);
+    let budget = (1e-3 * f64::from(w * h)).ceil();
+    for (n, doc) in styled_through_docs().iter().enumerate() {
+        let want = oracle(doc, None);
+        let check = |what: &str| {
+            let over = over_tolerance(doc, &want, &read(&device, &queue, &tex), 4e-3);
+            assert!(f64::from(over as u32) <= budget, "doc {n}, {what}: {over} px over");
+        };
+        let mut gc = GpuCompositor::new(&device, 64 << 20);
+        gc.run(&device, &queue, &programs(doc, None), &view, [w, h]);
+        check("whole");
+        for hot in layer_ids(doc) {
+            let progs = split_programs(doc, None, &hot);
+            let mut gc = GpuCompositor::new(&device, 64 << 20);
+            gc.run(&device, &queue, &progs, &view, [w, h]);
+            check("cold");
+            let (fills, filters) = (gc.fills, gc.filters);
+            gc.run(&device, &queue, &progs, &view, [w, h]);
+            check("reused");
+            assert_eq!((gc.fills, gc.filters), (fills, filters), "doc {n}: nothing changed, nothing refilled");
+            let mut gc = GpuCompositor::new(&device, 64 << 20);
+            gc.warm(&device, &queue, &progs, [w, h]);
+            gc.run(&device, &queue, &progs, &view, [w, h]);
+            check("warmed");
+        }
+    }
+}
+
+/// The distance field is kept while only what lies under a styled layer
+/// changes, and worked out again when the layer's own pixels do.
+#[test]
+fn a_style_keeps_its_distance_field_until_its_own_pixels_change() {
+    use onepaint_compose::testdocs::styled_docs;
+    let Some((device, queue)) = device() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let (w, h) = (300, 300);
+    let tex = target(&device, w, h);
+    let view = onepaint_gpu::mip::level_view(&tex, 0);
+    // Shadow and stroke; the shadow's default mode reads what is under it.
+    let mut doc = styled_docs().remove(0);
+    let (under, own) = (layer_ids(&doc)[0].clone(), layer_ids(&doc)[1].clone());
+    let mut gc = GpuCompositor::new(&device, 64 << 20);
+    let mut run = |doc: &Document, what: &str| {
+        let before = gc.filters;
+        gc.run(&device, &queue, &programs(doc, None), &view, [w, h]);
+        assert!(gc.filters > before, "{what}: restyled");
+        let over = over_tolerance_of(doc, &read(&device, &queue, &tex), 4e-3);
+        assert!(f64::from(over as u32) <= (1e-3 * f64::from(w * h)).ceil(), "{what}: {over} px over");
+        gc.distances()
+    };
+    let first = run(&doc, "first");
+    assert!(first > 0);
+    set_opacity(&mut doc, &under, 0.4);
+    assert_eq!(run(&doc, "faded under"), first, "the layer's edge didn't move");
+    let l = doc.layer_mut(&own).unwrap();
+    for y in 100..130 {
+        for x in 180..200 {
+            l.pixels.set(x, y, [0.0; 4]);
+        }
+    }
+    assert!(run(&doc, "a corner erased") > first);
+}
+
+/// A cache too small for the page's styled tiles at once runs it in batches.
+#[test]
+fn styled_layers_through_a_small_cache_match_too() {
+    use onepaint_compose::testdocs::styled_through_docs;
+    let Some((device, queue)) = device() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let (w, h) = (700, 500);
+    let tex = target(&device, w, h);
+    let view = onepaint_gpu::mip::level_view(&tex, 0);
+    let doc = &styled_through_docs()[0];
+    let hot = layer_ids(doc)[1].clone();
+    let tile_bytes = (TILE as u64) * (TILE as u64) * 8 * 4 / 3;
+    let mut gc = GpuCompositor::with_cache(&device, 64 << 20, 24 * tile_bytes);
+    for _ in 0..3 {
+        gc.run(&device, &queue, &split_programs(doc, None, &hot), &view, [w, h]);
+        assert!(gc.take_failed().is_empty());
+        let over = over_tolerance_of(doc, &read(&device, &queue, &tex), 4e-3);
+        assert!(f64::from(over as u32) <= (1e-3 * f64::from(w * h)).ceil(), "{over} px over");
+    }
+}
+
 /// Drivers inline every call, so each extra call site of the pigment models
 /// multiplies the shader's compile time: with dozens, the first launch took
 /// over five minutes on Intel.

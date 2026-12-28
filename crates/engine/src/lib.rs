@@ -10,6 +10,7 @@ mod canvas_ops;
 mod clipboard;
 mod color_drop;
 mod command;
+mod damage;
 mod depth_ops;
 mod filter_ops;
 pub mod guides;
@@ -2014,6 +2015,37 @@ impl Session {
 
     /// Run a tree edit as one undo step (whole-tree snapshot: tiles are shared, so it's cheap).
     fn tree_edit(&mut self, key: Option<String>, f: impl FnOnce(&mut Self) -> Result<(), EngineError>) -> Result<(), EngineError> {
+        self.tree_step(key, f)?;
+        self.mark_all_dirty();
+        Ok(())
+    }
+
+    /// [`Self::tree_edit`] for an edit that changes nothing on screen but the
+    /// tree: only the tiles it can touch are redrawn.
+    fn tree_edit_local(&mut self, key: Option<String>, f: impl FnOnce(&mut Self) -> Result<(), EngineError>) -> Result<(), EngineError> {
+        let shown = self.doc.root.clone();
+        self.tree_step(key, f)?;
+        self.mark_tree_dirty(&shown);
+        Ok(())
+    }
+
+    /// Redraw what differs between the tree on screen, `shown`, and the
+    /// document's. Animation views and floating paint aren't in the tree:
+    /// with one, everything is redrawn.
+    fn mark_tree_dirty(&mut self, shown: &[Node]) {
+        let floating =
+            self.anim.enabled || self.is_stroking() || self.transform.is_some() || self.overlay().is_some() || self.wet.is_some();
+        match damage::between(shown, &self.doc.root).filter(|_| !floating) {
+            Some(tiles) => {
+                let page: BTreeSet<_> = self.doc.bounds().tiles().collect();
+                self.dirty.extend(tiles.intersection(&page));
+                self.events.push(Event::NeedsRender);
+            }
+            None => self.mark_all_dirty(),
+        }
+    }
+
+    fn tree_step(&mut self, key: Option<String>, f: impl FnOnce(&mut Self) -> Result<(), EngineError>) -> Result<(), EngineError> {
         let before = self.doc.root.clone();
         let active_before = self.active.clone();
         f(self)?;
@@ -2034,13 +2066,12 @@ impl Session {
         self.events.push(Event::LayersChanged);
         self.events.push(Event::ActiveLayerChanged);
         self.history_changed();
-        self.mark_all_dirty();
         Ok(())
     }
 
     fn insert_above_active(&mut self, node: Node) -> Result<(), EngineError> {
         let id = node.id().to_string();
-        self.tree_edit(None, |s| {
+        self.tree_edit_local(None, |s| {
             let (parent, index) = match s.doc.path_of(&s.active) {
                 Some(p) => (s.doc.parent_of(&s.active).flatten(), p.last().map_or(0, |i| i + 1)),
                 None => (None, s.doc.root.len()),
@@ -2057,7 +2088,7 @@ impl Session {
         if remaining == 0 {
             return Err(EngineError::LastLayer);
         }
-        self.tree_edit(None, |s| {
+        self.tree_edit_local(None, |s| {
             let (node, parent, idx) = s.doc.remove(id).ok_or_else(|| EngineError::NoSuchLayer(id.into()))?;
             // A deleted panel takes its border with it (happypaint v0.252.6).
             if node.as_group().and_then(onepaint_panel::panel_of).is_some() {
@@ -2087,7 +2118,7 @@ impl Session {
         let name = format!("{} copy", node.name());
         node.set_name(name);
         let new_id = node.id().to_string();
-        self.tree_edit(None, |s| {
+        self.tree_edit_local(None, |s| {
             let parent = s.doc.parent_of(id).flatten();
             let idx = s.doc.path_of(id).and_then(|p| p.last().copied()).unwrap_or(0);
             s.doc.insert(parent.as_deref(), idx + 1, node);
@@ -2104,7 +2135,7 @@ impl Session {
                 return Err(EngineError::InvalidMove);
             }
         }
-        self.tree_edit(None, |s| {
+        self.tree_edit_local(None, |s| {
             let (node, _, _) = s.doc.remove(id).ok_or(EngineError::InvalidMove)?;
             s.doc.insert(parent.as_deref(), index, node);
             Ok(())
@@ -2114,7 +2145,7 @@ impl Session {
     fn set_props(&mut self, id: &str, p: LayerProps) -> Result<(), EngineError> {
         self.doc.find(id).ok_or_else(|| EngineError::NoSuchLayer(id.into()))?;
         let key = Some(format!("{id}:{}", p.key()));
-        self.tree_edit(key, |s| {
+        self.tree_edit_local(key, |s| {
             let Some(n) = s.doc.find_mut(id) else {
                 return Ok(());
             };
@@ -2314,11 +2345,11 @@ impl Session {
                     }
                 }
                 ChangeRef::Tree { root, active } => {
-                    self.doc.root = root;
+                    let shown = std::mem::replace(&mut self.doc.root, root);
                     self.active = active;
                     self.events.push(Event::LayersChanged);
                     self.events.push(Event::ActiveLayerChanged);
-                    self.mark_all_dirty();
+                    self.mark_tree_dirty(&shown);
                 }
                 ChangeRef::Selection(m) => self.set_selection_raw(m),
                 ChangeRef::Document(d) => self.apply_shape(*d),

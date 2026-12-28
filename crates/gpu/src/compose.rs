@@ -15,7 +15,10 @@
 //! before the composite.
 
 use crate::sheets::Sheets;
-use onepaint_compose::program::{Content, MaskSrc, Op, Reveal, Segment, StrokeSrc, TileProgram, op_sources, stroke_code};
+use onepaint_compose::program::{
+    Content, MaskSrc, Op, Reveal, Segment, StrokeSrc, TileProgram, op_contents, op_sources, segment_key, stroke_code,
+};
+use onepaint_compose::spatial::SpatialSrc;
 use onepaint_doc::{BlendIf, BlendMode};
 use onepaint_raster::{TILE, Tile};
 use std::collections::{HashMap, HashSet};
@@ -123,6 +126,17 @@ struct CacheSlot {
     _sources: Vec<Weak<Tile>>,
     used: u64,
 }
+
+/// The distinct images a batch takes in the segment cache and among the
+/// filtered tiles, by key.
+#[derive(Default)]
+struct SlotNeed {
+    cache: HashSet<u64>,
+    filtered: HashSet<u64>,
+}
+
+/// Cache fills, then the filters that read them.
+type Stage<'a> = (Vec<Work<'a>>, Vec<crate::spatial::Job<'a>>);
 
 struct PassBuffers {
     params: wgpu::Buffer,
@@ -893,24 +907,17 @@ impl GpuCompositor {
         self.level = level.min(crate::mip::L_MAX);
         self.gamma = programs.first().is_some_and(|p| p.space == onepaint_color::Space::Gamma);
         // A whole-canvas layer's image comes first: every tile reads it (spec 53).
-        let whole = programs
-            .iter()
-            .flat_map(|p| onepaint_compose::program::op_contents(&p.ops))
-            .find_map(|c| c.spatial.as_ref().and_then(|s| s.whole.clone()));
+        let whole = programs.iter().flat_map(|p| op_contents(&p.ops)).find_map(|c| c.spatial.as_ref().and_then(|s| s.whole.clone()));
         let mut kept: Vec<&TileProgram> = programs.iter().collect();
         if let Some(w) = whole
             && !self.prepare_whole(device, queue, &w, sheets)
         {
             // Every tile reading the layer's image fails with it.
-            let reads = |p: &TileProgram| {
-                onepaint_compose::program::op_contents(&p.ops).any(|c| c.spatial.as_ref().is_some_and(|s| s.whole.is_some()))
-            };
+            let reads = |p: &TileProgram| op_contents(&p.ops).any(|c| c.spatial.as_ref().is_some_and(|s| s.whole.is_some()));
             self.failed.extend(programs.iter().filter(|p| reads(p)).map(|p| (p.tx, p.ty)));
             kept.retain(|p| !reads(p));
         }
         let cap = self.capacity();
-        // Each program may need two cache slots; keep a batch within the cache.
-        let cache_cap = (self.cache_layers as usize / 2).max(1);
         let mut order = kept;
         // A frame bigger than the atlas runs in several batches. Alternate the
         // direction each time, so the LRU keeps what the next frame starts on
@@ -922,66 +929,90 @@ impl GpuCompositor {
             }
             self.reverse = !self.reverse;
         }
+        self.batched(&order, |c, batch| c.flush(device, queue, batch, Some(target), sheets));
+    }
+
+    /// Run `f` over `order` in batches the atlases, the segment cache and the
+    /// filtered tiles can hold at once.
+    fn batched(&mut self, order: &[&TileProgram], mut f: impl FnMut(&mut Self, &[&TileProgram])) {
+        let cap = self.capacity();
+        // Each program may need two cache slots; keep a batch within the cache.
+        let cache_cap = (self.cache_layers as usize / 2).max(1);
         let mut start = 0;
         let mut need: HashSet<usize> = HashSet::new();
-        // Slots this batch's spatial layers take (spec 52): their backdrops in
-        // the cache, stacked ones' too, and their results in the filtered tiles.
-        fn spatial_need(ops: &[Op]) -> (usize, usize) {
-            // A whole-canvas layer reads its own image (spec 53).
-            onepaint_compose::program::op_contents(ops).filter_map(|c| c.spatial.as_ref()).filter(|s| s.whole.is_none()).fold(
-                (0, 0),
-                |(c, f), s| {
-                    let (bc, bf) = s.backdrop.iter().map(|(_, p)| spatial_need(&p.ops)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-                    // A styled source's backdrop takes a slot too (spec 56).
-                    let (uc, uf) = s.styled.as_ref().map_or((0, 0), |st| {
-                        let (c, f) = spatial_need(&st.under.ops);
-                        (c + 1, f)
-                    });
-                    (c + s.backdrop.len() + bc + uc, f + 1 + bf + uf)
-                },
-            )
-        }
-        let (mut cache_used, mut filtered_used) = (0, 0);
+        let mut slots = SlotNeed::default();
         for (i, p) in order.iter().enumerate() {
             let mut fresh: Vec<usize> = self.batch_sources(p).map(key).filter(|k| !need.contains(k)).collect();
             fresh.sort_unstable();
             fresh.dedup();
-            let (more, more_f) = spatial_need(&p.ops);
+            let mut more = self.slot_need(p);
             let full = need.len() + fresh.len() > cap
                 || i - start >= MAX_JOBS
                 || (self.split_cache && i - start >= cache_cap)
-                || (more > 0 && cache_used + more > self.cache_layers as usize)
-                || (more_f > 0 && filtered_used + more_f > self.filtered_layers as usize);
+                || slots.cache.union(&more.cache).count() > self.cache_layers as usize
+                || slots.filtered.union(&more.filtered).count() > self.filtered_layers as usize;
             if i > start && full {
-                self.flush(device, queue, &order[start..i], target, sheets);
+                f(self, &order[start..i]);
                 start = i;
                 need.clear();
-                (cache_used, filtered_used) = (0, 0);
+                slots = SlotNeed::default();
+                // The batch just run may have evicted or filled what this one reads.
+                fresh = self.batch_sources(p).map(key).collect();
+                more = self.slot_need(p);
             }
             need.extend(fresh);
-            cache_used += more;
-            filtered_used += more_f;
+            slots.cache.extend(more.cache);
+            slots.filtered.extend(more.filtered);
         }
         if start < order.len() {
-            self.flush(device, queue, &order[start..], target, sheets);
+            f(self, &order[start..]);
         }
     }
 
-    /// The tiles a program may read in a batch: with a split, the hot and
-    /// tail ops plus any segment that isn't cached yet.
-    fn batch_sources<'a>(&self, p: &'a TileProgram) -> Box<dyn Iterator<Item = &'a Arc<Tile>> + 'a> {
+    /// The cache and filtered images `p` takes in a batch: its segments, and
+    /// for each spatial source it reads (spec 52), stacked ones' too, the
+    /// result and, unless that is already there, the programs behind it.
+    fn slot_need(&self, p: &TileProgram) -> SlotNeed {
+        fn add(c: &GpuCompositor, ops: &[Op], out: &mut SlotNeed) {
+            // A whole-canvas layer reads its own image (spec 53).
+            for s in op_contents(ops).filter_map(|c| c.spatial.as_ref()).filter(|s| s.whole.is_none()) {
+                if !out.filtered.insert(s.key) || c.filtered_slots.contains_key(&c.level_key(s.key)) {
+                    continue;
+                }
+                for bp in s.programs().filter(|p| !p.ops.is_empty()) {
+                    let key = segment_key(&bp.ops, bp.origin());
+                    if out.cache.insert(key) && !c.cache_slots.contains_key(&c.level_key(key)) {
+                        add(c, &bp.ops, out);
+                    }
+                }
+            }
+        }
+        let mut out = SlotNeed::default();
+        if let Some(s) = p.split.as_ref().filter(|_| self.split_cache) {
+            out.cache.extend(s.prefix.iter().chain(&s.suffix).map(|g| g.key));
+        }
+        for ops in self.batch_ops(p) {
+            add(self, ops, &mut out);
+        }
+        out
+    }
+
+    /// The ops a program may run in a batch: with a split, the hot and tail
+    /// ops plus any segment that isn't cached yet.
+    fn batch_ops<'a>(&self, p: &'a TileProgram) -> Vec<&'a [Op]> {
         match (&p.split, self.split_cache) {
             (Some(s), true) => {
-                let missing = |seg: &'a Option<Segment>| {
-                    seg.as_ref()
-                        .filter(|g| !self.cache_slots.contains_key(&self.level_key(g.key)))
-                        .into_iter()
-                        .flat_map(|g| op_sources(p.at(&g.range)))
-                };
-                Box::new(op_sources(p.at(&s.hot)).chain(op_sources(p.at(&s.tail))).chain(missing(&s.prefix)).chain(missing(&s.suffix)))
+                let missing = |g: &&Segment| !self.cache_slots.contains_key(&self.level_key(g.key));
+                let segments = s.prefix.iter().chain(&s.suffix).filter(missing).map(|g| p.at(&g.range));
+                [p.at(&s.hot), p.at(&s.tail)].into_iter().chain(segments).collect()
             }
-            _ => Box::new(p.sources()),
+            _ => vec![&p.ops],
         }
+    }
+
+    /// The tiles a program may read in a batch (see [`Self::batch_ops`]).
+    fn batch_sources<'a>(&self, p: &'a TileProgram) -> impl Iterator<Item = &'a Arc<Tile>> + use<'a> {
+        self.batch_ops(p).into_iter().flat_map(op_sources)
     }
 
     fn ensure_cache(&mut self, device: &wgpu::Device) {
@@ -1041,6 +1072,15 @@ impl GpuCompositor {
     fn plan_batch<'a>(&mut self, device: &wgpu::Device, batch: &[&'a TileProgram]) -> (Vec<Work<'a>>, Vec<Work<'a>>) {
         let mut fills: Vec<Work<'a>> = Vec::new();
         let mut main: Vec<Work<'a>> = Vec::new();
+        // Claim the images already there first, so filling one tile's segment
+        // doesn't evict another's in the same batch.
+        let clock = self.clock;
+        for g in batch.iter().filter_map(|p| p.split.as_ref()).flat_map(|s| s.prefix.iter().chain(&s.suffix)) {
+            let key = self.level_key(g.key);
+            if let Some(c) = self.cache_slots.get_mut(&key) {
+                c.used = clock;
+            }
+        }
         for &p in batch {
             let edge = (TILE as u32) >> self.level;
             let origin = [p.tx as u32 * edge, p.ty as u32 * edge];
@@ -1073,96 +1113,108 @@ impl GpuCompositor {
         (fills, main)
     }
 
-    /// The filter jobs for the spatial layers `batch` draws (spec 52), in
-    /// stages: a stage's backdrop fills, then its filters. A layer stacked on
-    /// another comes a stage later, as its backdrop reads the lower one's
-    /// filtered tiles.
-    fn plan_spatial<'a>(&mut self, device: &wgpu::Device, batch: &[&'a TileProgram]) -> Vec<(Vec<Work<'a>>, Vec<crate::spatial::Job<'a>>)> {
-        use onepaint_compose::program::op_contents;
-        use onepaint_compose::spatial::SpatialSrc;
+    /// The passes that must run before a batch's composites, in stages: each
+    /// fills cache images, then runs filters (spec 52). A program's stage is
+    /// how deeply spatial layers stack in it, since it reads their filtered
+    /// tiles: plain segments fill first, a blur's backdrop with a glow in it
+    /// after that glow. `segments` are the batch's own fills (they may hold
+    /// spatial layers too) and `main` its composites. Only images that aren't
+    /// cached are made.
+    ///
+    /// The flag is false when a slot couldn't be had: the batch can't run.
+    fn plan_spatial<'a>(&mut self, device: &wgpu::Device, segments: Vec<Work<'a>>, main: &[Work<'a>]) -> (Vec<Stage<'a>>, bool) {
         self.spatial_slots.clear();
-        // Every source the batch reads, with its stage (1 + its backdrops' deepest).
-        fn walk<'a>(ops: &'a [Op], depth: &mut HashMap<u64, usize>, out: &mut Vec<&'a SpatialSrc>) -> usize {
-            let mut deepest = 0;
-            for c in op_contents(ops) {
-                let Some(s) = c.spatial.as_deref().filter(|s| s.whole.is_none()) else { continue };
-                let d = match depth.get(&s.key) {
+        let live = |ops: &mut dyn Iterator<Item = &'a Op>| -> Vec<&'a SpatialSrc> {
+            ops.flat_map(|op| op_contents(std::slice::from_ref(op)))
+                .filter_map(|c| c.spatial.as_deref())
+                .filter(|s| s.whole.is_none())
+                .collect()
+        };
+        /// How many filters deep `srcs` go (0 for none).
+        fn deepest(srcs: &[&SpatialSrc], depth: &mut HashMap<u64, usize>) -> usize {
+            let mut d = 0;
+            for s in srcs {
+                let own = match depth.get(&s.key) {
                     Some(&d) => d,
                     None => {
-                        // A styled source also waits for what's under it (spec 56).
-                        let under = s.styled.as_ref().map_or(0, |st| walk(&st.under.ops, depth, out));
-                        let d = 1 + s.backdrop.iter().map(|(_, p)| walk(&p.ops, depth, out)).max().unwrap_or(0).max(under);
-                        depth.insert(s.key, d);
-                        out.push(s);
-                        d
+                        let below = s.programs().map(|p| {
+                            let inner: Vec<&SpatialSrc> =
+                                op_contents(&p.ops).filter_map(|c| c.spatial.as_deref()).filter(|s| s.whole.is_none()).collect();
+                            deepest(&inner, depth)
+                        });
+                        let own = 1 + below.max().unwrap_or(0);
+                        depth.insert(s.key, own);
+                        own
                     }
                 };
-                deepest = deepest.max(d);
+                d = d.max(own);
             }
-            deepest
+            d
         }
         let mut depth = HashMap::new();
-        let mut sources = Vec::new();
-        for &p in batch {
-            walk(&p.ops, &mut depth, &mut sources);
+        let mut out: Vec<Stage<'a>> = Vec::new();
+        let at = |out: &mut Vec<Stage<'a>>, i: usize| {
+            if out.len() <= i {
+                out.resize_with(i + 1, Default::default);
+            }
+            i
+        };
+        let mut todo: Vec<&'a SpatialSrc> = main.iter().flat_map(|w| live(&mut w.ops.iter().copied())).collect();
+        for w in segments {
+            let srcs = live(&mut w.ops.iter().copied());
+            let i = at(&mut out, deepest(&srcs, &mut depth));
+            out[i].0.push(w);
+            todo.extend(srcs);
         }
-        let stages = sources.iter().map(|s| depth[&s.key]).max().unwrap_or(0);
-        let mut out: Vec<(Vec<Work<'a>>, Vec<crate::spatial::Job<'a>>)> = (0..stages).map(|_| (Vec::new(), Vec::new())).collect();
         let edge = (TILE as u32) >> self.level;
-        for s in sources {
+        let mut ok = true;
+        while let Some(s) = todo.pop() {
+            if self.spatial_slots.contains_key(&s.key) {
+                continue;
+            }
             self.ensure_cache(device);
             self.ensure_filtered(device);
-            let sources: Vec<Weak<Tile>> = s.backdrop.iter().flat_map(|(_, p)| op_sources(&p.ops)).map(Arc::downgrade).collect();
+            let sources: Vec<Weak<Tile>> = s.programs().flat_map(|p| op_sources(&p.ops)).map(Arc::downgrade).collect();
             let Some((idx, fresh)) = self.filtered_slot(s.key, sources) else {
-                log::error!("compose filtered images full; a spatial layer at {},{} skipped", s.tx, s.ty);
+                ok = false;
                 continue;
             };
             self.spatial_slots.insert(s.key, idx);
             if !fresh {
                 continue;
             }
-            let (fills, jobs) = &mut out[depth[&s.key] - 1];
+            // The cache slot of one of its programs, filled at its own stage.
+            let mut slot = |c: &mut Self, (x, y): (i32, i32), p: &'a TileProgram| {
+                let Some((slot, fresh)) = c.cache_slot_key(segment_key(&p.ops, p.origin()), &p.ops) else {
+                    ok = false;
+                    return crate::spatial::NONE;
+                };
+                if fresh {
+                    let srcs = live(&mut p.ops.iter());
+                    let i = at(&mut out, deepest(&srcs, &mut depth));
+                    let origin = [x as u32 * edge, y as u32 * edge];
+                    out[i].0.push(Work { origin, ops: p.ops.iter().collect(), over: None, init: NONE, dest: slot });
+                    todo.extend(srcs);
+                }
+                slot
+            };
             let gx = s.backdrop.iter().map(|b| b.0.0).min().unwrap_or(s.tx);
             let gy = s.backdrop.iter().map(|b| b.0.1).min().unwrap_or(s.ty);
             let cols = (s.backdrop.iter().map(|b| b.0.0).max().unwrap_or(s.tx) - gx + 1) as usize;
             let rows = (s.backdrop.iter().map(|b| b.0.1).max().unwrap_or(s.ty) - gy + 1) as usize;
             let mut grid = vec![crate::spatial::NONE; cols * rows];
             for ((x, y), bp) in &s.backdrop {
-                let key = onepaint_compose::program::segment_key(&bp.ops, bp.origin());
-                let Some((slot, fresh)) = self.cache_slot_key(key, &bp.ops) else { continue };
-                if fresh {
-                    fills.push(Work {
-                        origin: [*x as u32 * edge, *y as u32 * edge],
-                        ops: bp.ops.iter().collect(),
-                        over: None,
-                        init: NONE,
-                        dest: slot,
-                    });
-                }
-                grid[(*y - gy) as usize * cols + (*x - gx) as usize] = slot;
+                grid[(*y - gy) as usize * cols + (*x - gx) as usize] = slot(self, (*x, *y), bp);
             }
             // A styled source's backdrop: the layers under it on this tile.
-            let mut under = crate::spatial::NONE;
-            if let Some(st) = &s.styled
-                && !st.under.ops.is_empty()
-            {
-                let key = onepaint_compose::program::segment_key(&st.under.ops, st.under.origin());
-                if let Some((slot, fresh)) = self.cache_slot_key(key, &st.under.ops) {
-                    if fresh {
-                        fills.push(Work {
-                            origin: [s.tx as u32 * edge, s.ty as u32 * edge],
-                            ops: st.under.ops.iter().collect(),
-                            over: None,
-                            init: NONE,
-                            dest: slot,
-                        });
-                    }
-                    under = slot;
-                }
-            }
-            jobs.push(crate::spatial::Job { src: s, out: idx, grid, under });
+            let under = match &s.styled {
+                Some(st) if !st.under.ops.is_empty() => slot(self, (s.tx, s.ty), &st.under),
+                _ => crate::spatial::NONE,
+            };
+            let i = at(&mut out, deepest(&[s], &mut depth) - 1);
+            out[i].1.push(crate::spatial::Job { src: s, out: idx, grid, under });
         }
-        out
+        (out, ok)
     }
 
     /// Filter a whole-canvas layer's backdrop into its image (spec 53), if
@@ -1194,7 +1246,7 @@ impl GpuCompositor {
         let changed: Vec<_> = w
             .backdrop
             .iter()
-            .map(|(at, bp)| (*at, bp, self.level_key(onepaint_compose::program::segment_key(&bp.ops, bp.origin()))))
+            .map(|(at, bp)| (*at, bp, self.level_key(segment_key(&bp.ops, bp.origin()))))
             .filter(|(at, _, k)| self.whole.back_tiles.get(at) != Some(k))
             .collect();
         // Chunks the cache and the atlases hold: a chunk's fills and their
@@ -1220,7 +1272,7 @@ impl GpuCompositor {
             let mut copies = Vec::new();
             let mut fills = Vec::new();
             for ((x, y), bp, k) in part {
-                let seg = onepaint_compose::program::segment_key(&bp.ops, bp.origin());
+                let seg = segment_key(&bp.ops, bp.origin());
                 let Some((slot, fresh)) = self.cache_slot_key(seg, &bp.ops) else { continue };
                 if fresh {
                     fills.push(Work {
@@ -1332,14 +1384,27 @@ impl GpuCompositor {
         Some((idx, true))
     }
 
-    fn flush(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &[&TileProgram], target: &wgpu::TextureView, sheets: &Sheets) {
+    /// Composite a batch into `target`, or without one only fill the segment
+    /// images it is missing (a warm-up).
+    fn flush(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &[&TileProgram],
+        target: Option<&wgpu::TextureView>,
+        sheets: &Sheets,
+    ) {
         self.clock += 1;
-        let (fills, main) = self.plan_batch(device, batch);
-        let stages = self.plan_spatial(device, batch);
-        self.fills += fills.len() as u64;
-        let stage_fills = stages.iter().flat_map(|(f, _)| f.iter());
-        let mut fit = true;
-        for w in fills.iter().chain(&main).chain(stage_fills) {
+        let (segments, mut main) = self.plan_batch(device, batch);
+        if target.is_none() {
+            main.clear();
+        }
+        if segments.is_empty() && main.is_empty() {
+            return;
+        }
+        self.fills += segments.len() as u64;
+        let (stages, mut fit) = self.plan_spatial(device, segments, &main);
+        for w in stages.iter().flat_map(|(f, _)| f).chain(&main) {
             for t in w.ops.iter().flat_map(|op| op_sources(std::slice::from_ref(*op))) {
                 fit &= self.resident(device, queue, t).is_some();
             }
@@ -1347,22 +1412,21 @@ impl GpuCompositor {
         if !fit {
             // What the batch reads doesn't fit: leave its tiles as they are
             // for the CPU, and forget the cache images it claimed.
-            log::warn!("compose atlas full; {} tiles go to the CPU", batch.len());
-            let dests = fills.iter().chain(stages.iter().flat_map(|(f, _)| f.iter())).map(|w| w.dest).collect();
+            let dests = stages.iter().flat_map(|(f, _)| f).map(|w| w.dest).collect();
             let outs = stages.iter().flat_map(|(_, j)| j.iter().map(|j| j.out)).collect();
             self.forget(&dests, &outs);
-            self.failed.extend(batch.iter().map(|p| (p.tx, p.ty)));
+            if target.is_some() {
+                log::warn!("compose atlas full; {} tiles go to the CPU", batch.len());
+                self.failed.extend(batch.iter().map(|p| (p.tx, p.ty)));
+            }
             return;
         }
         self.ensure_paper(device, queue, main.iter().flat_map(|w| w.ops.iter()));
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compose") });
-        self.mip_sources(device, &mut enc, fills.iter().chain(&main).chain(stages.iter().flat_map(|(f, _)| f.iter())));
+        self.mip_sources(device, &mut enc, stages.iter().flat_map(|(f, _)| f).chain(&main));
         // Fills and composites can't share a dispatch: one writes the cache, the other reads it.
-        self.dispatch(device, queue, &mut enc, &fills, sheets, Some(target), true);
-        // Spatial layers stage by stage (spec 52): their backdrops (which may
-        // read a lower layer's filtered tiles), then their filters.
         for (fills, jobs) in &stages {
-            self.dispatch(device, queue, &mut enc, fills, sheets, Some(target), true);
+            self.dispatch(device, queue, &mut enc, fills, sheets, target, true);
             if let (Some((_, read, _)), Some((_, _, write))) = (&self.cache, &self.filtered) {
                 for job in jobs {
                     match job.src.styled.as_deref() {
@@ -1376,7 +1440,7 @@ impl GpuCompositor {
                 self.filters += jobs.len() as u64;
             }
         }
-        self.dispatch(device, queue, &mut enc, &main, sheets, Some(target), false);
+        self.dispatch(device, queue, &mut enc, &main, sheets, target, false);
         // Submit per batch: the next batch's uploads may evict slots this one reads.
         queue.submit([enc.finish()]);
         self.pass = 0;
@@ -1599,29 +1663,13 @@ impl GpuCompositor {
         if !self.split_cache {
             return;
         }
-        let cache_cap = (self.cache_layers as usize / 2).max(1);
         let all: Vec<&TileProgram> = programs.iter().collect();
-        for chunk in all.chunks(cache_cap) {
-            self.clock += 1;
-            let (fills, _) = self.plan_batch(device, chunk);
-            if fills.is_empty() {
-                continue;
-            }
-            self.fills += fills.len() as u64;
-            for w in &fills {
-                for t in w.ops.iter().flat_map(|op| op_sources(std::slice::from_ref(*op))) {
-                    if self.resident(device, queue, t).is_none() {
-                        log::error!("compose atlas full; a warm-up fill skipped");
-                    }
-                }
-            }
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compose warm") });
-            self.mip_sources(device, &mut enc, fills.iter());
-            // Fills write cache slots only, but relief clamps its taps to the document.
-            self.dispatch(device, queue, &mut enc, &fills, sheets, None, true);
-            queue.submit([enc.finish()]);
-            self.pass = 0;
-        }
+        self.batched(&all, |c, batch| c.flush(device, queue, batch, None, sheets));
+    }
+
+    /// Distance fields computed for layer styles since creation.
+    pub fn distances(&self) -> u64 {
+        self.styles.distances
     }
 
     /// Cached segment images held.

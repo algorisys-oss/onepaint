@@ -638,3 +638,51 @@ pub fn styled_docs() -> Vec<Document> {
     docs.push(d);
     docs
 }
+
+/// Styled layers and groups inside Pass Through groups (nested, faded, and
+/// with layers under and over them), on 3 × 2 tiles: effects that blend read
+/// what lies under the open groups, and some tiles are out of every reach.
+pub fn styled_through_docs() -> Vec<Document> {
+    use onepaint_doc::styles::{EffectKind, LayerStyles, default_effect};
+    let square = |name: &str, x0: i32, y0: i32, size: i32, c: [f32; 4]| {
+        let mut l = Layer::new(name);
+        for y in y0..y0 + size {
+            for x in x0..x0 + size {
+                l.pixels.set(x, y, c);
+            }
+        }
+        l
+    };
+    let through = |name: &str, opacity: f32, children: Vec<Node>| {
+        let mut g = onepaint_doc::Group::new(name);
+        (g.blend_mode, g.opacity, g.children) = (BlendMode::PassThrough, opacity, children);
+        Node::Group(g)
+    };
+    let mut docs = Vec::new();
+    for (opacity, mode) in [(1.0, BlendMode::Screen), (0.6, BlendMode::Multiply), (1.0, BlendMode::Normal)] {
+        let glow = |size: f32| {
+            let mut e = default_effect(EffectKind::OuterGlow);
+            (e.blend_mode, e.size) = (mode, size);
+            Some(LayerStyles { fill_opacity: 0.8, effects: vec![e, default_effect(EffectKind::Stroke)] })
+        };
+        let mut lit = square("lit", 60, 60, 50, [0.2, 0.5, 0.6, 1.0]);
+        lit.set_styles(glow(20.0));
+        let mut group = onepaint_doc::Group::new("styled group");
+        group.children = vec![Node::Layer(square("in group", 280, 300, 40, [0.5, 0.1, 0.1, 0.9]))];
+        group.set_styles(glow(12.0));
+        let mut d = Document::new(700, 500, Some(onepaint_color::Rgba::new(0.4, 0.5, 0.3, 1.0)));
+        d.root.push(Node::Layer(square("under", 20, 20, 300, [0.3, 0.1, 0.3, 0.6])));
+        let inner = vec![Node::Layer(square("beside", 90, 40, 80, [0.1, 0.3, 0.0, 0.5])), Node::Layer(lit)];
+        let outer = vec![
+            Node::Layer(square("low", 40, 90, 260, [0.1, 0.1, 0.4, 0.5])),
+            through("inner", 1.0, inner),
+            Node::Group(group),
+            Node::Layer(square("high", 80, 80, 200, [0.2, 0.2, 0.0, 0.3])),
+        ];
+        d.root.push(through("outer", opacity, outer));
+        d.root.push(Node::Layer(square("over", 0, 0, 180, [0.0, 0.2, 0.2, 0.3])));
+        d.root.push(Node::Layer(square("top", 100, 0, 380, [0.1, 0.0, 0.1, 0.2])));
+        docs.push(d);
+    }
+    docs
+}

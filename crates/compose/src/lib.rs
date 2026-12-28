@@ -5,6 +5,7 @@
 
 pub mod blend;
 pub mod feather;
+mod plan_cache;
 pub mod program;
 pub mod relief;
 pub mod spatial;

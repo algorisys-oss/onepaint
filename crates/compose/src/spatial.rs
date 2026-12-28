@@ -271,9 +271,18 @@ pub struct SpatialSrc {
 pub struct Styled {
     pub styles: onepaint_doc::styles::LayerStyles,
     pub under: Arc<crate::program::TileProgram>,
+    /// Changes with anything the distance field depends on: the node's own
+    /// content and how far the effects look, not what lies under it.
+    pub field_key: u64,
 }
 
 impl SpatialSrc {
+    /// Every program the source reads: its backdrop's (or content's), and
+    /// what lies under a styled node.
+    pub fn programs(&self) -> impl Iterator<Item = &Arc<crate::program::TileProgram>> {
+        self.backdrop.iter().map(|(_, p)| p).chain(self.styled.iter().map(|s| &s.under))
+    }
+
     pub(crate) fn new(
         kind: Kind,
         params: Params,
@@ -364,7 +373,8 @@ impl SpatialSrc {
     /// Tile `(tx, ty)` of a styled node: `content` is its own programs on the
     /// tiles of `region` (the tile ± the styles' margin).
     pub(crate) fn of_styled(
-        styled: Styled,
+        styles: onepaint_doc::styles::LayerStyles,
+        under: Arc<crate::program::TileProgram>,
         (tx, ty): (i32, i32),
         region: Rect,
         frame: Frame,
@@ -372,11 +382,15 @@ impl SpatialSrc {
     ) -> Self {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        ("styled", styled.styles.to_json().to_string(), tx, ty, frame.doc_w, frame.doc_h).hash(&mut h);
-        crate::program::segment_key(&styled.under.ops, styled.under.origin()).hash(&mut h);
+        (styles.reach(), region.x, region.y, region.w, region.h).hash(&mut h);
         for ((x, y), p) in &content {
             (x, y, crate::program::segment_key(&p.ops, p.origin())).hash(&mut h);
         }
+        let field_key = h.finish();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ("styled", styles.to_json().to_string(), tx, ty, frame.doc_w, frame.doc_h, field_key).hash(&mut h);
+        crate::program::segment_key(&under.ops, under.origin()).hash(&mut h);
+        let styled = Styled { styles, under, field_key };
         Self {
             kind: Kind::GaussianBlur,
             params: Params::default(),

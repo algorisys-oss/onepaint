@@ -2,7 +2,8 @@
 //! Layer styles (spec 56) in the tree compositor: each effect's pixels at
 //! points worked out from happypaint's `STYLE_SRC`.
 use onepaint_compose::composite_tile;
-use onepaint_compose::program::plan_tile;
+use onepaint_compose::program::{TileProgram, op_contents, plan_tile, plan_tile_split, run, run_split};
+use onepaint_compose::testdocs::{layer_ids, styled_through_docs};
 use onepaint_doc::styles::{EffectKind, LayerStyles, default_effect};
 use onepaint_doc::{BlendMode, Document, Group, Layer, Node};
 use onepaint_raster::TILE;
@@ -165,6 +166,10 @@ fn some_styled_nodes_stay_on_the_cpu() {
     let mut d = doc_with(base);
     d.root.push(Node::Layer(rider));
     assert!(plan_tile(&d, 0, 0, None).is_none());
+    // But only the tiles it reaches: the rest of the page stays on the GPU.
+    d.width = 900;
+    let far = plan_tile(&d, 2, 0, None).unwrap();
+    assert_eq!(run(&far), composite_tile(&d, 2, 0, None));
     // A margin wider than a tile.
     let d = styled(vec![effect(EffectKind::OuterGlow, |e| e.size = 200.0)], 1.0);
     assert!(plan_tile(&d, 0, 0, None).is_none());
@@ -191,4 +196,74 @@ fn effects_reach_into_tiles_without_the_shape() {
         assert!(near(left, right, 1e-6), "{k} px out: {left:?} {right:?}");
     }
     assert!(px(&d, 262, 130)[3] > 0.05, "the glow reaches past the seam");
+}
+
+/// Styled sources a program filters.
+fn styled_sources(p: &TileProgram) -> usize {
+    op_contents(&p.ops).filter(|c| c.spatial.as_ref().is_some_and(|s| s.styled.is_some())).count()
+}
+
+/// Whether any effect in the program looks at what is under its node.
+fn reads_under(p: &TileProgram) -> bool {
+    op_contents(&p.ops).filter_map(|c| c.spatial.as_ref()?.styled.as_ref()).any(|s| !s.under.ops.is_empty())
+}
+
+#[test]
+fn styles_in_pass_through_groups_match_the_tree_compositor() {
+    for (n, d) in styled_through_docs().iter().enumerate() {
+        let mut styled = 0;
+        for (tx, ty) in d.bounds().tiles() {
+            let p = plan_tile(d, tx, ty, None).unwrap_or_else(|| panic!("doc {n}: tile {tx},{ty} is planned"));
+            styled += styled_sources(&p);
+            let worst = run(&p).iter().zip(&composite_tile(d, tx, ty, None)).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(worst <= 2e-3, "doc {n} tile {tx},{ty}: {worst}");
+        }
+        assert!(styled > 0, "doc {n}");
+    }
+}
+
+#[test]
+fn a_split_around_styled_layers_changes_nothing() {
+    for (n, d) in styled_through_docs().iter().enumerate() {
+        let mut cached = false;
+        for hot in layer_ids(&d.root) {
+            for (tx, ty) in d.bounds().tiles() {
+                let p = plan_tile_split(d, tx, ty, None, Some(&hot)).unwrap();
+                let worst = run_split(&p).iter().zip(&run(&p)).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                assert!(worst <= 1e-5, "doc {n} hot {hot} tile {tx},{ty}: {worst}");
+                cached |= p.split.is_some() && styled_sources(&p) > 0;
+            }
+        }
+        assert!(cached, "doc {n}: a styled tile splits");
+    }
+}
+
+#[test]
+fn a_style_costs_only_the_tiles_it_reaches() {
+    for mut d in styled_through_docs() {
+        // Reach is judged by whole tiles, so go a tile further than the shapes' neighbours.
+        d.width = 1000;
+        let p = plan_tile(&d, 3, 0, None).unwrap();
+        assert_eq!(styled_sources(&p), 0, "nothing styled is near the last column");
+        assert!(styled_sources(&plan_tile(&d, 0, 0, None).unwrap()) > 0);
+    }
+}
+
+#[test]
+fn only_blending_effects_read_what_is_under_them() {
+    let docs = styled_through_docs();
+    let read: Vec<bool> = docs.iter().map(|d| reads_under(&plan_tile(d, 0, 0, None).unwrap())).collect();
+    assert_eq!(read, [true, true, false], "Screen, Multiply, all Normal");
+}
+
+/// The bevel's two modes count, not its unused own one.
+#[test]
+fn a_bevel_reads_through_its_light_and_shade() {
+    let bevel = |hi, lo| LayerStyles {
+        fill_opacity: 1.0,
+        effects: vec![effect(EffectKind::Bevel, |e| (e.bevel.highlight_mode, e.bevel.shadow_mode) = (hi, lo))],
+    };
+    assert!(!onepaint_compose::styles::reads_backdrop(&bevel(BlendMode::Normal, BlendMode::Normal)));
+    assert!(onepaint_compose::styles::reads_backdrop(&bevel(BlendMode::Screen, BlendMode::Normal)));
+    assert!(onepaint_compose::styles::reads_backdrop(&bevel(BlendMode::Normal, BlendMode::Multiply)));
 }

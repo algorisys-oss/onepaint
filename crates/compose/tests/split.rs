@@ -306,3 +306,22 @@ fn an_adjustment_at_or_above_the_hot_layer_keeps_the_tile_unsplit() {
     let p = plan_tile_split(&doc, 0, 0, None, Some(&below)).unwrap();
     assert!(p.split.is_some());
 }
+
+/// A Pass Through group at 100% is its children drawn in place, so painting
+/// in one reruns the painted layer, not the group.
+#[test]
+fn a_layer_in_a_pass_through_group_is_hot_alone() {
+    let group = |opacity: f32| {
+        let mut g = Group::new("g");
+        (g.blend_mode, g.opacity) = (BlendMode::PassThrough, opacity);
+        g.children = vec![normal("g0"), Node::Layer(layer("inner", [0.4, 0.1, 0.1, 0.6], BlendMode::Normal)), normal("g1")];
+        stack(vec![Node::Group(g), normal("a0"), normal("a1")])
+    };
+    let s = split_of(&group(1.0), "inner");
+    assert_eq!(sources(&s.hot), 1);
+    assert_eq!(s.prefix.as_ref().map(|p| sources(&p.ops)), Some(5));
+    assert_eq!(s.suffix.as_ref().map(|p| sources(&p.ops)), Some(3));
+    // Faded, or picked itself (its opacity is then what a drag changes), it stays whole.
+    assert_eq!(sources(&split_of(&group(0.5), "inner").hot), 3);
+    assert_eq!(sources(&split_of(&group(1.0), "g").hot), 3);
+}

@@ -61,6 +61,23 @@ Spec 46 adds one rule: a tile whose hot unit, or any unit above it, is an
 adjustment layer is not split, because those layers would amplify the f16
 rounding of the cached image.
 
+**Pass Through groups and filtered layers (2026-12-28).** Two rules made
+real drawings run unsplit or nearly so, and are gone:
+
+- A Pass Through group at 100% (the default when grouping) was one unit, so
+  painting in it reran all of it. Its children are now units of their own,
+  drawn in place as the tree compositor does. It stays whole when it is
+  faded, holds a knockout, or is the active node itself (its opacity is
+  then what a drag changes).
+- A styled, blurred or pegged layer anywhere on a tile turned the split off.
+  Segments may now hold them: `gpu::compose` runs a batch in stages by how
+  deeply filters stack, each stage filling cache images and then filtering,
+  so a segment's fill runs after the filtered tiles it reads. Whole-canvas
+  layers (spec 53) still turn it off, since their image may lag mid-stroke.
+
+A styled layer above the hot one folds into the suffix unless one of its
+effects reads what is under it.
+
 Follows spec 13 (GPU compositor). No happypaint source: happypaint
 recomposites every layer on every change, and this is onepaint's own
 performance work.

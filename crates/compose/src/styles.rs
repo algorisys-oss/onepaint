@@ -252,6 +252,15 @@ pub fn margin(styles: &LayerStyles) -> i32 {
     if reach == 0 { 0 } else { 2 * reach + 8 }
 }
 
+/// Whether any effect blends against what lies under the node (`eff`): only
+/// those in a mode other than Normal do.
+pub fn reads_backdrop(styles: &LayerStyles) -> bool {
+    styles.effects.iter().filter(|e| e.active()).any(|e| {
+        let modes = if e.kind == EffectKind::Bevel { [e.bevel.shadow_mode, e.bevel.highlight_mode] } else { [e.blend_mode; 2] };
+        modes.iter().any(|m| *m != BlendMode::Normal)
+    })
+}
+
 /// The node's styled pixels on tile `(tx, ty)`. `content(x, y)` is the
 /// node's own pixels on any tile (premultiplied; `None` when empty); the
 /// tile's own may be passed as `here`. `backdrop` is what's under the node

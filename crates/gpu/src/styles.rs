@@ -5,13 +5,18 @@
 
 use onepaint_compose::spatial::{SpatialSrc, Styled};
 use onepaint_doc::styles::{Contour, Effect, EffectKind};
-use onepaint_raster::TILE;
+use onepaint_raster::{TILE, Tile};
+use std::collections::HashMap;
+use std::sync::Weak;
 use wgpu::util::DeviceExt;
 
 pub const STYLES_WGSL: &str = include_str!("../shaders/styles.wgsl");
 
 /// "No slot" in a job.
 pub const NONE: u32 = u32::MAX;
+/// GPU memory for kept distance fields: a page of a 4k drawing's styled
+/// tiles, zoomed out, takes about 10 MB; at full size about 100 tiles fit.
+const FIELD_BUDGET: u64 = 64 << 20;
 /// The scratch region's side: a tile and a tile's margin each way.
 const SCRATCH: u32 = 3 * TILE as u32;
 
@@ -68,6 +73,16 @@ fn contour_index(c: Contour) -> f32 {
     Contour::ALL.iter().position(|x| *x == c).unwrap_or(0) as f32
 }
 
+/// A kept distance field. It costs far more than the effects drawn from it,
+/// and stays right while only what lies under the node changes.
+struct Field {
+    buffer: wgpu::Buffer,
+    /// Keep the source tiles' addresses from being reused, so a stale key
+    /// can't match new content.
+    _sources: Vec<Weak<Tile>>,
+    used: u64,
+}
+
 pub struct StylesPass {
     assemble: wgpu::ComputePipeline,
     cols: wgpu::ComputePipeline,
@@ -77,7 +92,11 @@ pub struct StylesPass {
     /// The content region: written by `assemble`, read by the rest.
     scratch: (wgpu::TextureView, wgpu::TextureView),
     sq: wgpu::Buffer,
-    field: wgpu::Buffer,
+    /// Distance fields by content key and level.
+    fields: HashMap<(u64, u32), Field>,
+    clock: u64,
+    /// Distance fields computed since creation (for tests and stats).
+    pub distances: u64,
     patterns: wgpu::Buffer,
     dummy_tex: wgpu::TextureView,
     dummy_store: wgpu::TextureView,
@@ -190,7 +209,9 @@ impl StylesPass {
             layout,
             scratch,
             sq: storage("styles squared distances", 2 * n),
-            field: storage("styles field", n),
+            fields: HashMap::new(),
+            clock: 0,
+            distances: 0,
             patterns,
             dummy_tex: image("styles (unused)", 1, wgpu::TextureFormat::Rgba32Float, wgpu::TextureUsages::TEXTURE_BINDING, false).0,
             dummy_store: image("styles (unused)", 1, wgpu::TextureFormat::Rgba32Float, wgpu::TextureUsages::STORAGE_BINDING, false).0,
@@ -201,7 +222,7 @@ impl StylesPass {
     /// Record `job` at `level`: `cache` is the cache's all-levels read view,
     /// `out` the filtered tiles' write view at `level`.
     pub fn record(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         enc: &mut wgpu::CommandEncoder,
         job: &Job,
@@ -283,6 +304,7 @@ impl StylesPass {
         let ramps = if ramps.is_empty() { vec![[0.0f32; 4]] } else { ramps };
         let rbuf = init("styles ramps", bytemuck::cast_slice(&ramps), wgpu::BufferUsages::STORAGE);
         let groups = |n: i32, w: u32| (n.max(1) as u32).div_ceil(w);
+        let (field, kept) = self.field(device, job, level, region);
         let mut pass = |pipeline: &wgpu::ComputePipeline,
                         read: &wgpu::TextureView,
                         write: &wgpu::TextureView,
@@ -299,7 +321,7 @@ impl StylesPass {
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(write) },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(out_v) },
                     wgpu::BindGroupEntry { binding: 6, resource: self.sq.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: self.field.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: field.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 8, resource: sbuf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 9, resource: rbuf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 10, resource: self.patterns.as_entire_binding() },
@@ -312,11 +334,40 @@ impl StylesPass {
         };
         let (read, write) = (&self.scratch.1, &self.scratch.0);
         pass(&self.assemble, &self.dummy_tex, write, &self.dummy_out, [groups(region[2], 8), groups(region[3], 8)]);
-        if !flat {
+        if !flat && !kept {
             pass(&self.cols, read, &self.dummy_store, &self.dummy_out, [groups(region[2], 64), 1]);
             pass(&self.rows, read, &self.dummy_store, &self.dummy_out, [groups(region[3], 64), 1]);
         }
         pass(&self.style, read, &self.dummy_store, out, [groups(edge, 8), groups(edge, 8)]);
+    }
+
+    /// The buffer for `job`'s distance field, and whether it is already there.
+    fn field(&mut self, device: &wgpu::Device, job: &Job, level: u32, region: [i32; 4]) -> (wgpu::Buffer, bool) {
+        self.clock += 1;
+        let key = (job.styled.field_key, level);
+        if let Some(f) = self.fields.get_mut(&key) {
+            f.used = self.clock;
+            return (f.buffer.clone(), true);
+        }
+        let size = |n: i32| n.max(1) as u64;
+        let bytes = size(region[2]) * size(region[3]) * 4;
+        // A dropped buffer lives on until the passes recorded with it have run.
+        let mut held: u64 = self.fields.values().map(|f| f.buffer.size()).sum();
+        while held + bytes > FIELD_BUDGET {
+            let Some((&k, f)) = self.fields.iter().min_by_key(|(_, f)| f.used) else { break };
+            held -= f.buffer.size();
+            self.fields.remove(&k);
+        }
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("styles field"),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let sources = job.src.backdrop.iter().flat_map(|(_, p)| p.sources()).map(std::sync::Arc::downgrade).collect();
+        self.fields.insert(key, Field { buffer: buffer.clone(), _sources: sources, used: self.clock });
+        self.distances += 1;
+        (buffer, false)
     }
 }
 
