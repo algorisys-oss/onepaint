@@ -1,12 +1,13 @@
 # Handoff
 
-NOW (2026-12-27): v0.1.7 is published (happypaint v0.260.0 port, AppImage,
-`.deb`, `.rpm`, Windows installer, `.dmg`, format check, redraw work). Every
-build job passed, the update feed lists all seven packages, and the site
-points at v0.1.7. Nothing is in progress. Open: nobody has listened to the
-drawing sounds; dragging a layer's opacity on 8192 x 100 layers takes 30-32 ms
-a frame, over the 16.7 ms target.
-Divergence 130 is new.
+NOW (2026-12-28): v0.1.8 is published (styled layers in Pass Through groups on
+the GPU, narrower redraws; details below). All packages are up and the site
+points at v0.1.8. The first macOS job got no GitHub runner; re-running the
+failed jobs fixed it (`gh run rerun ID --failed`). Nothing is in progress.
+Open: the v0.1.8 speed work was measured in a test program, not tried in the
+real window, and the bench gate was not run; nobody has listened to the
+drawing sounds; dragging a layer's opacity on 8192 x 100 layers took 30-32 ms
+a frame in v0.1.7, over the 16.7 ms target. Divergence 130 came with v0.1.7.
 
 50-layer performance test (2026-12-28; user: "create a test drawing with 50
 layers ... see how the app is performing", "save the file for me"). Tool:
@@ -14,7 +15,7 @@ layers ... see how the app is performing", "save the file for me"). Tool:
 and PNG: `~/Pictures/onepaint-test/harbour-50-layers.*` (4096 x 3072, six
 Pass Through groups). Iris Xe, load average 8-14, so compare rows, not
 absolute times. Found, then fixed (user, 2026-12-28: "yes fix it", then
-"ship it": going out as v0.1.8):
+"ship it": released in v0.1.8):
 1. A styled layer in a Pass Through group sent the whole page to the CPU.
    Now styles in Pass Through groups run on the GPU, and a tile out of a
    style's reach ignores it (`Planner::styled_here`, `styles::reads_backdrop`).
