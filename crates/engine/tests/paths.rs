@@ -564,3 +564,39 @@ fn a_brushed_shape_has_its_own_opacity_and_blend() {
     assert!(alone[0] > 0.98 && alone[2] < 0.02, "{alone:?}");
     assert!(over[3] > 0.98 && over[..3].iter().all(|v| *v < 0.02), "{over:?}");
 }
+
+/// Distort, Puppet Warp and Repeat (happypaint v0.261 to v0.264) aren't drawn
+/// here, but editing the layer and saving keeps them, on the edited shape
+/// and on the others.
+#[test]
+fn effects_from_a_newer_happypaint_survive_an_edit_and_a_save() {
+    let mut s = Session::new(120, 100, None);
+    s.execute(Command::CreatePathLayer { spec: Box::new(square(20.0, 20.0, 40.0, 40.0, false, true)) }).unwrap();
+    let id = s.active().to_string();
+    s.execute(Command::AddPathObject { id: id.clone(), spec: Box::new(square(50.0, 20.0, 70.0, 40.0, false, true)) }).unwrap();
+    let frame = serde_json::json!({ "a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0 });
+    let effects = serde_json::json!([
+        { "kind": "envelope", "mode": "free", "frame": frame, "rows": 1, "cols": 1,
+          "pts": [{ "x": 0.0, "y": 0.0 }, { "x": 1.0, "y": 0.0 }, { "x": 0.0, "y": 1.0 }, { "x": 1.5, "y": 1.0 }] },
+        { "kind": "puppet", "frame": frame, "pins": [{ "x": 1.0, "y": 2.0, "tx": 3.0, "ty": 4.0 }] },
+        { "kind": "repeat", "frame": frame }
+    ]);
+    let l = s.doc_mut_meta().layer_mut(&id).unwrap();
+    for i in 0..2 {
+        l.extra["paths"][i]["effects"] = effects.clone();
+    }
+    let mut t = Session::new(8, 8, None);
+    t.open_happypaint(&s.save_happypaint().unwrap()).unwrap();
+    let moved = affine(&t.paths(&id)[0], &Affine { e: 5.0, ..Default::default() });
+    t.execute(Command::UpdatePathObject { id: id.clone(), index: 0, spec: Some(Box::new(moved)) }).unwrap();
+    let mut back = Session::new(8, 8, None);
+    back.open_happypaint(&t.save_happypaint().unwrap()).unwrap();
+    let paths = &back.doc().layer(&id).unwrap().extra["paths"];
+    assert_eq!(paths[1]["effects"], effects, "the shape that wasn't touched");
+    let fx = &paths[0]["effects"];
+    assert_eq!(fx.as_array().unwrap().len(), 3);
+    assert_eq!(fx[0]["pts"][3], serde_json::json!({ "x": 6.5, "y": 1.0 }), "the lattice moved with the shape");
+    for i in 0..3 {
+        assert_eq!(fx[i]["frame"]["e"], 5.0, "{}", fx[i]);
+    }
+}

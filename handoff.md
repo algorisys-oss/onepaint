@@ -2,23 +2,26 @@
 
 NOW (2026-12-29): v0.1.9 is published (saves redo only what changed). All
 packages are up and the site and update feed say 0.1.9. If a macOS job gets no
-GitHub runner: `gh run rerun ID --failed`. Nothing is in progress.
+GitHub runner: `gh run rerun ID --failed`.
 Open: v0.1.8 and v0.1.9 were measured in test programs, not tried in the real
 window, and the bench gate was not run; nobody has listened to the drawing
 sounds; dragging a layer's opacity on 8192 x 100 layers took 30-32 ms a frame
 in v0.1.7, over the 16.7 ms target.
 
-Proposed next (2026-12-29; user: "see what improvements we can add"; waiting
-for their answer, nothing started):
-1. Data loss: `stroke::bezier::lenient_effects` drops effect kinds it doesn't
-   know, so opening and saving a happypaint v0.261+ file erases `envelope`
-   (Distort), `puppet` and `repeat` effects. Keep unknown ones. Unknown keys
-   elsewhere on a shape are kept (`extra`), but a move doesn't carry a
-   pattern's transform.
-2. Port happypaint v0.260.1 -> v0.267.0: Distort, Blend, Puppet Warp, Repeat
+Fixed on `dev` (2026-12-29; user: "fix it"): effects this build can't draw
+(`envelope` = Distort, `puppet`, `repeat`, or newer) are kept as
+`ShapeEffect::Other`, and they and pattern fills move with their shape
+(`effects::carry_map`, `carry_other`). Before, the first edit to a vector
+layer (or a stroke brush frozen on opening) dropped them from every shape on
+it; a plain open and save did not. Tests: `stroke/tests/effects.rs`,
+`engine/tests/paths.rs`, the Appearance panel test. Gates green. v0.1.10
+waits for the user's "ship it".
+
+Proposed next (2026-12-29; offered, not started):
+1. Port happypaint v0.260.1 -> v0.267.0: Distort, Blend, Puppet Warp, Repeat
    and vector symmetry, art/scatter/pattern brushes, pattern fills, text in
    Properties and sound timing. Its `release-notes/*.md` give the formats.
-3. Speed: large and wet brushes, big-layer opacity drags, the first save.
+2. Speed: large and wet brushes, big-layer opacity drags, the first save.
 
 Save time (2026-12-29; user: "ok, continue", after saving was offered as the
 next step, then "yes ship it"): released in v0.1.9. Spec 05, "Saving again". 50-layer drawing,

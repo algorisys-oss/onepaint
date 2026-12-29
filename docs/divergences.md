@@ -129,3 +129,4 @@ short by fixing entries, not by growing it.
 | 128 | Switching Pen and Curvature with a path half drawn | The path keeps the mode it began in; the switch is for the next one | The path is hidden until you switch back | Nothing disappears |
 | 129 | Shape Builder and gradient aiming | The task bar hides while aiming a gradient too | It stays up | It would cover the gradient's handles |
 | 130 | Shape opacity slider and number drags in Properties | Live while dragged, one undo step when let go | Applied when the control is let go | onepaint's vector edits are live everywhere |
+| 131 | Distort, Puppet Warp, Repeat and pattern fills (happypaint v0.261 to v0.266) | Not drawn yet: the shape shows plain. They are kept in the file and move with the shape, and Appearance lists Distort and Puppet Warp as "not shown here" | Drawn and editable | Not ported yet; keeping them means an edit here loses nothing |

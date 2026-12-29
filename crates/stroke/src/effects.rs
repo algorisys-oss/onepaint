@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::bezier::{Affine, AnchorKind, PathAnchor, PathSpec, Pt, Subpath, flatten_subpath};
+use crate::bezier::{Affine, AnchorKind, Extra, PathAnchor, PathSpec, Pt, Subpath, flatten_subpath};
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -50,6 +50,10 @@ pub enum ShapeEffect {
         #[serde(default, skip_serializing_if = "is_false")]
         hidden: bool,
     },
+    /// An effect this build can't draw (happypaint's `envelope`, `puppet` and
+    /// `repeat`, or a newer one), as the file has it, so a save keeps it.
+    #[serde(untagged)]
+    Other(Extra),
 }
 
 /// A roughen that is on and does something.
@@ -223,6 +227,40 @@ pub fn roughen_subpaths(subs: &[Subpath], e: &Roughen) -> Vec<Subpath> {
     subs.iter().enumerate().map(|(i, s)| roughen_subpath(s, e, i)).collect()
 }
 
+/// Move the affine map stored under `key` with its shape. One that doesn't
+/// read is left alone.
+pub(crate) fn carry_map(o: &mut Extra, key: &str, m: &Affine) {
+    let Some(v) = o.get_mut(key) else { return };
+    if let Ok(t) = Affine::deserialize(&*v)
+        && let Ok(moved) = serde_json::to_value(m.then_after(&t))
+    {
+        *v = moved;
+    }
+}
+
+/// An effect this build can't draw, moved with its shape. `envelope`,
+/// `puppet` and `repeat` hold a `frame` (effect space to the page), and an
+/// envelope its lattice points on the page (`affineEnvelope`,
+/// `affinePuppet`). A kind nobody knows is left as it is.
+fn carry_other(o: &Extra, m: &Affine) -> Extra {
+    let mut o = o.clone();
+    let kind = o.get("kind").and_then(|k| k.as_str()).unwrap_or_default();
+    let envelope = kind == "envelope";
+    if !envelope && kind != "puppet" && kind != "repeat" {
+        return o;
+    }
+    carry_map(&mut o, "frame", m);
+    if envelope && let Some(pts) = o.get_mut("pts").and_then(|p| p.as_array_mut()) {
+        for p in pts {
+            if let (Some(x), Some(y)) = (p["x"].as_f64(), p["y"].as_f64()) {
+                let [x, y] = m.apply([x, y]);
+                *p = serde_json::json!({ "x": x, "y": y });
+            }
+        }
+    }
+    o
+}
+
 /// Effects under an affine map: lengths scale by k = √|det|, the shadow's
 /// offset takes the linear map.
 pub fn affine_effects(list: &[ShapeEffect], m: &Affine) -> Vec<ShapeEffect> {
@@ -235,6 +273,7 @@ pub fn affine_effects(list: &[ShapeEffect], m: &Affine) -> Vec<ShapeEffect> {
             ShapeEffect::Shadow { dx, dy, blur, color, opacity, hidden } => {
                 ShapeEffect::Shadow { dx: m.a * dx + m.c * dy, dy: m.b * dx + m.d * dy, blur: blur * k, color, opacity, hidden }
             }
+            ShapeEffect::Other(o) => ShapeEffect::Other(carry_other(&o, m)),
         })
         .collect()
 }

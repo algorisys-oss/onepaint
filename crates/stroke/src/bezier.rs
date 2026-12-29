@@ -426,8 +426,8 @@ pub struct PathSpec {
     /// Entries that don't read are dropped.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_appearance")]
     pub appearance: Option<Vec<AppearanceEntry>>,
-    /// Live effects (happypaint v0.251.0); see `crate::effects`. Effects
-    /// that don't read are dropped.
+    /// Live effects (happypaint v0.251.0); see `crate::effects`. Ones
+    /// this build can't draw are kept for the file.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_effects")]
     pub effects: Option<Vec<crate::effects::ShapeEffect>>,
     /// A line that joins shapes and follows them (happypaint v0.254.0); see
@@ -814,13 +814,19 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
                 .collect(),
         })
         .collect();
-    // A gradient moves with its shape.
-    let fill = spec.fill.clone().map(|mut f| {
+    // A gradient moves with its shape, and so does a pattern (happypaint
+    // v0.266.0), which this build keeps but can't draw.
+    let map_fill = |f: &PathFill| {
+        let mut f = f.clone();
         if let Some(g) = &mut f.gradient {
             g.transform = m.then_after(&g.transform);
         }
+        if let Some(p) = f.extra.get_mut("pattern").and_then(|p| p.as_object_mut()) {
+            crate::effects::carry_map(p, "transform", m);
+        }
         f
-    });
+    };
+    let fill = spec.fill.as_ref().map(map_fill);
     // A symbol copy's placement moves with it.
     let symbol = spec.symbol.clone().map(|l| SymbolLink { transform: m.then_after(&l.transform), ..l });
     // An appearance stack's strokes and gradients scale with it too.
@@ -828,13 +834,7 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
         l.iter()
             .map(|e| match e {
                 AppearanceEntry::Stroke { stroke, hidden } => AppearanceEntry::Stroke { stroke: scaled_stroke(stroke, k), hidden: *hidden },
-                AppearanceEntry::Fill { fill, hidden } => {
-                    let mut f = fill.clone();
-                    if let Some(g) = &mut f.gradient {
-                        g.transform = m.then_after(&g.transform);
-                    }
-                    AppearanceEntry::Fill { fill: f, hidden: *hidden }
-                }
+                AppearanceEntry::Fill { fill, hidden } => AppearanceEntry::Fill { fill: map_fill(fill), hidden: *hidden },
                 AppearanceEntry::Base => AppearanceEntry::Base,
             })
             .collect()

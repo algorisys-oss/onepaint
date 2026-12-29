@@ -2616,6 +2616,24 @@ fn the_appearance_panel_stacks_paints_and_effects() {
     h.state_mut().session.execute(Command::Undo).unwrap();
     assert_eq!(h.state().session.paths(&id).len(), 2);
     assert_eq!(spec(&h, 0).effects.map(|e| e.len()), Some(2));
+
+    // A Distort from a newer happypaint is listed, and doesn't pass for a roughen.
+    let mut s = sq(100.0);
+    s.effects = serde_json::from_value(serde_json::json!([{ "kind": "envelope" }, { "kind": "repeat" }])).ok();
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: vec![s], tree: None, live: false }).unwrap();
+    {
+        let app = h.state_mut();
+        app.canvas.vector.sync(&app.session);
+        app.canvas.vector.select(&id, vec![0]);
+    }
+    h.run();
+    h.get_by_label("Distort (not shown here)");
+    click(&mut h, "+ Roughen");
+    assert_eq!(spec(&h, 0).effects.map(|e| e.len()), Some(3));
+    // What the roughen's Delete does (the task bar has a Delete too).
+    crate::appearance_ui::change_effect(h.state_mut(), false, false, 0.0, |_| false);
+    let fx = spec(&h, 0).effects.unwrap_or_default();
+    assert!(matches!(&fx[..], [ShapeEffect::Other(_), ShapeEffect::Other(_)]), "only the roughen was deleted: {fx:?}");
 }
 
 /// Units (happypaint v0.252.0): View ▸ Units ▸ mm shows the transform

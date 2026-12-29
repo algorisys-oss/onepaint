@@ -160,12 +160,63 @@ fn parts_carry_no_shadow_and_expand_handles_effects() {
 fn effects_read_and_write_happypaints_json() {
     let spec: PathSpec = serde_json::from_value(serde_json::json!({ "subpaths": [], "effects": [
         { "kind": "roughen", "size": 5, "detail": 10, "seed": 42 },
-        { "kind": "sparkle" },
+        { "kind": "sparkle", "glint": 3 },
+        "junk",
         { "kind": "shadow", "dx": 7, "dy": 7, "blur": 5, "color": [0, 0, 0], "opacity": 0.75, "hidden": true }
     ] }))
     .unwrap();
-    assert_eq!(spec.effects.as_ref().unwrap().len(), 2, "an effect that doesn't read is dropped");
+    assert_eq!(spec.effects.as_ref().unwrap().len(), 3, "only what is no effect at all is dropped");
     let back = serde_json::to_value(&spec).unwrap();
     assert_eq!(back["effects"][0], serde_json::json!({ "kind": "roughen", "size": 5.0, "detail": 10.0, "seed": 42.0 }));
-    assert_eq!(back["effects"][1]["hidden"], true);
+    assert_eq!(back["effects"][1], serde_json::json!({ "kind": "sparkle", "glint": 3 }), "a newer app's effect is kept");
+    assert_eq!(back["effects"][2]["hidden"], true);
+}
+
+/// happypaint v0.261 to v0.266: effects and fills this build can't draw.
+fn newer() -> serde_json::Value {
+    let id = serde_json::json!({ "a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0 });
+    let pattern = serde_json::json!({ "id": "p", "name": "Dots", "shapes": [], "w": 10.0, "h": 10.0, "transform": id });
+    serde_json::json!({
+        "subpaths": [],
+        "fill": { "color": [1.0, 0.0, 0.0], "opacity": 1.0, "pattern": pattern },
+        "appearance": [{ "kind": "fill", "fill": { "color": [1.0, 0.0, 0.0], "opacity": 1.0, "pattern": pattern } }],
+        "effects": [
+            { "kind": "envelope", "mode": "free", "frame": { "a": 100.0, "b": 0.0, "c": 0.0, "d": 100.0, "e": 0.0, "f": 0.0 }, "rows": 1, "cols": 1,
+              "pts": [{ "x": 0.0, "y": 0.0 }, { "x": 120.0, "y": 10.0 }, { "x": 0.0, "y": 100.0 }, { "x": 100.0, "y": 100.0 }], "group": "g" },
+            { "kind": "puppet", "frame": id, "pins": [{ "x": 1.0, "y": 2.0, "tx": 3.0, "ty": 4.0 }], "stretch": true },
+            { "kind": "repeat", "frame": id }
+        ]
+    })
+}
+
+#[test]
+fn distort_puppet_and_repeat_survive_a_save() {
+    let spec: PathSpec = serde_json::from_value(newer()).unwrap();
+    assert_eq!(serde_json::to_value(&spec).unwrap(), newer());
+    // They change nothing here, and making a roughen real keeps them.
+    assert_eq!(roughen_of(&spec), None);
+    assert_eq!(shadow_of(&spec), None);
+    let mut s = PathSpec { subpaths: square().subpaths, ..spec };
+    s.effects.as_mut().unwrap().push(rough(5.0, 1.0, false, false));
+    let baked = serde_json::to_value(bake_corners(&s).into_owned()).unwrap();
+    assert_eq!(baked["effects"], newer()["effects"]);
+}
+
+#[test]
+fn what_cannot_be_drawn_still_moves_with_its_shape() {
+    let spec: PathSpec = serde_json::from_value(newer()).unwrap();
+    // A quarter turn, twice the size, then a move.
+    let m = Affine { a: 0.0, b: 2.0, c: -2.0, d: 0.0, e: 30.0, f: 40.0 };
+    let v = serde_json::to_value(affine(&spec, &m)).unwrap();
+    let map = serde_json::to_value(m).unwrap();
+    assert_eq!(v["fill"]["pattern"]["transform"], map);
+    assert_eq!(v["appearance"][0]["fill"]["pattern"]["transform"], map);
+    let env = &v["effects"][0];
+    assert_eq!(env["frame"], serde_json::json!({ "a": 0.0, "b": 200.0, "c": -200.0, "d": 0.0, "e": 30.0, "f": 40.0 }));
+    assert_eq!(env["pts"][1], serde_json::json!({ "x": 10.0, "y": 280.0 }));
+    assert_eq!(env["group"], "g");
+    let puppet = &v["effects"][1];
+    assert_eq!(puppet["frame"], map);
+    assert_eq!(puppet["pins"], newer()["effects"][1]["pins"], "pins are in the effect's own space");
+    assert_eq!(v["effects"][2]["frame"], map);
 }

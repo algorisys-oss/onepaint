@@ -195,6 +195,15 @@ fn new_seed() -> f64 {
     f64::from(h & 0x7fff_ffff)
 }
 
+/// Is `e` the shape's shadow (or its roughen)?
+fn is_kind(e: &ShapeEffect, shadow: bool) -> bool {
+    match e {
+        ShapeEffect::Shadow { .. } => shadow,
+        ShapeEffect::Roughen { .. } => !shadow,
+        ShapeEffect::Other(_) => false,
+    }
+}
+
 /// + Shadow / + Roughen, on each selected shape without one.
 pub fn add_effect(app: &mut App, shadow: bool, now: f64) {
     if !app.require(Feature::VectorAppearance) {
@@ -202,7 +211,7 @@ pub fn add_effect(app: &mut App, shadow: bool, now: f64) {
     }
     let seed = new_seed();
     edit_effects(app, false, now, |l| {
-        if l.iter().any(|e| matches!(e, ShapeEffect::Shadow { .. }) == shadow) {
+        if l.iter().any(|e| is_kind(e, shadow)) {
             return false;
         }
         // The shadow first, the roughen after: the order is not drawn, but a
@@ -221,7 +230,7 @@ pub fn add_effect(app: &mut App, shadow: bool, now: f64) {
 /// Change the shape's shadow (or roughen) with `f`; false from `f` deletes it.
 pub fn change_effect(app: &mut App, shadow: bool, live: bool, now: f64, f: impl Fn(&mut ShapeEffect) -> bool) -> bool {
     edit_effects(app, live, now, |l| {
-        let Some(i) = l.iter().position(|e| matches!(e, ShapeEffect::Shadow { .. }) == shadow) else { return false };
+        let Some(i) = l.iter().position(|e| is_kind(e, shadow)) else { return false };
         if !f(&mut l[i]) {
             l.remove(i);
         }
@@ -398,10 +407,24 @@ fn head_row(app: &mut App, ui: &mut Ui, k: usize, e: &AppearanceEntry, s: &PathS
     });
 }
 
+/// A row for an effect from happypaint that onepaint keeps but can't draw. A
+/// repeat's frame is not an effect to the user, so it gets none.
+fn kept_effect(ui: &mut Ui, kind: &str) {
+    let name = match kind {
+        "repeat" => return,
+        "envelope" => "Distort",
+        "puppet" => "Puppet Warp",
+        _ => "Unknown effect",
+    };
+    let t = Tokens::get(ui.ctx());
+    ui.label(RichText::new(format!("{name} (not shown here)")).font(theme::medium(12.0)).color(t.fg_faint))
+        .on_hover_text("Made in happypaint. onepaint can’t draw it yet, but keeps it when you save.");
+}
+
 fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
     let t = Tokens::get(ui.ctx());
     let list = spec.effects.clone().unwrap_or_default();
-    let has = |shadow: bool| list.iter().any(|e| matches!(e, ShapeEffect::Shadow { .. }) == shadow);
+    let has = |shadow: bool| list.iter().any(|e| is_kind(e, shadow));
     ui.horizontal(|ui| {
         ui.label(RichText::new("Effects").font(theme::semibold(12.5)).color(t.fg));
         ui.add_enabled_ui(!has(true), |ui| {
@@ -419,12 +442,17 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
         let shadow = matches!(e, ShapeEffect::Shadow { .. });
         let hidden = match e {
             ShapeEffect::Shadow { hidden, .. } | ShapeEffect::Roughen { hidden, .. } => *hidden,
+            ShapeEffect::Other(o) => {
+                kept_effect(ui, o.get("kind").and_then(|k| k.as_str()).unwrap_or_default());
+                continue;
+            }
         };
         ui.horizontal(|ui| {
             if inline::chip(ui, if hidden { "Show" } else { "Hide" }, hidden).clicked() {
                 change_effect(app, shadow, false, now, |x| {
                     match x {
                         ShapeEffect::Shadow { hidden, .. } | ShapeEffect::Roughen { hidden, .. } => *hidden = !*hidden,
+                        ShapeEffect::Other(_) => {}
                     }
                     true
                 });
@@ -512,6 +540,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                     });
                 }
             }
+            ShapeEffect::Other(_) => {}
         });
     }
 }
