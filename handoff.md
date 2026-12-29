@@ -1,7 +1,7 @@
 # Handoff
 
-NOW (2026-12-29): v0.1.11 is published; packages, site and update feed say
-0.1.11. Going out as v0.1.12 (user: "ship it"): Distort (happypaint v0.261.0; 1,981 tests),
+NOW (2026-12-29): v0.1.12 is published; packages, site and update feed say
+0.1.12. Nothing is in progress. It adds Distort (happypaint v0.261.0; 1,981 tests),
 `stroke::envelope`, `apps/onepaint/src/vdistort.rs`. If a macOS job gets no
 GitHub runner: `gh run rerun ID --failed`.
 Open: v0.1.8 to v0.1.10 were checked in test programs, not tried in the real
