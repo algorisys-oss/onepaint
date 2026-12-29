@@ -1,21 +1,21 @@
 # Handoff
 
-NOW (2026-12-29): v0.1.9 is published (saves redo only what changed). All
-packages are up and the site and update feed say 0.1.9. If a macOS job gets no
+NOW (2026-12-29): v0.1.10 is published (edits keep newer happypaint effects).
+All packages are up and the site says 0.1.10. Nothing is in progress. If a macOS job gets no
 GitHub runner: `gh run rerun ID --failed`.
-Open: v0.1.8 and v0.1.9 were measured in test programs, not tried in the real
+Open: v0.1.8 to v0.1.10 were checked in test programs, not tried in the real
 window, and the bench gate was not run; nobody has listened to the drawing
 sounds; dragging a layer's opacity on 8192 x 100 layers took 30-32 ms a frame
 in v0.1.7, over the 16.7 ms target.
 
-Fixed on `dev` (2026-12-29; user: "fix it"): effects this build can't draw
+Released in v0.1.10 (2026-12-29; user: "fix it", then "ship it"): effects this build can't draw
 (`envelope` = Distort, `puppet`, `repeat`, or newer) are kept as
 `ShapeEffect::Other`, and they and pattern fills move with their shape
 (`effects::carry_map`, `carry_other`). Before, the first edit to a vector
 layer (or a stroke brush frozen on opening) dropped them from every shape on
 it; a plain open and save did not. Tests: `stroke/tests/effects.rs`,
-`engine/tests/paths.rs`, the Appearance panel test. Gates green. v0.1.10
-waits for the user's "ship it".
+`engine/tests/paths.rs`, the Appearance panel test. Not tried
+with a real file saved by happypaint v0.261 or later.
 
 Proposed next (2026-12-29; offered, not started):
 1. Port happypaint v0.260.1 -> v0.267.0: Distort, Blend, Puppet Warp, Repeat
