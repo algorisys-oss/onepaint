@@ -1,10 +1,9 @@
 # Handoff
 
-NOW (2026-12-29): v0.1.12 is published; packages, site and update feed say
-0.1.12. It adds Distort (happypaint v0.261.0; 1,981 tests),
-`stroke::envelope`, `apps/onepaint/src/vdistort.rs`. If a macOS job gets no
-GitHub runner: `gh run rerun ID --failed`.
-RELEASING v0.1.13 (2026-12-29; user: "ship it"): Blend (happypaint v0.262.0 +
+NOW (2026-12-29): v0.1.13 is published; packages, site and update feed say
+0.1.13. If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
+Next from happypaint, not started: Puppet Warp.
+Released in v0.1.13 (2026-12-29; user: "ship it"): Blend (happypaint v0.262.0 +
 the blend parts of v0.263.1 and v0.264.0): `vector::blend` (goldens from
 happypaint), settled in `path_ops::write_settled` and `Session::seal_history`,
 `blendOp` replay, `vblend.rs`. Also fixed: merging layers renames connector
