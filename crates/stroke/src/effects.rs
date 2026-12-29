@@ -17,6 +17,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bezier::{Affine, AnchorKind, Extra, PathAnchor, PathSpec, Pt, Subpath, flatten_subpath};
+use crate::envelope::Envelope;
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -50,8 +51,10 @@ pub enum ShapeEffect {
         #[serde(default, skip_serializing_if = "is_false")]
         hidden: bool,
     },
-    /// An effect this build can't draw (happypaint's `envelope`, `puppet` and
-    /// `repeat`, or a newer one), as the file has it, so a save keeps it.
+    /// Distort: the outline bent by a grid ([`crate::envelope`]).
+    Envelope(Envelope),
+    /// An effect this build can't draw (happypaint's `puppet` and `repeat`,
+    /// or a newer one), as the file has it, so a save keeps it.
     #[serde(untagged)]
     Other(Extra),
 }
@@ -116,9 +119,26 @@ pub fn without_shadow(spec: &PathSpec) -> PathSpec {
     without(spec, |e| matches!(e, ShapeEffect::Shadow { .. }))
 }
 
-/// The shape without its roughen (after the outline was made real).
-pub fn without_roughen(spec: &PathSpec) -> PathSpec {
-    without(spec, |e| matches!(e, ShapeEffect::Roughen { .. }))
+/// Does an effect change the outline as drawn (Roughen or Distort)?
+pub fn reshapes(spec: &PathSpec) -> bool {
+    roughen_of(spec).is_some() || crate::envelope::envelope_of(spec).is_some()
+}
+
+/// The shape without its Roughen and Distort (after the outline was made real).
+pub fn without_reshaping(spec: &PathSpec) -> PathSpec {
+    without(spec, |e| matches!(e, ShapeEffect::Roughen { .. } | ShapeEffect::Envelope(_)))
+}
+
+/// The shape without its Distort.
+pub fn without_envelope(spec: &PathSpec) -> PathSpec {
+    without(spec, |e| matches!(e, ShapeEffect::Envelope(_)))
+}
+
+/// The shape bent by `env` instead of any Distort it had.
+pub fn with_envelope(spec: &PathSpec, env: &Envelope) -> PathSpec {
+    let mut out = without_envelope(spec);
+    out.effects.get_or_insert_default().push(ShapeEffect::Envelope(env.clone()));
+    out
 }
 
 /// How far the drawn paint can reach past the stored points because of a
@@ -238,25 +258,14 @@ pub(crate) fn carry_map(o: &mut Extra, key: &str, m: &Affine) {
     }
 }
 
-/// An effect this build can't draw, moved with its shape. `envelope`,
-/// `puppet` and `repeat` hold a `frame` (effect space to the page), and an
-/// envelope its lattice points on the page (`affineEnvelope`,
-/// `affinePuppet`). A kind nobody knows is left as it is.
+/// An effect this build can't draw, moved with its shape. `puppet` and
+/// `repeat` hold a `frame` (effect space to the page; `affinePuppet`). A
+/// kind nobody knows is left as it is.
 fn carry_other(o: &Extra, m: &Affine) -> Extra {
     let mut o = o.clone();
     let kind = o.get("kind").and_then(|k| k.as_str()).unwrap_or_default();
-    let envelope = kind == "envelope";
-    if !envelope && kind != "puppet" && kind != "repeat" {
-        return o;
-    }
-    carry_map(&mut o, "frame", m);
-    if envelope && let Some(pts) = o.get_mut("pts").and_then(|p| p.as_array_mut()) {
-        for p in pts {
-            if let (Some(x), Some(y)) = (p["x"].as_f64(), p["y"].as_f64()) {
-                let [x, y] = m.apply([x, y]);
-                *p = serde_json::json!({ "x": x, "y": y });
-            }
-        }
+    if matches!(kind, "puppet" | "repeat") {
+        carry_map(&mut o, "frame", m);
     }
     o
 }
@@ -273,6 +282,7 @@ pub fn affine_effects(list: &[ShapeEffect], m: &Affine) -> Vec<ShapeEffect> {
             ShapeEffect::Shadow { dx, dy, blur, color, opacity, hidden } => {
                 ShapeEffect::Shadow { dx: m.a * dx + m.c * dy, dy: m.b * dx + m.d * dy, blur: blur * k, color, opacity, hidden }
             }
+            ShapeEffect::Envelope(e) => ShapeEffect::Envelope(e.affine(m)),
             ShapeEffect::Other(o) => ShapeEffect::Other(carry_other(&o, m)),
         })
         .collect()

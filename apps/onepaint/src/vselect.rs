@@ -25,7 +25,7 @@ type Pt = [f64; 2];
 /// the rotate knob's distance above the box, a drag's start threshold,
 /// double-click distance (happypaint paint-canvas.tsx).
 const SLACK: f64 = 6.0;
-const GRAB: f64 = 8.0;
+pub(crate) const GRAB: f64 = 8.0;
 const KNOB: f64 = 26.0;
 pub(crate) const DRAG_SLOP: f32 = 3.0;
 const DOUBLE_PX: f32 = 8.0;
@@ -95,6 +95,8 @@ pub struct VectorState {
     pub(crate) pivot: Option<(String, Vec<usize>, Pt)>,
     /// Type on a path was clicked on the selected shape.
     pub(crate) pending_type: bool,
+    /// The grid the next Distort starts with.
+    pub distort: crate::vdistort::Lattice,
     /// This press is a finger's.
     pub touch: bool,
     /// Cut mode (C): a click cuts an outline, a drag cuts shapes apart.
@@ -494,6 +496,7 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     // The selection's handles.
     if !vs.nodes
         && editable
+        && vs.mode != Mode::Distort
         && let Some(bx) = select::geometry_box(vs.sel.iter().filter_map(|&i| specs.get(i)))
         && let Some(handle) = select::handle_at(bx, d, r, KNOB / scale)
     {
@@ -1303,6 +1306,9 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
     }
     if vs.aiming || vs.building {
         crate::vops::overlay(ui, vs, vd, &specs, scale, &to);
+        return;
+    }
+    if session.is_editable_vector_layer(&id) && crate::vdistort::overlay(ui, vs, vd, &specs, &to) {
         return;
     }
     let picked: Vec<&PathSpec> = vs.sel.iter().filter_map(|&i| specs.get(i)).collect();

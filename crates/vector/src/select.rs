@@ -240,11 +240,11 @@ impl Handle {
     }
 }
 
-/// The geometry's box (no stroke: the handles sit on the shape).
+/// The box of the outline as drawn (no stroke: the handles sit on the shape).
 pub fn geometry_box<'a>(specs: impl IntoIterator<Item = &'a PathSpec>) -> Option<Box2> {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for s in specs {
-        for sub in &s.subpaths {
+        for sub in onepaint_stroke::corners::geometry_of(s).iter() {
             for p in flatten_subpath(sub, 2.0) {
                 (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
             }

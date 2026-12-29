@@ -89,6 +89,7 @@ mod update;
 mod update_ui;
 mod vagain;
 mod vcut;
+mod vdistort;
 mod vector_io;
 mod vector_rows;
 mod vector_taskbar;

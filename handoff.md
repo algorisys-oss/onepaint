@@ -1,7 +1,8 @@
 # Handoff
 
-NOW (2026-12-29): v0.1.10 is published (edits keep newer happypaint effects).
-All packages are up and the site says 0.1.10. Nothing is in progress. If a macOS job gets no
+NOW (2026-12-29): v0.1.11 is published; packages, site and update feed say
+0.1.11. Going out as v0.1.12 (user: "ship it"): Distort (happypaint v0.261.0; 1,981 tests),
+`stroke::envelope`, `apps/onepaint/src/vdistort.rs`. If a macOS job gets no
 GitHub runner: `gh run rerun ID --failed`.
 Open: v0.1.8 to v0.1.10 were checked in test programs, not tried in the real
 window, and the bench gate was not run; nobody has listened to the drawing
@@ -19,7 +20,7 @@ with a real file saved by happypaint v0.261 or later.
 
 Fixes from the review of happypaint v0.267.2 (2026-12-29; user: "yes" to
 fixing all four, meant for v0.1.11, before Distort). Done, all gates
-green (1,967 tests); not released yet:
+green (1,967 tests); in v0.1.11:
 `vector::duplicate_tree` + `vselect::{copies_of, add_copies}` (1),
 `engine::panel_target` + `Canvas::follow_panel` + the setting (2),
 `crates/sound` (3), `bezier::affine` (4). Divergence 132. What was found:
@@ -39,7 +40,7 @@ Not needed: v0.260.1 and v0.263.1 (`affine` clones the whole shape), Esc keeps
 text (it does), the iPad fixes (v0.267.0, v0.267.1).
 
 Proposed next (2026-12-29; offered, not started):
-1. Port happypaint v0.260.1 -> v0.267.0: Distort, Blend, Puppet Warp, Repeat
+1. Port happypaint v0.260.1 -> v0.267.0: Blend, Puppet Warp, Repeat
    and vector symmetry, art/scatter/pattern brushes, pattern fills, text in
    Properties and sound timing. Its `release-notes/*.md` give the formats.
 2. Speed: large and wet brushes, big-layer opacity drags, the first save.

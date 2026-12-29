@@ -150,10 +150,10 @@ pub fn stack_of(spec: &PathSpec) -> Vec<AppearanceEntry> {
 
 /// Expand Appearance: the parts as separate shapes, bottom first. The shape's
 /// own paint keeps its id (so links to it hold); the others get none. A
-/// Roughen becomes real points (live corners stay live only without one); a
+/// Roughen or Distort becomes real points (live corners stay live only without one); a
 /// drop shadow belongs to the whole stack, so the parts go out without it.
 pub fn expand_appearance(spec: &PathSpec) -> Vec<PathSpec> {
-    let baked = if crate::effects::roughen_of(spec).is_some() { crate::corners::bake_corners(spec).into_owned() } else { spec.clone() };
+    let baked = if crate::effects::reshapes(spec) { crate::corners::bake_corners(spec).into_owned() } else { spec.clone() };
     if !splits(&baked) {
         return vec![baked];
     }
@@ -164,9 +164,9 @@ pub fn expand_appearance(spec: &PathSpec) -> Vec<PathSpec> {
         .collect()
 }
 
-/// Whether Expand Appearance changes the shape (a stack, arrowheads or a roughen).
+/// Whether Expand Appearance changes the shape (a stack, arrowheads, a Roughen or a Distort).
 pub fn can_expand(spec: &PathSpec) -> bool {
-    splits(spec) || crate::effects::roughen_of(spec).is_some()
+    splits(spec) || crate::effects::reshapes(spec)
 }
 
 /// Whether Expand Appearance drops the shape's drop shadow (it has a stack).

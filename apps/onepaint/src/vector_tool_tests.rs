@@ -12,6 +12,7 @@ use egui_kittest::kittest::Queryable;
 use onepaint_engine::vector::select::geometry_box;
 use onepaint_engine::{Command, Tool};
 use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, PathStroke, ShapeBlend, StrokeKind, Subpath};
+use onepaint_stroke::envelope::{Envelope, EnvelopeMode, envelope_of};
 use onepaint_stroke::shape::ShapeKind;
 
 type H<'a> = Harness<'a, App>;
@@ -230,7 +231,7 @@ fn a_locked_layer_keeps_its_shapes() {
     h.state_mut().session.execute(Command::SetLayerProps { id: id.clone(), props }).unwrap();
     h.run();
     let before = h.state().session.paths(&id);
-    for m in [Mode::Rotate, Mode::Scale, Mode::Reflect, Mode::Free, Mode::Smooth, Mode::Erase, Mode::Join] {
+    for m in [Mode::Rotate, Mode::Scale, Mode::Reflect, Mode::Free, Mode::Distort, Mode::Smooth, Mode::Erase, Mode::Join] {
         mode(&mut h, m);
         h.state_mut().canvas.vector.select(&id, vec![0]);
         drag_doc(&mut h, &[[480.0, 350.0], [720.0, 390.0]]);
@@ -308,14 +309,25 @@ fn the_vector_toolbar_can_be_customised() {
     h.get_by_label("Vector tools").click();
     h.run();
     assert!(h.state().customise_dock);
-    for tool in ["Scissors and Knife", "Width", "Shape Builder", "Free Transform", "Rotate", "Reflect", "Scale", "Rectangle", "Connector"] {
+    for tool in [
+        "Scissors and Knife",
+        "Width",
+        "Shape Builder",
+        "Free Transform",
+        "Rotate",
+        "Reflect",
+        "Scale",
+        "Distort",
+        "Rectangle",
+        "Connector",
+    ] {
         let name = h.query_all_by_label(tool).last().unwrap_or_else(|| panic!("{tool}"));
         name.click();
         h.run();
     }
     h.get_by_label("Done").click();
     h.run();
-    assert_eq!(h.state().layout.hidden_tools.len(), 9);
+    assert_eq!(h.state().layout.hidden_tools.len(), 10);
     assert!(h.query_all_by_label_contains("(Modify tools)").count() == 0, "an empty group leaves");
     assert!(h.query_by_label("Ellipse (Shapes tools)").is_some(), "the next tool takes the button");
     h.state_mut().customise_dock = true;
@@ -487,4 +499,108 @@ fn a_cut_or_copied_group_pastes_as_a_group_on_any_layer() {
     assert!(crate::vselect::paste(h.state_mut()));
     assert_eq!(groups(&h, &other), [("Clip".to_string(), true, 2)]);
     assert_eq!(alpha(&h, &other, 450, 250), 0.0);
+}
+
+fn envelope(h: &H<'_>, id: &str, i: usize) -> Option<Envelope> {
+    envelope_of(&h.state().session.paths(id)[i]).cloned()
+}
+
+fn corner_at(h: &H<'_>, id: &str, i: usize, want: [f64; 2]) {
+    let g = onepaint_stroke::corners::geometry_of(&h.state().session.paths(id)[i]).into_owned();
+    let d = g[0].anchors.iter().map(|a| (a.x - want[0]).hypot(a.y - want[1])).fold(f64::INFINITY, f64::min);
+    assert!(d < 1.5, "no corner within 1.5 px of {want:?}: {d}");
+}
+
+/// happypaint `vector-distort-2026-12-27`: Free distort.
+#[test]
+fn distort_bends_the_selected_shape_and_stays_editable() {
+    let (mut h, id) = setup(vec![square(500.0, 300.0)]);
+    mode(&mut h, Mode::Distort);
+    // Nothing selected: a press beside the shapes says what to do.
+    drag_doc(&mut h, &[[200.0, 200.0], [220.0, 200.0]]);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Distort: select shapes first")));
+    click(&mut h, [600.0, 400.0]);
+    assert_eq!(sel(&h), [0]);
+    let flat = h.state().session.paths(&id);
+    let steps = h.state().session.history_len();
+    // A click on a point changes nothing.
+    click(&mut h, [700.0, 300.0]);
+    assert_eq!((h.state().session.paths(&id), h.state().session.history_len()), (flat.clone(), steps));
+    // The top right point: the corner follows it, the stored points don't.
+    drag_doc(&mut h, &[[700.0, 300.0], [760.0, 260.0]]);
+    let env = envelope(&h, &id, 0).unwrap();
+    assert_eq!((env.mode, env.pts.len(), env.group), (EnvelopeMode::Free, 4, None));
+    corner_at(&h, &id, 0, [760.0, 260.0]);
+    assert_eq!(h.state().session.paths(&id)[0].subpaths, flat[0].subpaths);
+    assert_eq!(h.state().session.history_len(), steps + 1, "one undo step");
+    // The selection's box is the bent outline's.
+    assert!(boxes(&h, &id)[0][2] > 255.0);
+    // The same point again, from where it is now.
+    drag_doc(&mut h, &[[760.0, 260.0], [740.0, 280.0]]);
+    corner_at(&h, &id, 0, [740.0, 280.0]);
+    // Moving the shape takes the bend along.
+    drag_doc(&mut h, &[[600.0, 400.0], [650.0, 450.0]]);
+    let to = envelope(&h, &id, 0).unwrap().pts[1];
+    assert!((to[0] - 790.0).abs() < 8.0 && (to[1] - 330.0).abs() < 8.0, "{to:?}");
+    corner_at(&h, &id, 0, to);
+    for _ in 0..3 {
+        h.state_mut().session.execute(Command::Undo).unwrap();
+    }
+    assert_eq!(h.state().session.paths(&id), flat);
+}
+
+#[test]
+fn distort_options_change_the_grid_reset_and_expand_it() {
+    let (mut h, id) = setup(vec![square(500.0, 300.0)]);
+    mode(&mut h, Mode::Distort);
+    h.state_mut().canvas.vector.distort.mode = EnvelopeMode::Perspective;
+    click(&mut h, [600.0, 400.0]);
+    // Perspective: straight sides stay single segments.
+    drag_doc(&mut h, &[[500.0, 300.0], [550.0, 300.0]]);
+    let g = onepaint_stroke::corners::geometry_of(&h.state().session.paths(&id)[0]).into_owned();
+    assert!(g[0].anchors.len() == 4 && g[0].anchors.iter().all(|a| !a.has_in() && !a.has_out()));
+    // A mesh in its place keeps the look, and its middle point bends it.
+    h.get_by_label("Distort kind").click();
+    h.run();
+    h.get_by_label("Mesh").click();
+    h.run();
+    let env = envelope(&h, &id, 0).unwrap();
+    assert_eq!((env.mode, env.rows, env.cols, env.pts.len()), (EnvelopeMode::Mesh, 2, 2, 9));
+    corner_at(&h, &id, 0, [550.0, 300.0]);
+    let top = env.pts[1];
+    drag_doc(&mut h, &[top, [top[0], top[1] - 40.0]]);
+    let bent = envelope(&h, &id, 0).unwrap();
+    near(bent.pts[1][1], top[1] - 40.0, 1.5);
+    assert!(onepaint_stroke::corners::geometry_of(&h.state().session.paths(&id)[0])[0].anchors.iter().any(|a| a.has_out()));
+    // Reset takes it off; undo brings it back; Expand makes it real.
+    h.get_by_label("Reset").click();
+    h.run();
+    assert_eq!(h.state().session.paths(&id)[0].effects, None);
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    h.run();
+    assert_eq!(envelope(&h, &id, 0), Some(bent));
+    let drawn = onepaint_stroke::corners::geometry_of(&h.state().session.paths(&id)[0]).into_owned();
+    h.get_by_label("Expand").click();
+    h.run();
+    let spec = h.state().session.paths(&id)[0].clone();
+    assert_eq!((spec.effects, spec.subpaths), (None, drawn));
+}
+
+#[test]
+fn shapes_distorted_together_share_one_grid() {
+    let (mut h, id) = setup(vec![square(300.0, 300.0), square(700.0, 300.0)]);
+    mode(&mut h, Mode::Distort);
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    h.run();
+    drag_doc(&mut h, &[[900.0, 500.0], [960.0, 560.0]]);
+    let (a, b) = (envelope(&h, &id, 0).unwrap(), envelope(&h, &id, 1).unwrap());
+    assert!(a == b && a.group.is_some());
+    corner_at(&h, &id, 1, [960.0, 560.0]);
+    // Appearance lists it and can hide it and take it off.
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    dock::set_panel_open(h.state_mut(), PanelId::Appearance, true);
+    h.run();
+    h.get_by_label("Free distort");
+    crate::appearance_ui::change_effect(h.state_mut(), crate::appearance_ui::Fx::Distort, false, 0.0, |_| false);
+    assert!(envelope(&h, &id, 0).is_none() && envelope(&h, &id, 1).is_some());
 }

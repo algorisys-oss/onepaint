@@ -42,7 +42,7 @@
 //! - `ONEPAINT_PAPER=khadi` starts on a new canvas of that paper, its Background the sheet colour (spec 57).
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
-//!   (`ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
 //! - `ONEPAINT_FLYOUT=select|draw|shapes|modify|type|navigate` opens that group of the vector toolbox (with
 //!   `ONEPAINT_VECTOR=1`); `customise` opens Customise toolbar.
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
@@ -743,6 +743,24 @@ fn vector_scene(app: &mut App, mode: &str) {
             app.canvas.vector.aiming = true;
         }
         "build" => app.canvas.vector.building = true,
+        // Both shapes bent by one mesh, its grid shown.
+        "distort" => {
+            use onepaint_stroke::envelope::{Envelope, EnvelopeMode, box_frame};
+            let mut specs = app.session.paths(&id);
+            crate::vtools::set_mode(&mut app.canvas.vector, crate::vtools::Mode::Distort);
+            if let Some(b) = onepaint_engine::vector::select::geometry_box(&specs[..2]) {
+                let mut env = Envelope::flat(box_frame(b), EnvelopeMode::Mesh, 2, 3);
+                env.group = Some("demo".into());
+                for (k, dx, dy) in [(1, 0.0, -0.25), (2, 0.0, 0.2), (5, 0.05, 0.15), (11, 0.12, 0.1)] {
+                    env.pts[k][0] += dx * b[2];
+                    env.pts[k][1] += dy * b[3];
+                }
+                for s in &mut specs[..2] {
+                    *s = onepaint_stroke::effects::with_envelope(s, &env);
+                }
+                let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
+            }
+        }
         "props" => {
             crate::dock::set_panel_open(app, crate::layout::PanelId::Layers, false);
             crate::dock::set_panel_open(app, crate::layout::PanelId::Properties, true);

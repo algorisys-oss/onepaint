@@ -128,6 +128,37 @@ fn tiles_bake_corners_and_roughen_the_same_as_a_direct_draw() {
     }
 }
 
+/// Distort (happypaint v0.261.0): drawn, hit, boxed, exported and cut up as bent.
+#[test]
+fn a_distorted_shape_is_drawn_and_exported_as_bent() {
+    use onepaint_stroke::effects::with_envelope;
+    use onepaint_stroke::envelope::{Envelope, EnvelopeMode, box_frame};
+    let plain = PathSpec { effects: None, ..shadowed(0.0) };
+    let mut env = Envelope::flat(box_frame([20.0, 20.0, 40.0, 40.0]), EnvelopeMode::Perspective, 1, 1);
+    env.pts[3] = [110.0, 110.0]; // the bottom right corner, into other tiles
+    let bent = with_envelope(&plain, &env);
+    assert_eq!(alpha(&render(std::slice::from_ref(&plain), 128, 128), 90, 90), 0);
+    let whole = render(std::slice::from_ref(&bent), 128, 128);
+    assert_eq!(alpha(&whole, 90, 90), 255);
+    // Tile by tile it is the plain shape with those corners, to the pixel. (A
+    // whole draw differs from tiles by one coverage step on a few pixels of a
+    // slanted edge, for any shape: the rasterizer clips it at tile edges.)
+    let mut quad = plain.clone();
+    (quad.subpaths[0].anchors[2].x, quad.subpaths[0].anchors[2].y) = (110.0, 110.0);
+    let tiles = |s: &PathSpec| render_tiles(std::slice::from_ref(s), None, [0, 0, 128, 128], 64, None);
+    assert_eq!(tiles(&bent).len(), 4);
+    assert!(tiles(&bent) == tiles(&quad));
+    let b = spec_bounds(&bent).unwrap();
+    assert!(b[0] + b[2] >= 110.0 && b[1] + b[3] >= 110.0, "{b:?}");
+    assert_eq!(onepaint_vector::select::geometry_box([&bent]), Some([20.0, 20.0, 90.0, 90.0]));
+    assert_eq!(onepaint_vector::select::hit_test(std::slice::from_ref(&bent), [90.0, 90.0], 1.0), Some(0));
+    let svg = onepaint_vector::svg_export::path_element(&bent, None);
+    assert!(svg.contains("110"), "{svg}");
+    // A Pathfinder result is the bent outline, not bent again.
+    let styled = onepaint_vector::pathfinder::styled(&bent, bent.subpaths.clone());
+    assert_eq!(styled.effects, None);
+}
+
 // ── A shape's own opacity and blend mode (happypaint v0.260.0) ──
 
 fn red(x: f64, extra: PathSpec) -> PathSpec {

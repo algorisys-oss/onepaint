@@ -34,6 +34,8 @@ pub enum Mode {
     Join,
     /// Side handles scale and shear.
     Free,
+    /// Drag the points of a grid to bend shapes (`vdistort`).
+    Distort,
 }
 
 impl Mode {
@@ -78,6 +80,8 @@ pub enum ToolDrag {
         /// Screen px.
         radius: f64,
     },
+    /// One point of Distort's grid.
+    Distort(crate::vdistort::PointDrag),
 }
 
 /// Pick a mode: ends Cut, Width, aiming and Shape Builder.
@@ -161,6 +165,7 @@ pub fn press(
     let mode = vs.mode;
     match mode {
         Mode::Select | Mode::Direct | Mode::Group | Mode::Free => None,
+        Mode::Distort => crate::vdistort::press(vs, specs, pick, d, p, scale, editable),
         Mode::Lasso => {
             let before = vs.sel.clone();
             if !shift {
@@ -264,6 +269,7 @@ pub fn drag(td: &mut ToolDrag, vs: &mut VectorState, session: &mut Session, d: P
             vs.drag_map = Some(map);
             commit(session, &id, map_selected(base, &vs.sel, &map), true);
         }
+        ToolDrag::Distort(q) => crate::vdistort::drag(q, vs, session, d, p),
         ToolDrag::Brush { pts, .. } => {
             if pts.last().is_some_and(|q| far(d, *q, vs.snap_scale) >= 2.0) {
                 pts.push(d);
@@ -276,6 +282,12 @@ pub fn drag(td: &mut ToolDrag, vs: &mut VectorState, session: &mut Session, d: P
 pub fn release(td: ToolDrag, vs: &mut VectorState, session: &mut Session) -> Option<String> {
     match td {
         ToolDrag::Lasso { .. } => None,
+        ToolDrag::Distort(q) => {
+            if q.live {
+                let _ = session.execute(Command::SealHistory);
+            }
+            None
+        }
         ToolDrag::Turn { live: true, .. } => {
             let _ = session.execute(Command::SealHistory);
             None

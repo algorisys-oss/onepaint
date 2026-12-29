@@ -128,6 +128,7 @@ pub static ICONS: &[(&str, &[u8])] = icons![
     // Drawn for onepaint after happypaint's own.
     "shape-arc",
     "shape-spiral",
+    "shape-distort",
     "text-path",
 ];
 

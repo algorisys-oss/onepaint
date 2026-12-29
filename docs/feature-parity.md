@@ -67,6 +67,8 @@ Sources, all under `../happypaint/frontend/src/`:
   `customise_dock.rs`)
 - [x] Properties for the selected shapes, with opacity and blend mode per
   shape on screen and in SVG and PDF (happypaint v0.260.0; `vprops.rs`)
+- [x] Distort: Free, Perspective or a mesh of up to 8 × 8 over the selected shapes, live and editable, with Reset and Expand
+  (happypaint v0.261.0; `stroke::envelope`, `vdistort.rs`)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

@@ -157,7 +157,7 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
     for i in targets(vs, &specs) {
         let spec = &specs[i];
         // The path itself, so a thin or tapered stroke can still be found.
-        for sub in &spec.subpaths {
+        for sub in onepaint_stroke::corners::geometry_of(spec).iter() {
             let mut pts: Vec<Pos2> = flatten_subpath(sub, 1.0 / scale.max(1e-3)).into_iter().map(to).collect();
             if sub.closed
                 && let Some(f) = pts.first().copied()

@@ -29,13 +29,17 @@ pub fn shown(app: &App) -> bool {
 
 /// Centred under the selection's box on screen, or above it when there is
 /// no room below; always inside the stage. Returns the bar's top centre.
-fn place(sel: Rect, stage: Rect) -> egui::Pos2 {
-    let mut top = sel.bottom() + GAP;
+fn place(sel: Rect, stage: Rect, gap: f32) -> egui::Pos2 {
+    let mut top = sel.bottom() + gap;
     if top + HEIGHT > stage.bottom() - 4.0 {
-        top = sel.top() - GAP - HEIGHT;
+        top = sel.top() - gap - HEIGHT;
     }
     let low = stage.top() + 4.0;
     pos2(sel.center().x.clamp(stage.left() + 8.0, stage.right() - 8.0), top.clamp(low, (stage.bottom() - HEIGHT - 4.0).max(low)))
+}
+
+fn distorting(app: &App) -> bool {
+    app.canvas.vector.mode == crate::vtools::Mode::Distort
 }
 
 /// The selection's box in window points.
@@ -43,11 +47,15 @@ fn selection_box(app: &App) -> Option<Rect> {
     let specs = app.session.paths(app.session.active());
     let picked: Vec<_> = app.canvas.vector.sel.iter().filter_map(|&i| specs.get(i).cloned()).collect();
     let [x, y, w, h] = onepaint_stroke::bezier::bounds(&picked)?;
+    // Distort's points can sit outside the outline.
+    let grid = if distorting(app) { crate::vdistort::points(&picked) } else { Vec::new() };
     let at = |x: f64, y: f64| {
         let p = app.canvas.doc_to_win([x, y]);
         pos2(p[0] as f32, p[1] as f32)
     };
-    Some(Rect::from_points(&[at(x, y), at(x + w, y), at(x, y + h), at(x + w, y + h)]))
+    let mut pts = vec![at(x, y), at(x + w, y), at(x, y + h), at(x + w, y + h)];
+    pts.extend(grid.into_iter().map(|p| at(p[0], p[1])));
+    Some(Rect::from_points(&pts))
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context, stage: Rect) {
@@ -55,12 +63,18 @@ pub fn show(app: &mut App, ctx: &egui::Context, stage: Rect) {
         return;
     }
     let Some(sel) = selection_box(app) else { return };
+    // Clear of a finger aimed at a point of Distort's grid.
+    let gap = match (distorting(app), app.canvas.vector.touch) {
+        (false, _) => GAP,
+        (true, false) => GAP + 10.0,
+        (true, true) => GAP + 20.0,
+    };
     let now = ctx.input(|i| i.time);
     let many = app.canvas.vector.sel.len() > 1;
     let r = Area::new(Id::new("vector-taskbar"))
         .order(Order::Middle)
         .pivot(Align2::CENTER_TOP)
-        .fixed_pos(place(sel, stage))
+        .fixed_pos(place(sel, stage, gap))
         .constrain_to(stage)
         .show(ctx, |ui| {
             widgets::popover_frame(ui).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
@@ -123,12 +137,12 @@ mod tests {
     fn the_bar_sits_below_the_shapes_or_above_them_and_stays_on_the_stage() {
         let stage = Rect::from_min_max(pos2(60.0, 80.0), pos2(900.0, 700.0));
         let sel = Rect::from_min_max(pos2(200.0, 200.0), pos2(400.0, 300.0));
-        assert_eq!(place(sel, stage), pos2(300.0, 312.0));
+        assert_eq!(place(sel, stage, GAP), pos2(300.0, 312.0));
         let low = Rect::from_min_max(pos2(200.0, 500.0), pos2(400.0, 680.0));
-        assert_eq!(place(low, stage), pos2(300.0, 500.0 - GAP - HEIGHT));
+        assert_eq!(place(low, stage, GAP), pos2(300.0, 500.0 - GAP - HEIGHT));
         // Shapes larger than the stage: inside it, at the bottom or the top.
         let all = Rect::from_min_max(pos2(-500.0, -500.0), pos2(0.0, 5000.0));
-        let p = place(all, stage);
+        let p = place(all, stage, GAP);
         assert!(p.x >= stage.left() && p.y >= stage.top() && p.y + HEIGHT <= stage.bottom());
     }
 }

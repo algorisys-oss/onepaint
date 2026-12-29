@@ -19,7 +19,7 @@ use onepaint_stroke::bezier::{
     FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, ShapeBlend, Spread, Subpath, cubic_at, segment_controls,
 };
 use onepaint_stroke::corners::{bake_corners, has_live_corners};
-use onepaint_stroke::effects::{roughen_of, shadow_of};
+use onepaint_stroke::effects::{reshapes, shadow_of};
 use rayon::prelude::*;
 use tiny_skia as sk;
 
@@ -381,10 +381,10 @@ pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32;
         return Vec::new();
     }
     let specs = &jumped(specs);
-    // Live corners and Roughen made real once for the whole render, not once
+    // Live corners, Roughen and Distort made real once for the whole render, not once
     // per tile and per reader (happypaint caches the outline per shape).
     let baked: Vec<PathSpec>;
-    let specs: &[PathSpec] = if specs.iter().any(|s| has_live_corners(s) || roughen_of(s).is_some()) {
+    let specs: &[PathSpec] = if specs.iter().any(|s| has_live_corners(s) || reshapes(s)) {
         baked = specs.iter().map(|s| bake_corners(s).into_owned()).collect();
         &baked
     } else {

@@ -351,32 +351,32 @@ pub fn live_subpath(sp: &Subpath) -> Cow<'_, Subpath> {
 }
 
 /// The outline as drawn: the subpaths with every live corner rounded, then
-/// any Roughen (v0.251.0) applied. Borrowed when there is neither (most
-/// shapes), so this costs one scan.
+/// any Roughen (v0.251.0), then any Distort (v0.261.0), which bends the
+/// outline as drawn. Borrowed when there is none (most shapes), so this
+/// costs one scan.
 pub fn geometry_of(spec: &PathSpec) -> Cow<'_, [Subpath]> {
-    let rough = crate::effects::roughen_of(spec);
-    if !has_live_corners(spec) {
-        return match rough {
-            None => Cow::Borrowed(&spec.subpaths),
-            Some(r) => Cow::Owned(crate::effects::roughen_subpaths(&spec.subpaths, &r)),
-        };
+    let mut out = Cow::Borrowed(&spec.subpaths[..]);
+    if has_live_corners(spec) {
+        out = Cow::Owned(out.iter().map(|s| live_subpath(s).into_owned()).collect());
     }
-    let rounded: Vec<Subpath> = spec.subpaths.iter().map(|s| live_subpath(s).into_owned()).collect();
-    Cow::Owned(match rough {
-        None => rounded,
-        Some(r) => crate::effects::roughen_subpaths(&rounded, &r),
-    })
+    if let Some(r) = crate::effects::roughen_of(spec) {
+        out = Cow::Owned(crate::effects::roughen_subpaths(&out, &r));
+    }
+    if let Some(e) = crate::envelope::envelope_of(spec) {
+        out = Cow::Owned(crate::envelope::envelope_subpaths(&out, e));
+    }
+    out
 }
 
-/// The shape with its live corners and any Roughen made real points (no
-/// radii and no roughen left, so nothing is applied twice), for operations
-/// that rebuild the outline. Borrowed when it has neither.
+/// The shape with its live corners, Roughen and Distort made real points
+/// (none of them left, so nothing is applied twice), for operations that
+/// rebuild the outline. Borrowed when it has none.
 pub fn bake_corners(spec: &PathSpec) -> Cow<'_, PathSpec> {
-    let rough = crate::effects::roughen_of(spec).is_some();
-    if !has_live_corners(spec) && !rough {
+    let bent = crate::effects::reshapes(spec);
+    if !has_live_corners(spec) && !bent {
         return Cow::Borrowed(spec);
     }
-    let base = if rough { crate::effects::without_roughen(spec) } else { spec.clone() };
+    let base = if bent { crate::effects::without_reshaping(spec) } else { spec.clone() };
     Cow::Owned(PathSpec { subpaths: geometry_of(spec).into_owned(), ..base })
 }
 

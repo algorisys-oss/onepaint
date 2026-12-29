@@ -241,6 +241,13 @@ const MODIFY: &[Entry] = &[
         "scaling",
         "Scale — drag away from or towards the centre to grow or shrink the selected shapes; click first to set another centre. Shift: keep proportions",
     ),
+    entry(
+        Pick::Mode(Mode::Distort),
+        "distort",
+        "Distort",
+        "shape-distort",
+        "Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points",
+    ),
 ];
 
 impl Fly {

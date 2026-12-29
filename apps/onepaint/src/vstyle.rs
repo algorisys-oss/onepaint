@@ -171,6 +171,9 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     use onepaint_ui_kit::inline::chip;
     use style::{FillFrom, StrokeStyle};
     let selecting = app.session.tool() == Tool::SelectShape;
+    if selecting {
+        crate::vdistort::bar(app, ui);
+    }
     let shown = shown_style(app);
     let mut next = shown;
     stroke_kind(ui, shown, &mut next);

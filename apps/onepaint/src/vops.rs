@@ -49,7 +49,7 @@ pub fn refresh_faces(vs: &mut VectorState, session: &Session) {
     }
     let specs = session.paths(session.active());
     let picked: Vec<&PathSpec> = vs.sel.iter().filter_map(|&i| specs.get(i)).collect();
-    let key = serde_json::to_string(&picked.iter().map(|s| (&s.subpaths, s.fill_rule)).collect::<Vec<_>>()).unwrap_or_default();
+    let key = serde_json::to_string(&picked.iter().map(|s| (&s.subpaths, &s.effects, s.fill_rule)).collect::<Vec<_>>()).unwrap_or_default();
     if vs.faces.as_ref().is_some_and(|(k, _)| *k == key) {
         return;
     }

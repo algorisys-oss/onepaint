@@ -3,6 +3,7 @@
 use onepaint_color::Rgba;
 use onepaint_engine::{Command, Session};
 use onepaint_stroke::bezier::{PathAnchor, PathSpec, PathStroke, StrokeKind, Subpath};
+use onepaint_stroke::envelope::{Envelope, EnvelopeMode, box_frame};
 use onepaint_text::TextSpec;
 use onepaint_text::on_path::{PathSource, TextPath, to_text_path};
 
@@ -82,6 +83,14 @@ fn a_path_text_follows_its_shape() {
     assert!((p.anchors[0].y * 40.0 - 50.0).abs() < 1e-9, "{p:?}");
     s.execute(Command::Undo).unwrap();
     assert_eq!(s.texts(&tl)[0].on_path.as_ref().unwrap().path.anchors[0].y, 0.0);
+    // A distorted shape: the text follows the outline as drawn.
+    let mut env = Envelope::flat(box_frame([20.0, 100.0, 360.0, 10.0]), EnvelopeMode::Free, 1, 1);
+    env.pts[0][1] = 60.0;
+    let bent = onepaint_stroke::effects::with_envelope(&shape, &env);
+    s.execute(Command::SetPathObjects { id: v.clone(), specs: vec![bent], tree: None, live: false }).unwrap();
+    let p = s.texts(&tl)[0].on_path.clone().unwrap().path;
+    assert!((p.anchors[0].y * 40.0 + 40.0).abs() < 1e-9, "{p:?}");
+    s.execute(Command::Undo).unwrap();
     // Moving the text carries the shape.
     let mut moved = s.texts(&tl)[0].clone();
     moved.x += 10.0;

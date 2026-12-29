@@ -33,7 +33,8 @@ pub(crate) fn sync_linked_texts(doc: &mut Document, layer: &str) {
             let Some(tp) = s.on_path.as_mut() else { continue };
             let Some(src) = tp.source.as_ref().filter(|src| src.layer == layer) else { continue };
             let Some(shape) = shapes.iter().find(|p| p.id.as_deref() == Some(src.shape.as_str())) else { continue };
-            let Some(sub) = first_usable(&shape.subpaths) else { continue };
+            let outline = onepaint_stroke::corners::geometry_of(shape);
+            let Some(sub) = first_usable(&outline) else { continue };
             let next = to_text_path(sub, [s.x, s.y], s.rotation, s.font_size_px);
             if !same_subpath(&next, &tp.path) {
                 tp.path = next;

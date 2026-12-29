@@ -319,6 +319,16 @@ impl Affine {
         [self.a * p[0] + self.c * p[1] + self.e, self.b * p[0] + self.d * p[1] + self.f]
     }
 
+    /// The map back; `None` when it flattens the plane.
+    pub fn inverse(&self) -> Option<Affine> {
+        let det = self.a * self.d - self.b * self.c;
+        if det.is_nan() || det.abs() < 1e-12 {
+            return None;
+        }
+        let (a, b, c, d) = (self.d / det, -self.b / det, -self.c / det, self.a / det);
+        Some(Affine { a, b, c, d, e: -(a * self.e + c * self.f), f: -(b * self.e + d * self.f) })
+    }
+
     /// `self` after `first`: apply `first`, then `self`.
     pub fn then_after(&self, first: &Affine) -> Affine {
         let (m, n) = (self, first);

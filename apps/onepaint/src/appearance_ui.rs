@@ -15,6 +15,7 @@ use onepaint_licence::features::Feature;
 use onepaint_stroke::appearance::{can_expand, expand_appearance, expand_drops_shadow, stack_of, with_appearance};
 use onepaint_stroke::bezier::{AppearanceEntry, PathFill, PathSpec, PathStroke, StrokeKind};
 use onepaint_stroke::effects::{ROUGHEN_DEFAULT, SHADOW_DEFAULT, ShapeEffect};
+use onepaint_stroke::envelope::EnvelopeMode;
 use onepaint_ui_kit::widgets::Hsv;
 use onepaint_ui_kit::{Tokens, inline, theme, widgets};
 
@@ -195,28 +196,36 @@ fn new_seed() -> f64 {
     f64::from(h & 0x7fff_ffff)
 }
 
-/// Is `e` the shape's shadow (or its roughen)?
-fn is_kind(e: &ShapeEffect, shadow: bool) -> bool {
+/// The effects this panel edits; a shape has at most one of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fx {
+    Shadow,
+    Roughen,
+    Distort,
+}
+
+fn fx_of(e: &ShapeEffect) -> Option<Fx> {
     match e {
-        ShapeEffect::Shadow { .. } => shadow,
-        ShapeEffect::Roughen { .. } => !shadow,
-        ShapeEffect::Other(_) => false,
+        ShapeEffect::Shadow { .. } => Some(Fx::Shadow),
+        ShapeEffect::Roughen { .. } => Some(Fx::Roughen),
+        ShapeEffect::Envelope(_) => Some(Fx::Distort),
+        ShapeEffect::Other(_) => None,
     }
 }
 
 /// + Shadow / + Roughen, on each selected shape without one.
-pub fn add_effect(app: &mut App, shadow: bool, now: f64) {
+pub fn add_effect(app: &mut App, fx: Fx, now: f64) {
     if !app.require(Feature::VectorAppearance) {
         return;
     }
     let seed = new_seed();
     edit_effects(app, false, now, |l| {
-        if l.iter().any(|e| is_kind(e, shadow)) {
+        if l.iter().any(|e| fx_of(e) == Some(fx)) {
             return false;
         }
         // The shadow first, the roughen after: the order is not drawn, but a
         // stable one keeps the file tidy.
-        if shadow {
+        if fx == Fx::Shadow {
             let d = SHADOW_DEFAULT;
             l.insert(0, ShapeEffect::Shadow { dx: d.dx, dy: d.dy, blur: d.blur, color: d.color, opacity: d.opacity, hidden: false });
         } else {
@@ -227,10 +236,10 @@ pub fn add_effect(app: &mut App, shadow: bool, now: f64) {
     });
 }
 
-/// Change the shape's shadow (or roughen) with `f`; false from `f` deletes it.
-pub fn change_effect(app: &mut App, shadow: bool, live: bool, now: f64, f: impl Fn(&mut ShapeEffect) -> bool) -> bool {
+/// Change the shape's `fx` with `f`; false from `f` deletes it.
+pub fn change_effect(app: &mut App, fx: Fx, live: bool, now: f64, f: impl Fn(&mut ShapeEffect) -> bool) -> bool {
     edit_effects(app, live, now, |l| {
-        let Some(i) = l.iter().position(|e| is_kind(e, shadow)) else { return false };
+        let Some(i) = l.iter().position(|e| fx_of(e) == Some(fx)) else { return false };
         if !f(&mut l[i]) {
             l.remove(i);
         }
@@ -412,7 +421,6 @@ fn head_row(app: &mut App, ui: &mut Ui, k: usize, e: &AppearanceEntry, s: &PathS
 fn kept_effect(ui: &mut Ui, kind: &str) {
     let name = match kind {
         "repeat" => return,
-        "envelope" => "Distort",
         "puppet" => "Puppet Warp",
         _ => "Unknown effect",
     };
@@ -424,34 +432,38 @@ fn kept_effect(ui: &mut Ui, kind: &str) {
 fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
     let t = Tokens::get(ui.ctx());
     let list = spec.effects.clone().unwrap_or_default();
-    let has = |shadow: bool| list.iter().any(|e| is_kind(e, shadow));
+    let has = |fx| list.iter().any(|e| fx_of(e) == Some(fx));
     ui.horizontal(|ui| {
         ui.label(RichText::new("Effects").font(theme::semibold(12.5)).color(t.fg));
-        ui.add_enabled_ui(!has(true), |ui| {
+        ui.add_enabled_ui(!has(Fx::Shadow), |ui| {
             if inline::chip(ui, "+ Shadow", false).on_hover_text("Add a drop shadow under the whole shape").clicked() {
-                add_effect(app, true, now);
+                add_effect(app, Fx::Shadow, now);
             }
         });
-        ui.add_enabled_ui(!has(false), |ui| {
+        ui.add_enabled_ui(!has(Fx::Roughen), |ui| {
             if inline::chip(ui, "+ Roughen", false).on_hover_text("Add Roughen: a jagged or wobbly edge").clicked() {
-                add_effect(app, false, now);
+                add_effect(app, Fx::Roughen, now);
             }
         });
     });
     for e in &list {
-        let shadow = matches!(e, ShapeEffect::Shadow { .. });
+        let Some(fx) = fx_of(e) else {
+            if let ShapeEffect::Other(o) = e {
+                kept_effect(ui, o.get("kind").and_then(|k| k.as_str()).unwrap_or_default());
+            }
+            continue;
+        };
         let hidden = match e {
             ShapeEffect::Shadow { hidden, .. } | ShapeEffect::Roughen { hidden, .. } => *hidden,
-            ShapeEffect::Other(o) => {
-                kept_effect(ui, o.get("kind").and_then(|k| k.as_str()).unwrap_or_default());
-                continue;
-            }
+            ShapeEffect::Envelope(e) => e.hidden,
+            ShapeEffect::Other(_) => continue,
         };
         ui.horizontal(|ui| {
             if inline::chip(ui, if hidden { "Show" } else { "Hide" }, hidden).clicked() {
-                change_effect(app, shadow, false, now, |x| {
+                change_effect(app, fx, false, now, |x| {
                     match x {
                         ShapeEffect::Shadow { hidden, .. } | ShapeEffect::Roughen { hidden, .. } => *hidden = !*hidden,
+                        ShapeEffect::Envelope(e) => e.hidden = !e.hidden,
                         ShapeEffect::Other(_) => {}
                     }
                     true
@@ -462,12 +474,20 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
             {
                 app.appearance.pick = Some((Pick::Shadow, Hsv::from_rgba(rgba(*color))));
             }
-            let name = if shadow { "Drop shadow" } else { "Roughen" };
+            let name = match e {
+                ShapeEffect::Shadow { .. } => "Drop shadow".to_string(),
+                ShapeEffect::Envelope(e) => match e.mode {
+                    EnvelopeMode::Free => "Free distort".into(),
+                    EnvelopeMode::Perspective => "Perspective distort".into(),
+                    EnvelopeMode::Mesh => format!("Mesh distort {}×{}", e.rows, e.cols),
+                },
+                _ => "Roughen".into(),
+            };
             ui.label(RichText::new(name).font(theme::medium(12.0)).color(if hidden { t.fg_faint } else { t.fg }));
             if let ShapeEffect::Roughen { smooth, .. } = e {
                 let mut on = *smooth;
                 if widgets::toggle(ui, &mut on, "Smooth").on_hover_text("Smooth: a wobbly edge instead of a jagged one").changed() {
-                    change_effect(app, false, false, now, |x| {
+                    change_effect(app, Fx::Roughen, false, now, |x| {
                         if let ShapeEffect::Roughen { smooth, .. } = x {
                             *smooth = on;
                         }
@@ -476,7 +496,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                 }
                 if inline::chip(ui, "New edge", false).on_hover_text("New random edge").clicked() {
                     let s = new_seed();
-                    change_effect(app, false, false, now, |x| {
+                    change_effect(app, Fx::Roughen, false, now, |x| {
                         if let ShapeEffect::Roughen { seed, .. } = x {
                             *seed = s;
                         }
@@ -485,7 +505,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                 }
             }
             if inline::chip(ui, "Delete", false).on_hover_text("Delete effect").clicked() {
-                change_effect(app, shadow, false, now, |_| false);
+                change_effect(app, fx, false, now, |_| false);
             }
         });
         ui.horizontal_wrapped(|ui| match e {
@@ -515,7 +535,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                 ];
                 for (label, value, range, unit, set) in fields {
                     if let Some((v, live)) = number(app, ui, label, value, range, unit, 1) {
-                        change_effect(app, true, live, now, |x| {
+                        change_effect(app, Fx::Shadow, live, now, |x| {
                             set(x, v);
                             true
                         });
@@ -524,7 +544,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
             }
             ShapeEffect::Roughen { size, detail, .. } => {
                 if let Some((v, live)) = number(app, ui, "Size", *size, 0.0..=500.0, " px", 1) {
-                    change_effect(app, false, live, now, |x| {
+                    change_effect(app, Fx::Roughen, live, now, |x| {
                         if let ShapeEffect::Roughen { size, .. } = x {
                             *size = v;
                         }
@@ -532,7 +552,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                     });
                 }
                 if let Some((v, live)) = number(app, ui, "Detail", *detail, 0.5..=100.0, " /100px", 1) {
-                    change_effect(app, false, live, now, |x| {
+                    change_effect(app, Fx::Roughen, live, now, |x| {
                         if let ShapeEffect::Roughen { detail, .. } = x {
                             *detail = v;
                         }
@@ -540,7 +560,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                     });
                 }
             }
-            ShapeEffect::Other(_) => {}
+            ShapeEffect::Envelope(_) | ShapeEffect::Other(_) => {}
         });
     }
 }
@@ -572,7 +592,7 @@ fn picker(app: &mut App, ui: &mut Ui, now: f64) {
                     });
                 }
                 Pick::Shadow => {
-                    change_effect(app, true, false, now, |x| {
+                    change_effect(app, Fx::Shadow, false, now, |x| {
                         if let ShapeEffect::Shadow { color, .. } = x {
                             *color = rgb;
                         }

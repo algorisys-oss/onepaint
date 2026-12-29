@@ -21,7 +21,9 @@ pub fn type_on_path(app: &mut App, now: f64) {
     let specs = layer.as_deref().map(|l| app.session.paths(l)).unwrap_or_default();
     let (Some(layer), [i]) = (layer, vs.sel.as_slice()) else { return app.notify("Select one shape to put type on", now) };
     let Some(shape) = specs.get(*i) else { return app.notify("Select one shape to put type on", now) };
-    let Some(sub) = first_usable(&shape.subpaths) else { return app.notify("That shape has no path to follow", now) };
+    // The outline as drawn: rounded corners, Roughen and Distort included.
+    let outline = onepaint_stroke::corners::geometry_of(shape);
+    let Some(sub) = first_usable(&outline) else { return app.notify("That shape has no path to follow", now) };
     let Some(shape_id) = shape.id.clone() else { return app.notify("That shape has no path to follow", now) };
     let origin = [sub.anchors[0].x, sub.anchors[0].y];
     let base = &app.canvas.text_style;
