@@ -389,3 +389,102 @@ fn properties_follow_the_selected_shapes() {
     near(b[0], 500.0, 0.01);
     near(b[2], 400.0, 0.01);
 }
+
+/// A clipping group: a big square under a small one that clips it, at the top
+/// of the layer.
+fn clip_group(h: &mut H<'_>, id: &str) {
+    use onepaint_engine::vector::tree::{Group, VectorNode};
+    let named = |id: &str, s: PathSpec| PathSpec { id: Some(id.into()), ..s };
+    let mask = poly(&[[320.0, 120.0], [380.0, 120.0], [380.0, 180.0], [320.0, 180.0]], true);
+    let specs = vec![named("loose", square(20.0, 400.0)), named("art", square(300.0, 100.0)), named("mask", mask)];
+    let shape = |id: &str| VectorNode::Shape { id: id.into() };
+    let group = Group { id: "g".into(), name: "Clip".into(), clip: true, ..Default::default() };
+    let tree = Some(vec![shape("loose"), VectorNode::Group { group, children: vec![shape("art"), shape("mask")] }]);
+    h.state_mut().session.execute(Command::SetPathObjects { id: id.into(), specs, tree, live: false }).unwrap();
+    h.state_mut().set_tool(Tool::SelectShape);
+    h.run();
+}
+
+/// The groups on a layer: name, clips, and how many shapes.
+fn groups(h: &H<'_>, id: &str) -> Vec<(String, bool, usize)> {
+    use onepaint_engine::vector::tree::{VectorNode, flatten_ids};
+    let nodes = h.state().session.vector_tree(id).unwrap_or_default();
+    nodes
+        .iter()
+        .filter_map(|n| match n {
+            VectorNode::Group { group, children } => Some((group.name.clone(), group.clip, flatten_ids(children).len())),
+            VectorNode::Shape { .. } => None,
+        })
+        .collect()
+}
+
+fn alpha(h: &H<'_>, id: &str, x: i32, y: i32) -> f32 {
+    h.state().session.doc().layer(id).unwrap().pixels.get(x, y)[3]
+}
+
+#[test]
+fn a_duplicated_clipping_group_is_a_second_group_and_the_first_still_shows() {
+    let (mut h, id) = setup(vec![]);
+    clip_group(&mut h, &id);
+    let clip = ("Clip".to_string(), true, 2);
+    assert_eq!(alpha(&h, &id, 330, 125), 1.0);
+    click(&mut h, [350.0, 150.0]);
+    assert_eq!(h.state().canvas.vector.sel, [1, 2]);
+    assert!(crate::vselect::duplicate(h.state_mut()));
+    assert_eq!(groups(&h, &id), [clip.clone(), clip.clone()]);
+    assert_eq!(h.state().canvas.vector.sel, [3, 4]);
+    assert_eq!(alpha(&h, &id, 322, 122), 1.0, "outside the copy's mask, inside the original's");
+    assert_eq!(alpha(&h, &id, 388, 188), 1.0, "the copy shows too");
+
+    // One shape of the group alone goes in at the top, as a plain shape.
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    let layer = id.clone();
+    h.state_mut().canvas.vector.select(&layer, vec![1]);
+    assert!(crate::vselect::duplicate(h.state_mut()));
+    assert_eq!(groups(&h, &id), std::slice::from_ref(&clip));
+    assert_eq!(h.state().canvas.vector.sel, [3]);
+    assert_eq!(alpha(&h, &id, 322, 122), 1.0);
+    assert_eq!(alpha(&h, &id, 480, 280), 1.0, "not clipped by the group it came from");
+}
+
+#[test]
+fn alt_drag_copies_a_clipping_group_as_a_group_of_its_own() {
+    let (mut h, id) = setup(vec![]);
+    clip_group(&mut h, &id);
+    let steps = h.state().session.history_len();
+    let (a, b) = (at(&h, [350.0, 150.0]), at(&h, [350.0, 450.0]));
+    h.event(Event::PointerMoved(a));
+    h.step();
+    press(&mut h, a, true, Modifiers::ALT);
+    for i in 1..=10 {
+        h.event_modifiers(Event::PointerMoved(a + (b - a) * (i as f32 / 10.0)), Modifiers::ALT);
+        h.step();
+    }
+    press(&mut h, b, false, Modifiers::ALT);
+    h.run();
+    assert_eq!(h.state().session.paths(&id).len(), 5, "one copy, however many frames the drag had");
+    assert_eq!(groups(&h, &id).len(), 2);
+    assert_eq!(h.state().canvas.vector.sel, [3, 4]);
+    assert_eq!(h.state().session.history_len(), steps + 1);
+    assert_eq!((alpha(&h, &id, 350, 150), alpha(&h, &id, 350, 450)), (1.0, 1.0));
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    assert_eq!((h.state().session.paths(&id).len(), groups(&h, &id).len()), (3, 1));
+}
+
+#[test]
+fn a_cut_or_copied_group_pastes_as_a_group_on_any_layer() {
+    let (mut h, id) = setup(vec![]);
+    clip_group(&mut h, &id);
+    click(&mut h, [350.0, 150.0]);
+    assert!(crate::vselect::copy(h.state_mut(), true));
+    assert!(groups(&h, &id).is_empty());
+    assert!(crate::vselect::paste(h.state_mut()));
+    assert_eq!(groups(&h, &id), [("Clip".to_string(), true, 2)]);
+    assert_eq!((alpha(&h, &id, 350, 150), alpha(&h, &id, 450, 250)), (1.0, 0.0), "back in place, still clipped");
+
+    h.state_mut().session.execute(Command::CreateVectorLayer { name: None }).unwrap();
+    let other = h.state().session.active().to_string();
+    assert!(crate::vselect::paste(h.state_mut()));
+    assert_eq!(groups(&h, &other), [("Clip".to_string(), true, 2)]);
+    assert_eq!(alpha(&h, &other, 450, 250), 0.0);
+}

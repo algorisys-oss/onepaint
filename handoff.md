@@ -17,8 +17,12 @@ it; a plain open and save did not. Tests: `stroke/tests/effects.rs`,
 `engine/tests/paths.rs`, the Appearance panel test. Not tried
 with a real file saved by happypaint v0.261 or later.
 
-Review of happypaint v0.267.2 (2026-12-29; user: "see what fixes onepaint
-needs"): reviewed only, nothing fixed yet, waiting for the user. Probed:
+Fixes from the review of happypaint v0.267.2 (2026-12-29; user: "yes" to
+fixing all four, meant for v0.1.11, before Distort). Done, all gates
+green (1,967 tests); not released yet:
+`vector::duplicate_tree` + `vselect::{copies_of, add_copies}` (1),
+`engine::panel_target` + `Canvas::follow_panel` + the setting (2),
+`crates/sound` (3), `bezier::affine` (4). Divergence 132. What was found:
 1. Duplicating or pasting shapes puts the copies in the source's group
    (`vselect::add_and_select` passes no tree, `reconcile_tree` puts them beside
    their neighbour). Copying a clip group whole makes the copy's mask clip

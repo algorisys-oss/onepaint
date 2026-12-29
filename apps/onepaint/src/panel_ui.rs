@@ -261,6 +261,63 @@ mod tests {
         [o.iter().map(|p| p.x).sum::<f64>() / n, o.iter().map(|p| p.y).sum::<f64>() / n]
     }
 
+    /// How much a stroke down the middle of panel `i` paints, and where.
+    fn stroke_in(h: &mut Harness<'_, App>, i: usize) -> (String, bool) {
+        let (_, outline) = h.state().session.panel_frames()[i].clone();
+        let c = screen(h, centre(&outline));
+        let tiles = |h: &Harness<'_, App>, id: &str| h.state().session.doc().layer(id).unwrap().pixels.tiles().count();
+        drag(h, c - vec2(0.0, 30.0), c + vec2(0.0, 30.0));
+        let id = h.state().session.active().to_string();
+        let painted = tiles(h, &id) > 0;
+        (id, painted)
+    }
+
+    #[test]
+    fn a_stroke_draws_in_the_panel_it_starts_in() {
+        use onepaint_engine::Command;
+        let mut h = harness();
+        h.run();
+        let make = Command::CreatePanelGrid { rows: 1, cols: 2, gutter: 24.0, margin: 40.0, border: 4.0 };
+        h.state_mut().session.execute(make).unwrap();
+        h.state_mut().set_tool(Tool::Brush);
+        h.run();
+        let ids: Vec<String> = h.state().session.panel_frames().into_iter().map(|(id, _)| id).collect();
+        let arts: Vec<String> = ids
+            .iter()
+            .map(|id| {
+                let g = h.state().session.doc().find(id).unwrap().as_group().unwrap();
+                g.children.iter().filter_map(|n| n.as_layer()).find(|l| !l.locked).unwrap().id.clone()
+            })
+            .collect();
+        h.state_mut().session.execute(Command::SetActiveLayer { id: arts[0].clone() }).unwrap();
+        h.run();
+        // The message goes after 2.5 s, so look at it while the pen is down.
+        let there = screen(&h, centre(&h.state().session.panel_frames()[1].1));
+        crate::ui_tests::press(&mut h, there, true, Default::default());
+        h.step();
+        let said = h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        assert!(said.starts_with("Drawing in Panel "), "{said}");
+        crate::ui_tests::press(&mut h, there, false, Default::default());
+        h.run();
+        assert_eq!(stroke_in(&mut h, 1), (arts[1].clone(), true));
+
+        // A second layer in the first panel is picked, then left: a stroke
+        // back there finds it again.
+        h.state_mut().session.execute(Command::SetActiveLayer { id: arts[0].clone() }).unwrap();
+        h.state_mut().session.execute(Command::AddLayer).unwrap();
+        let top = h.state().session.active().to_string();
+        h.state_mut().session.execute(Command::SetActiveLayer { id: arts[0].clone() }).unwrap();
+        h.run();
+        assert_ne!(top, arts[0]);
+        assert_eq!(stroke_in(&mut h, 1).0, arts[1]);
+        assert_eq!(stroke_in(&mut h, 0).0, arts[0], "the layer last picked, not the top one");
+
+        // Off: the picked layer keeps the stroke.
+        h.state_mut().settings.panel_follow = false;
+        h.run();
+        assert_eq!(stroke_in(&mut h, 1).0, arts[0]);
+    }
+
     #[test]
     fn panel_tool_creates_lays_out_splits_and_reshapes() {
         let mut h = harness();

@@ -219,7 +219,14 @@ impl Noise {
         for (f, (k, hz, q)) in self.filters.iter_mut().zip(self.v.filters) {
             f.tune(k, (hz * self.bright).min(16_000.0), q, self.rate);
         }
-        let k = ease(if gain > self.out { 0.02 } else { 0.04 }, 1, self.rate);
+        // It follows the pen fast, goes quiet once the pen rests, and fades
+        // more gently when it lifts.
+        let fade = match gain {
+            _ if self.stopped => 0.04,
+            0.0 => 0.02,
+            _ => 0.012,
+        };
+        let k = ease(fade, 1, self.rate);
         let len = self.crackle.len() as f32;
         for frame in out.as_chunks_mut::<2>().0 {
             self.out += (gain - self.out) * k;
@@ -298,6 +305,17 @@ impl Rasp {
             return;
         }
         let (attack, release) = (ease(0.008, 1, self.rate), ease(0.045, 1, self.rate));
+        // A stroke starts with slices already part-way in, not one fading up
+        // over half its length, which made the pencil late (v0.267.0).
+        if target > 0.0 && self.slices.is_empty() {
+            for k in 1..=OVERLAP as usize {
+                self.spawn(s);
+                if let Some(g) = self.slices.last_mut() {
+                    g.t = (g.len * k as f32 / (OVERLAP + 1.0)).round();
+                }
+            }
+            self.wait = 0.0;
+        }
         // The slices add in power, and their windows' mean power is 0.375.
         let norm = 1.0 / (0.375 * OVERLAP).sqrt();
         for frame in out.as_chunks_mut::<2>().0 {

@@ -230,7 +230,7 @@ screentone are added as live layers.
 - [ ] Google Drive provider, with desktop OAuth (loopback + PKCE)
 
 ## Comics
-- [x] Panel layouts and panel tool: the layouts open when the tool is picked; six page presets; panels clip their art to the frame, inset by half the gutter; one Millipen border layer that follows every edit; round-trips in `.happypaint`
+- [x] Panel layouts and panel tool: the layouts open when the tool is picked; six page presets; panels clip their art to the frame, inset by half the gutter; one Millipen border layer that follows every edit; round-trips in `.happypaint`; a stroke draws in the panel it starts in (happypaint v0.267.2)
 - [x] Balloons (in text layers): speech, rounded, shout and thought shapes, tail, fill and rim (spec 28; the tail is aimed by angle, as in happypaint)
 
 ## Workspace and panels

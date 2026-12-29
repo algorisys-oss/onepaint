@@ -27,6 +27,7 @@ mod mask_ops;
 mod merge_ops;
 mod paint_ops;
 mod panel_ops;
+mod panel_target;
 mod paper_ops;
 pub mod path_brush;
 pub mod path_ops;

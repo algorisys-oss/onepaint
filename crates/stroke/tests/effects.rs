@@ -172,14 +172,15 @@ fn effects_read_and_write_happypaints_json() {
     assert_eq!(back["effects"][2]["hidden"], true);
 }
 
-/// happypaint v0.261 to v0.266: effects and fills this build can't draw.
+/// happypaint v0.261 to v0.268: effects and fills this build can't draw.
 fn newer() -> serde_json::Value {
     let id = serde_json::json!({ "a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0 });
     let pattern = serde_json::json!({ "id": "p", "name": "Dots", "shapes": [], "w": 10.0, "h": 10.0, "transform": id });
+    let field = serde_json::json!({ "kind": "free", "points": [{ "x": 1.0, "y": 2.0, "color": [1.0, 0.0, 0.0] }], "transform": id });
     serde_json::json!({
         "subpaths": [],
-        "fill": { "color": [1.0, 0.0, 0.0], "opacity": 1.0, "pattern": pattern },
-        "appearance": [{ "kind": "fill", "fill": { "color": [1.0, 0.0, 0.0], "opacity": 1.0, "pattern": pattern } }],
+        "fill": { "color": [1.0, 0.0, 0.0], "opacity": 1.0, "pattern": pattern, "field": field },
+        "appearance": [{ "kind": "fill", "fill": { "color": [1.0, 0.0, 0.0], "opacity": 1.0, "pattern": pattern, "field": field } }],
         "effects": [
             { "kind": "envelope", "mode": "free", "frame": { "a": 100.0, "b": 0.0, "c": 0.0, "d": 100.0, "e": 0.0, "f": 0.0 }, "rows": 1, "cols": 1,
               "pts": [{ "x": 0.0, "y": 0.0 }, { "x": 120.0, "y": 10.0 }, { "x": 0.0, "y": 100.0 }, { "x": 100.0, "y": 100.0 }], "group": "g" },
@@ -211,6 +212,8 @@ fn what_cannot_be_drawn_still_moves_with_its_shape() {
     let map = serde_json::to_value(m).unwrap();
     assert_eq!(v["fill"]["pattern"]["transform"], map);
     assert_eq!(v["appearance"][0]["fill"]["pattern"]["transform"], map);
+    assert_eq!(v["fill"]["field"]["transform"], map);
+    assert_eq!(v["fill"]["field"]["points"], newer()["fill"]["field"]["points"], "its points stay in field space");
     let env = &v["effects"][0];
     assert_eq!(env["frame"], serde_json::json!({ "a": 0.0, "b": 200.0, "c": -200.0, "d": 0.0, "e": 30.0, "f": 40.0 }));
     assert_eq!(env["pts"][1], serde_json::json!({ "x": 10.0, "y": 280.0 }));

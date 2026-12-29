@@ -99,10 +99,69 @@ fn speed_is_smoothed_and_survives_repeated_times() {
     let mut m = SpeedMeter::default();
     assert_eq!(m.add([0.0, 0.0], 0.0), 0.0);
     let first = m.add([8.0, 0.0], 8.0);
-    assert!((first - 0.35).abs() < 1e-6);
+    assert!((first - 0.4134).abs() < 1e-3);
     assert_eq!(m.add([90.0, 0.0], 8.0), first);
     for i in 2..60 {
         m.add([90.0 + 8.0 * i as f32, 0.0], 8.0 * f64::from(i));
     }
     assert!((m.add([90.0 + 480.0, 0.0], 480.0) - 1.0).abs() < 0.05);
+}
+
+#[test]
+fn a_fast_pen_and_a_slow_mouse_follow_the_hand_equally_fast() {
+    let after = |step: f64| {
+        let mut m = SpeedMeter::default();
+        let mut t = 0.0;
+        while t <= 24.0 {
+            m.add([t as f32, 0.0], t);
+            t += step;
+        }
+        m.add([24.0, 0.0], 24.0)
+    };
+    assert!((after(4.0) - after(12.0)).abs() < 1e-3, "{} {}", after(4.0), after(12.0));
+}
+
+/// Milliseconds until a stroke is half as loud as it gets, and from the last
+/// move until it is a tenth as loud; medians, since the sounds are noise.
+fn timing(f: Family) -> (usize, usize) {
+    let mut runs: Vec<(usize, usize)> = (1..=21)
+        .map(|seed| {
+            let mut s = Synth::new(RATE, seed * 977, 1.0, Some(bank()));
+            s.begin(f, 0.7);
+            let mut m = SpeedMeter::default();
+            m.add([0.0, 0.0], 0.0);
+            // 1 ms at a time, the pen moving every 8 ms for 400 ms.
+            let rms: Vec<f32> = (0..700)
+                .map(|ms| {
+                    if ms % 8 == 0 && ms <= 400 {
+                        let speed = m.add([ms as f32 * 1.2, 0.0], ms as f64);
+                        s.update(Pen { speed, pressure: 0.7, dry: 0.0 });
+                    }
+                    let mut buf = [0.0f32; 96];
+                    s.render(&mut buf);
+                    buf.iter().map(|x| x * x).sum::<f32>()
+                })
+                .collect();
+            let level = |at: usize| (rms[at.saturating_sub(7)..=at].iter().sum::<f32>() / 8.0).sqrt();
+            let full = (rms[200..400].iter().sum::<f32>() / 200.0).sqrt();
+            let start = (0..400).find(|&i| level(i) > full * 0.5).unwrap_or(400);
+            let quiet = (400..700).find(|&i| level(i) < full * 0.1).unwrap_or(700) - 400;
+            (start, quiet)
+        })
+        .collect();
+    runs.sort_unstable_by_key(|r| r.0);
+    let start = runs[10].0;
+    runs.sort_unstable_by_key(|r| r.1);
+    (start, runs[10].1)
+}
+
+#[test]
+fn the_sound_starts_and_stops_with_the_pen() {
+    // The airbrush hisses for as long as it is held.
+    for f in [Family::Pencil, Family::Charcoal, Family::Ink, Family::Marker] {
+        let (start, quiet) = timing(f);
+        eprintln!("{f:?}: half loud after {start} ms, quiet after {quiet} ms");
+        assert!(start <= 30, "{f:?} starts {start} ms late");
+        assert!(quiet <= 115, "{f:?} goes on for {quiet} ms");
+    }
 }

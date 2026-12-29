@@ -814,15 +814,17 @@ pub fn affine(spec: &PathSpec, m: &Affine) -> PathSpec {
                 .collect(),
         })
         .collect();
-    // A gradient moves with its shape, and so does a pattern (happypaint
-    // v0.266.0), which this build keeps but can't draw.
+    // A gradient moves with its shape, and so do a pattern and a colour field
+    // (happypaint v0.266.0, v0.268.0), which this build keeps but can't draw.
     let map_fill = |f: &PathFill| {
         let mut f = f.clone();
         if let Some(g) = &mut f.gradient {
             g.transform = m.then_after(&g.transform);
         }
-        if let Some(p) = f.extra.get_mut("pattern").and_then(|p| p.as_object_mut()) {
-            crate::effects::carry_map(p, "transform", m);
+        for key in ["pattern", "field"] {
+            if let Some(p) = f.extra.get_mut(key).and_then(|p| p.as_object_mut()) {
+                crate::effects::carry_map(p, "transform", m);
+            }
         }
         f
     };

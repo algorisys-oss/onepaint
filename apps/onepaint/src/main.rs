@@ -1979,6 +1979,8 @@ impl eframe::App for App {
         // A symbol copy was left after editing: every copy follows it.
         symbols_ui::finish_edit(self, ui.input(|i| i.time));
         vtools::finish_type(self, ui.input(|i| i.time));
+        self.canvas.panel_follow = self.settings.panel_follow;
+        self.canvas.note_panel(&self.session);
         self.canvas.quick_shape = canvas::QuickShapePrefs {
             on: self.settings.quick_shape,
             hold_ms: self.settings.quick_shape_hold_ms,

@@ -144,6 +144,8 @@ Open the **Guides** button in the header, or the **View ▸ Guides** menu.
 ## Comic panels
 Pick the **Panel** tool and choose a page layout in the options row, or drag to draw a frame. Drag across a frame to cut it in two, drag a corner to reshape it, and drag a frame line to move it. Each panel clips its own art. The tool's panel sets the gutter, margin and border width for every frame at once.
 
+To draw in another panel, start the stroke in it: the stroke goes on the layer you last used there, or on the panel's top paint layer, and a message names it. A stroke that starts in a gutter stays on the picked layer, and so does every stroke while you have a layer outside the panels picked. **Settings ▸ Brush ▸ Draw in the panel under the pen** turns this off.
+
 ## Wet media and paper
 - **Paper** (File ▸ Paper…) gives the whole drawing a surface: smooth, a watercolour or drawing paper, linen or canvas. Dry brushes catch its tooth and wet paint soaks into it. **Apply paper colour to Background** tints the background like the sheet.
 - **Watercolour and oil brushes** keep moving after you lift the pen: the paint spreads, blooms and dries. The header then shows a **tilt pad**, which makes wet paint run downhill, and a **Dry** button that sets it at once.

@@ -64,6 +64,8 @@ pub struct Settings {
     pub quick_shape_hold_ms: f64,
     /// Also for mouse and trackpad strokes.
     pub quick_shape_mouse: bool,
+    /// A stroke draws in the comic panel it starts in (happypaint v0.267.2).
+    pub panel_follow: bool,
     /// Dip ink (happypaint v0.256.0).
     pub dip_ink: crate::dip_ink_ui::Prefs,
     pub drawing_sounds: crate::sound_ui::Prefs,
@@ -153,6 +155,7 @@ impl Default for Settings {
             quick_shape: true,
             quick_shape_hold_ms: DEFAULT_QUICKSHAPE_HOLD_MS,
             quick_shape_mouse: true,
+            panel_follow: true,
             pen_curve: Default::default(),
             dip_ink: Default::default(),
             drawing_sounds: Default::default(),
@@ -300,6 +303,10 @@ const QUICKSHAPE: (&str, &str) = (
     "QuickShape",
     "Hold the pen still at the end of a stroke and it snaps into a line, circle, ellipse, rectangle or polygon you can adjust. If strokes snap when you only paused, give it a longer hold or turn it off. On a trackpad, lifting your finger mid-drag counts as a hold.",
 );
+const PANELS: (&str, &str) = (
+    "Draw in the panel under the pen",
+    "Comic panels clip their art to their frame. On, a stroke that starts in another panel draws there, on the layer you last used in it, or its top paint layer. Strokes in a gutter stay on the picked layer, and so does every stroke while that layer is outside the panels.",
+);
 /// The hold times offered (ms).
 const QUICKSHAPE_HOLDS: [f64; 6] = [400.0, 600.0, 800.0, 1000.0, 1500.0, 2000.0];
 
@@ -370,7 +377,7 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
     let any = |rows: &[(&str, &str)]| rows.iter().any(|r| hit(*r));
     let s = &mut app.settings;
     let docs = [AUTOSAVE, PICTURE, TABS, MAX_TABS];
-    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, SIDE, PLACEMENT, SOUNDS];
+    let brush = [MAX_SIZE, SCALING, FORCE, RESPONSE, DIP, QUICKSHAPE, PANELS, SIDE, PLACEMENT, SOUNDS];
     let cursor = [CURSOR, CURSOR_COLOR, SCROLLBARS, TITLE_BAR, TIP, THICKNESS];
     let interface = [UI_SIZE, DOCK, DOCK_TOOLS];
     let hidden = app.layout.hidden_tools.len();
@@ -455,6 +462,10 @@ pub fn dialog(app: &mut App, ui: &mut Ui) {
                         }
                     });
                 });
+            }
+            if hit(PANELS) {
+                row(ui, PANELS.0, PANELS.1);
+                widgets::toggle(ui, &mut s.panel_follow, "Follow the pen between panels");
             }
             if hit(SIDE) {
                 row(ui, SIDE.0, SIDE.1);

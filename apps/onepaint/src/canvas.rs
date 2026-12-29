@@ -588,6 +588,12 @@ pub struct Canvas {
     /// the last pen stroke's samples, after the pen curve (happypaint
     /// v0.241.12). The hover ring is sized at it, not at full pressure.
     pub quick_shape: QuickShapePrefs,
+    /// A stroke draws in the comic panel it starts in (Settings ▸ Brush).
+    pub panel_follow: bool,
+    /// The layer last picked in each panel, and the active layer it was
+    /// noted for.
+    panel_last: std::collections::HashMap<onepaint_doc::NodeId, onepaint_doc::NodeId>,
+    panel_noted: onepaint_doc::NodeId,
     /// The pen's usual pressure, averaged over recent strokes.
     typical_pen_pressure: f64,
     stroke_pen_pressures: Vec<f64>,
@@ -706,6 +712,9 @@ impl Canvas {
             pen_at: Pos2::ZERO,
             pen_hover: false,
             quick_shape: QuickShapePrefs::default(),
+            panel_follow: true,
+            panel_last: Default::default(),
+            panel_noted: Default::default(),
             typical_pen_pressure: 0.5,
             stroke_pen_pressures: Vec::new(),
             dip: Default::default(),
@@ -1127,6 +1136,31 @@ impl Canvas {
         self.poly.take().is_some()
     }
 
+    /// Remember the layer picked in each comic panel, for a stroke that
+    /// comes back to it.
+    pub fn note_panel(&mut self, session: &Session) {
+        if self.panel_noted == session.active() {
+            return;
+        }
+        self.panel_noted = session.active().to_string();
+        if let Some(panel) = session.active_panel() {
+            self.panel_last.insert(panel, self.panel_noted.clone());
+        }
+    }
+
+    /// Make the comic panel under `d` the stroke's target, if it is another
+    /// panel (happypaint v0.267.2).
+    fn follow_panel(&mut self, session: &mut Session, d: Pt) {
+        self.note_panel(session);
+        let Some((panel, layer)) = session.panel_stroke_target(d, &self.panel_last) else { return };
+        if session.execute(Command::SetActiveLayer { id: layer.clone() }).is_err() {
+            return;
+        }
+        self.note_panel(session);
+        let name = |id: &str| session.doc().find(id).map(|n| n.name().to_string()).unwrap_or_default();
+        self.notice = Some(format!("Drawing in {} ▸ {}", name(&panel), name(&layer)));
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn press(
         &mut self,
@@ -1284,6 +1318,11 @@ impl Canvas {
             let s = self.view.scale;
             let handle = self.xform.hit(self.doc_f(), b, d, 12.0 / s, 28.0 / s);
             return Drag::Transform { handle, grab: d, start: self.xform, press: p, live: handle != Handle::Body };
+        }
+        // The Shape tool keeps the picked layer: on a vector one it draws shapes.
+        let paints = matches!(tool, Tool::Brush | Tool::Eraser | Tool::Smudge | Tool::Mixer | Tool::Fill | Tool::Gradient);
+        if paints && self.panel_follow {
+            self.follow_panel(session, d);
         }
         // Painting needs a paint layer; on a vector layer the Shape tool
         // adds shapes instead (happypaint paint-canvas.tsx:8509).

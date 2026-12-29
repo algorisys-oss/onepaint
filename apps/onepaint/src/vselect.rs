@@ -10,6 +10,7 @@
 use crate::App;
 use crate::vtools::{Mode, ToolDrag, map_selected};
 use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
+use onepaint_engine::vector::duplicate_tree::{Duplicated, duplicate_tree};
 use onepaint_engine::vector::points::{self, AnchorRef};
 use onepaint_engine::vector::transform_again::{AgainStep, is_identity_map};
 use onepaint_engine::vector::{edit, select, style, tree};
@@ -38,6 +39,8 @@ const STEP: f64 = 10.0;
 #[derive(Clone, Debug, Default)]
 pub struct ShapeClip {
     pub specs: Vec<PathSpec>,
+    /// The groups copied whole, over `specs`' ids.
+    pub tree: Vec<tree::VectorNode>,
     pub pastes: u32,
 }
 
@@ -577,15 +580,16 @@ pub fn drag(
             let (dx, dy) = crate::vsnap::snap_move(vs, session, base, d[0] - grab[0], d[1] - grab[1]);
             let m = translate(dx, dy);
             vs.drag_map = Some(m);
-            let specs = if *copy {
+            if *copy {
+                let base = with_ids(base.clone());
                 let copies: Vec<PathSpec> = vs.sel.iter().filter_map(|&i| base.get(i)).map(|s| affine(s, &m)).collect();
-                // Each copied symbol copy becomes a new copy.
-                let copies = onepaint_engine::vector::symbols::reinstance(&copies, &mut crate::symbols_ui::fresh_id);
-                base.iter().cloned().chain(copies).collect()
+                // The last move's copies may still be in this tree; they are
+                // not in `base`, so they go.
+                let t = session.vector_tree(&id);
+                add_copies(session, &id, base, copies_of(t.as_deref(), &copies), true);
             } else {
-                map_selected(base, &vs.sel, &m)
-            };
-            commit(session, &id, specs, true);
+                commit(session, &id, map_selected(base, &vs.sel, &m), true);
+            }
         }
         VDrag::Scale { handle, base, bx } => {
             let sel = vs.sel.clone();
@@ -730,19 +734,12 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
     }
     match vd {
         VDrag::Move { live: true, copy: true, base, .. } => {
-            // Select the copies: give them ids now, then find them.
-            let mut specs = session.paths(&id);
-            let fresh: Vec<usize> = (base.len()..specs.len()).collect();
-            if fresh.is_empty() {
-                let _ = session.execute(Command::SealHistory);
-                return None;
-            }
-            specs = with_ids(specs);
-            let ids: HashSet<String> = fresh.iter().filter_map(|&i| specs[i].id.clone()).collect();
-            commit(session, &id, specs, true);
+            // Select the copies: they went in on top.
             let _ = session.execute(Command::SealHistory);
-            let sel = indices_of(session, &id, &ids);
-            vs.select(&id, sel);
+            let fresh: Vec<usize> = (base.len()..session.paths(&id).len()).collect();
+            if !fresh.is_empty() {
+                vs.select(&id, fresh);
+            }
         }
         VDrag::Move { live: false, hit, shift, .. } => {
             // A click: a second one on the same shape edits its points
@@ -965,15 +962,43 @@ pub fn delete(app: &mut App) -> bool {
     true
 }
 
-/// Add `added` on top of the layer and select them.
+/// Copies of shapes on the layer whose groups are `t`, with ids of their own.
+/// Groups copied whole come along as new groups (happypaint v0.264.0), and
+/// copies of symbol copies are new copies.
+fn copies_of(t: Option<&[tree::VectorNode]>, copies: &[PathSpec]) -> Duplicated {
+    let fresh = &mut crate::symbols_ui::fresh_id;
+    let mut d = duplicate_tree(t, copies, fresh);
+    // `reinstance` drops the ids.
+    let parts = onepaint_engine::vector::symbols::reinstance(&d.specs, fresh);
+    for (s, part) in d.specs.iter_mut().zip(parts) {
+        s.symbol = part.symbol;
+    }
+    d
+}
+
+/// Put `added` on top of `have`, the layer's own shapes (with ids).
+fn add_copies(session: &mut Session, id: &str, have: Vec<PathSpec>, added: Duplicated, live: bool) {
+    let mut t = session
+        .vector_tree(id)
+        .unwrap_or_else(|| have.iter().filter_map(|s| s.id.clone()).map(|id| tree::VectorNode::Shape { id }).collect());
+    t.extend(added.tree);
+    let specs = have.into_iter().chain(added.specs).collect();
+    let _ = session.execute(Command::SetPathObjects { id: id.to_string(), specs, tree: Some(t), live });
+}
+
+/// Add copies of shapes on the layer (still with the originals' ids), or new
+/// shapes, on top of it and select them.
 pub(crate) fn add_and_select(app: &mut App, id: &str, added: Vec<PathSpec>) {
-    let have = app.session.paths(id);
-    let n = have.len();
-    // Copies of symbol copies are new copies (`reinstance`, which drops ids).
-    let added = onepaint_engine::vector::symbols::reinstance(&added, &mut crate::symbols_ui::fresh_id);
-    let all = with_ids(have.into_iter().chain(added).collect());
-    let ids: HashSet<String> = all[n..].iter().filter_map(|s| s.id.clone()).collect();
-    commit(&mut app.session, id, all, false);
+    let t = app.session.vector_tree(id);
+    add_and_select_from(app, id, t.as_deref(), &added);
+}
+
+/// [`add_and_select`] with the groups `added` was copied from.
+fn add_and_select_from(app: &mut App, id: &str, t: Option<&[tree::VectorNode]>, added: &[PathSpec]) {
+    let added = copies_of(t, added);
+    let ids: HashSet<String> = added.specs.iter().filter_map(|s| s.id.clone()).collect();
+    let have = with_ids(app.session.paths(id));
+    add_copies(&mut app.session, id, have, added, false);
     let sel = indices_of(&app.session, id, &ids);
     app.canvas.vector.select(id, sel);
     app.canvas.vector.nodes = false;
@@ -1002,7 +1027,10 @@ pub fn copy(app: &mut App, cut: bool) -> bool {
     if picked.is_empty() {
         return false;
     }
-    app.canvas.vector.clip = Some(ShapeClip { specs: picked, pastes: if cut { 0 } else { 1 } });
+    // Its own ids and groups, so a cut, or a paste on another layer, still
+    // brings the groups along.
+    let Duplicated { specs, tree } = copies_of(app.session.vector_tree(&id).as_deref(), &picked);
+    app.canvas.vector.clip = Some(ShapeClip { specs, tree, pastes: if cut { 0 } else { 1 } });
     app.canvas.vector.shapes_last = true;
     if cut {
         delete(app);
@@ -1019,6 +1047,7 @@ pub fn paste(app: &mut App) -> bool {
     let off = STEP * f64::from(clip.pastes);
     clip.pastes += 1;
     let specs: Vec<PathSpec> = clip.specs.iter().map(|s| affine(s, &translate(off, off))).collect();
+    let groups = clip.tree.clone();
     let id = match active_editable(app) {
         Some(id) => id,
         None => {
@@ -1031,7 +1060,7 @@ pub fn paste(app: &mut App) -> bool {
     };
     app.set_tool(Tool::SelectShape);
     app.canvas.vector.sync(&app.session);
-    add_and_select(app, &id, specs);
+    add_and_select_from(app, &id, Some(&groups), &specs);
     true
 }
 

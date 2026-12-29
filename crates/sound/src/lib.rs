@@ -128,8 +128,12 @@ pub fn scratch_voice(f: Family) -> Option<ScratchVoice> {
 
 /// Screen speed, px/ms, that counts as full speed.
 pub const FULL_SPEED: f32 = 1.6;
-/// How long a stroke keeps sounding after its last move, seconds.
-const HOLD: f32 = 0.07;
+/// How long a stroke keeps sounding after its last move, seconds. Moves come
+/// every frame (about 17 ms, 33 if one is dropped); much longer and the
+/// sound outlasts the hand (happypaint v0.267.0).
+const HOLD: f32 = 0.045;
+/// Time constant of the speed smoothing, ms.
+const SPEED_TAU: f64 = 15.0;
 
 pub(crate) fn clamp01(v: f32) -> f32 {
     if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
@@ -169,7 +173,9 @@ pub struct Pen {
     pub dry: f32,
 }
 
-/// Screen speed from pointer positions, low-passed: raw speed flutters.
+/// Screen speed from pointer positions, low-passed: raw speed flutters. The
+/// weight follows the time between moves, so a 120 Hz pen and a 60 Hz mouse
+/// follow the hand equally fast.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpeedMeter {
     last: Option<([f32; 2], f64)>,
@@ -183,7 +189,7 @@ impl SpeedMeter {
             && ms > t
         {
             let raw = (p[0] - q[0]).hypot(p[1] - q[1]) / (ms - t) as f32;
-            self.speed += (raw.min(FULL_SPEED * 3.0) - self.speed) * 0.35;
+            self.speed += (raw.min(FULL_SPEED * 3.0) - self.speed) * (1.0 - (-(ms - t) / SPEED_TAU).exp()) as f32;
         }
         self.last = Some((p, ms));
         self.speed

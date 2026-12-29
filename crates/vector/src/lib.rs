@@ -8,6 +8,7 @@ pub mod compound;
 pub mod connector_jumps;
 pub mod connectors;
 pub mod cut;
+pub mod duplicate_tree;
 pub mod edit;
 pub mod elbow;
 pub mod gradient;
