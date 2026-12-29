@@ -96,7 +96,7 @@ pub fn press(vs: &VectorState, specs: &[PathSpec], pick: &[PathSpec], d: Pt, p: 
     Some(VDrag::Tool(ToolDrag::Distort(PointDrag { point, start: d, press: p, env, base: specs.to_vec(), live: false })))
 }
 
-fn map_selection(vs: &VectorState, specs: &[PathSpec], f: impl Fn(&PathSpec) -> PathSpec) -> Vec<PathSpec> {
+pub fn map_selection(vs: &VectorState, specs: &[PathSpec], f: impl Fn(&PathSpec) -> PathSpec) -> Vec<PathSpec> {
     specs.iter().enumerate().map(|(i, s)| if vs.sel.contains(&i) { f(s) } else { s.clone() }).collect()
 }
 
@@ -139,7 +139,7 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, specs: &[PathSpec], to: &i
 }
 
 /// Change the selected shapes as one undo step.
-fn edit(app: &mut App, now: f64, f: impl Fn(&PathSpec) -> PathSpec) {
+pub fn edit(app: &mut App, now: f64, f: impl Fn(&PathSpec) -> PathSpec) {
     let id = app.session.active().to_string();
     if !app.session.is_editable_vector_layer(&id) {
         app.notify("Layer is locked", now);

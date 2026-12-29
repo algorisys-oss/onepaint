@@ -194,14 +194,14 @@ fn newer() -> serde_json::Value {
 fn distort_puppet_and_repeat_survive_a_save() {
     let spec: PathSpec = serde_json::from_value(newer()).unwrap();
     assert_eq!(serde_json::to_value(&spec).unwrap(), newer());
-    // Making the outline real takes the Distort with the roughen; the two
-    // that can't be drawn stay.
+    // Making the outline real takes the Distort and the Puppet Warp with the
+    // roughen; the one that can't be drawn stays.
     assert_eq!(roughen_of(&spec), None);
     assert_eq!(shadow_of(&spec), None);
     let mut s = PathSpec { subpaths: square().subpaths, ..spec };
     s.effects.as_mut().unwrap().push(rough(5.0, 1.0, false, false));
     let baked = serde_json::to_value(bake_corners(&s).into_owned()).unwrap();
-    let kept = newer()["effects"].as_array().unwrap()[1..].to_vec();
+    let kept = newer()["effects"].as_array().unwrap()[2..].to_vec();
     assert_eq!(baked["effects"], serde_json::Value::Array(kept));
 }
 

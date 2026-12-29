@@ -6,7 +6,7 @@ use crate::tool_flyout::{Pick, choose};
 use crate::ui_tests::{click_with, drag, harness, key, on_vector_layer, press};
 use crate::vtools::{Mode, pick};
 use crate::{App, dock};
-use egui::{Event, Key, Modifiers, Pos2, pos2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use onepaint_engine::vector::select::geometry_box;
@@ -33,7 +33,10 @@ fn square(x: f64, y: f64) -> PathSpec {
 }
 
 fn setup(specs: Vec<PathSpec>) -> (H<'static>, String) {
-    let mut h = harness();
+    setup_in(harness(), specs)
+}
+
+fn setup_in(mut h: H<'static>, specs: Vec<PathSpec>) -> (H<'static>, String) {
     h.run();
     let id = on_vector_layer(&mut h);
     h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false }).unwrap();
@@ -309,6 +312,9 @@ fn the_vector_toolbar_can_be_customised() {
     h.get_by_label("Vector tools").click();
     h.run();
     assert!(h.state().customise_dock);
+    // A pointer moves before it clicks; the dialog's height settles on that frame.
+    h.event(Event::PointerMoved(pos2(600.0, 400.0)));
+    h.run();
     for tool in [
         "Scissors and Knife",
         "Width",
@@ -319,6 +325,7 @@ fn the_vector_toolbar_can_be_customised() {
         "Scale",
         "Distort",
         "Blend",
+        "Puppet Warp",
         "Rectangle",
         "Connector",
     ] {
@@ -328,7 +335,7 @@ fn the_vector_toolbar_can_be_customised() {
     }
     h.get_by_label("Done").click();
     h.run();
-    assert_eq!(h.state().layout.hidden_tools.len(), 11);
+    assert_eq!(h.state().layout.hidden_tools.len(), 12, "{:?}", h.state().layout.hidden_tools);
     assert!(h.query_all_by_label_contains("(Modify tools)").count() == 0, "an empty group leaves");
     assert!(h.query_by_label("Ellipse (Shapes tools)").is_some(), "the next tool takes the button");
     h.state_mut().customise_dock = true;
@@ -784,4 +791,168 @@ fn a_copied_blend_is_another_blend_and_a_locked_layer_refuses() {
     assert_eq!(blends(&h, &id), (1, 5, 7));
     mode(&mut h, Mode::Blend);
     says(&mut h, [300.0, 400.0], "Layer is locked");
+}
+
+fn puppet(h: &H<'_>, id: &str, i: usize) -> Option<onepaint_stroke::puppet::Puppet> {
+    onepaint_stroke::puppet::stored_puppet(&h.state().session.paths(id)[i]).cloned()
+}
+
+fn pins(h: &H<'_>, id: &str) -> usize {
+    puppet(h, id, 0).map_or(0, |w| w.pins.len())
+}
+
+fn alt_click(h: &mut H<'_>, d: [f64; 2]) {
+    let p = at(h, d);
+    h.event_modifiers(Event::PointerMoved(p), Modifiers::ALT);
+    h.step();
+    press(h, p, true, Modifiers::ALT);
+    press(h, p, false, Modifiers::ALT);
+    h.run();
+}
+
+/// happypaint `vector-puppet-2026-12-28`, checks 1 to 6 and 8.
+#[test]
+fn puppet_pins_bend_the_selected_shape_and_stay_editable() {
+    let (mut h, id) = setup(vec![square(400.0, 400.0)]);
+    mode(&mut h, Mode::Puppet);
+    h.get_by_label("Puppet Warp: select shapes, then click on them to add pins");
+    says(&mut h, [200.0, 200.0], "Puppet Warp: select shapes first");
+    click(&mut h, [500.0, 500.0]);
+    assert_eq!((sel(&h), pins(&h, &id)), (vec![0], 0), "the first click selects");
+    let (flat, steps) = (h.state().session.paths(&id)[0].subpaths.clone(), h.state().session.history_len());
+    // Clicks put pins and don't move the shape.
+    for (k, c) in [[400.0, 400.0], [600.0, 400.0], [400.0, 600.0]].into_iter().enumerate() {
+        click(&mut h, c);
+        assert_eq!((pins(&h, &id), h.state().session.history_len()), (k + 1, steps + k + 1));
+    }
+    for c in [[400.0, 400.0], [600.0, 600.0]] {
+        corner_at(&h, &id, 0, c);
+    }
+    h.get_by_label("3 pins");
+    // A press with no pin under it puts one and drags it: one undo step.
+    drag_doc(&mut h, &[[600.0, 600.0], [660.0, 660.0]]);
+    assert_eq!((pins(&h, &id), h.state().session.history_len()), (4, steps + 4));
+    for c in [[660.0, 660.0], [400.0, 400.0], [600.0, 400.0], [400.0, 600.0]] {
+        corner_at(&h, &id, 0, c);
+    }
+    assert_eq!(h.state().session.paths(&id)[0].subpaths, flat, "its own points stay");
+    assert!(alpha(&h, &id, 640, 640) > 0.9, "the pixels follow");
+    undo(&mut h);
+    assert_eq!(pins(&h, &id), 3);
+    corner_at(&h, &id, 0, [600.0, 600.0]);
+    h.state_mut().session.execute(Command::Redo).unwrap();
+    h.run();
+    // The same pin again: moved, not another.
+    drag_doc(&mut h, &[[660.0, 660.0], [700.0, 620.0]]);
+    assert_eq!(pins(&h, &id), 4);
+    corner_at(&h, &id, 0, [700.0, 620.0]);
+    // Alt+click takes a pin away; Delete the picked one, not the shape.
+    alt_click(&mut h, [400.0, 600.0]);
+    assert_eq!(pins(&h, &id), 3);
+    drag_doc(&mut h, &[[600.0, 400.0], [610.0, 390.0]]);
+    key(&mut h, Key::Delete, Modifiers::NONE);
+    h.run();
+    assert_eq!((h.state().session.paths(&id).len(), pins(&h, &id)), (1, 2));
+    // Moving the shape takes the bend along exactly.
+    let before = onepaint_stroke::corners::geometry_of(&h.state().session.paths(&id)[0]).into_owned();
+    mode(&mut h, Mode::Select);
+    drag_doc(&mut h, &[[500.0, 500.0], [600.0, 500.0]]);
+    let s = h.state().session.paths(&id)[0].clone();
+    let (dx, dy) = (s.subpaths[0].anchors[0].x - 400.0, s.subpaths[0].anchors[0].y - 400.0);
+    let after = onepaint_stroke::corners::geometry_of(&s).into_owned();
+    assert!(dx > 90.0 && before[0].anchors.len() == after[0].anchors.len());
+    for (a, b) in before[0].anchors.iter().zip(&after[0].anchors) {
+        near(b.x - a.x, dx, 1e-6);
+        near(b.y - a.y, dy, 1e-6);
+    }
+}
+
+/// Checks 7, 9 and 11.
+#[test]
+fn puppet_options_and_shapes_that_share_pins() {
+    let (mut h, id) = setup(vec![square(300.0, 300.0), square(700.0, 300.0)]);
+    mode(&mut h, Mode::Puppet);
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    h.run();
+    click(&mut h, [310.0, 310.0]);
+    drag_doc(&mut h, &[[900.0, 500.0], [960.0, 560.0]]);
+    let (a, b) = (puppet(&h, &id, 0).unwrap(), puppet(&h, &id, 1).unwrap());
+    assert!(a == b && a.group.is_some() && a.pins.len() == 2);
+    corner_at(&h, &id, 1, [960.0, 560.0]);
+    h.get_by_label("Stretch").click();
+    h.run();
+    assert!(puppet(&h, &id, 0).unwrap().stretch && puppet(&h, &id, 1).unwrap().stretch);
+    undo(&mut h);
+    h.get_by_label("Reset").click();
+    h.run();
+    assert_eq!(pins(&h, &id), 2);
+    corner_at(&h, &id, 1, [900.0, 500.0]);
+    undo(&mut h);
+    h.get_by_label("Expand").click();
+    h.run();
+    let s = h.state().session.paths(&id)[1].clone();
+    assert_eq!(s.effects, None);
+    assert!(s.subpaths[0].anchors.iter().any(|a| (a.x - 960.0).hypot(a.y - 560.0) < 1.5), "{:?}", s.subpaths);
+    undo(&mut h);
+    // Appearance lists it, and hides it.
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    dock::set_panel_open(h.state_mut(), PanelId::Appearance, true);
+    h.run();
+    h.get_by_label("Puppet warp, 2 pins");
+    dock::set_panel_open(h.state_mut(), PanelId::Appearance, false);
+    h.run();
+    h.get_by_label("Remove").click();
+    h.run();
+    assert!(puppet(&h, &id, 0).is_none() && puppet(&h, &id, 1).is_some());
+}
+
+/// Check 12: a finger lands a little off, and a second finger is a pinch,
+/// which leaves no pin.
+#[test]
+fn puppet_pins_by_touch() {
+    use egui::{TouchDeviceId, TouchId, TouchPhase};
+    // Frames short enough that a tap isn't a touch-and-hold.
+    let frames = Harness::builder().with_size(vec2(1200.0, 800.0)).with_step_dt(1.0 / 60.0).with_max_steps(400);
+    let (mut h, id) = setup_in(frames.build_eframe(|cc| App::new(cc, None)), vec![square(400.0, 400.0)]);
+    mode(&mut h, Mode::Puppet);
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.run();
+    let finger = |h: &mut H<'_>, n: u64, phase, pos: Pos2| {
+        h.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(n), phase, pos, force: None });
+        if n == 1 {
+            h.event(Event::PointerMoved(pos));
+            if phase != TouchPhase::Move {
+                let pressed = phase == TouchPhase::Start;
+                h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() });
+            }
+        }
+        h.step();
+    };
+    let p = at(&h, [400.0, 400.0]);
+    finger(&mut h, 1, TouchPhase::Start, p);
+    finger(&mut h, 1, TouchPhase::End, p);
+    h.run();
+    assert_eq!(pins(&h, &id), 1);
+    let (a, b) = (at(&h, [600.0, 600.0]) - vec2(2.0, 2.0), at(&h, [680.0, 640.0]) - vec2(2.0, 2.0));
+    finger(&mut h, 1, TouchPhase::Start, a);
+    for k in 1..=10 {
+        finger(&mut h, 1, TouchPhase::Move, a + (b - a) * (k as f32 / 10.0));
+    }
+    finger(&mut h, 1, TouchPhase::End, b);
+    h.run();
+    assert_eq!(pins(&h, &id), 2);
+    let far = boxes(&h, &id)[0];
+    assert!(far[0] + far[2] > 660.0, "{far:?}");
+    corner_at(&h, &id, 0, [400.0, 400.0]);
+    // Two fingers moving apart (still, they would be the undo tap).
+    let (one, two) = (at(&h, [500.0, 450.0]), at(&h, [450.0, 550.0]));
+    finger(&mut h, 1, TouchPhase::Start, one);
+    finger(&mut h, 2, TouchPhase::Start, two);
+    for k in 1..=5 {
+        finger(&mut h, 2, TouchPhase::Move, two + vec2(-8.0, 8.0) * k as f32);
+    }
+    finger(&mut h, 2, TouchPhase::End, two + vec2(-40.0, 40.0));
+    finger(&mut h, 1, TouchPhase::End, one);
+    h.run();
+    assert_eq!(pins(&h, &id), 2, "a pinch puts no pin");
 }

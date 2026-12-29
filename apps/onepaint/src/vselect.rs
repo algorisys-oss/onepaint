@@ -108,6 +108,8 @@ pub struct VectorState {
     pub distort: crate::vdistort::Lattice,
     /// The shapes clicked with the Blend tool.
     pub blend: crate::vblend::Taps,
+    /// The Puppet Warp pin clicked last.
+    pub pin: Option<crate::vpuppet::PickedPin>,
     /// The layer's shapes and the selection when last synced.
     listed: Listed,
     /// This press is a finger's.
@@ -469,6 +471,9 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
         return if editable { VDrag::Cut { pts: vec![d], down: p, far: false, straight: m.alt } } else { VDrag::Idle };
     }
     let pick = pickable(&specs, t.as_deref());
+    if let Some(vd) = crate::vpuppet::press(vs, session, &specs, &pick, d, p, m, scale) {
+        return vd;
+    }
     if let Some(vd) = crate::vtools::press(vs, &specs, &pick, d, p, m.shift, scale, editable) {
         return vd;
     }
@@ -530,7 +535,7 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
     // The selection's handles.
     if !vs.nodes
         && editable
-        && vs.mode != Mode::Distort
+        && !matches!(vs.mode, Mode::Distort | Mode::Puppet)
         && let Some(bx) = select::geometry_box(vs.sel.iter().filter_map(|&i| specs.get(i)))
         && let Some(handle) = select::handle_at(bx, d, r, KNOB / scale)
     {
@@ -1213,7 +1218,7 @@ pub fn keys(app: &mut App, ctx: &egui::Context) {
     if (sc(Modifiers::NONE, egui::Key::Delete) || sc(Modifiers::NONE, egui::Key::Backspace)) && (has || picked_points) {
         if picked_points {
             crate::vcut::delete_points(app);
-        } else {
+        } else if !crate::vpuppet::delete(app, ctx.input(|i| i.time)) {
             delete(app);
         }
     }
@@ -1344,7 +1349,9 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         crate::vops::overlay(ui, vs, vd, &specs, scale, &to);
         return;
     }
-    if session.is_editable_vector_layer(&id) && crate::vdistort::overlay(ui, vs, vd, &specs, &to) {
+    if session.is_editable_vector_layer(&id)
+        && (crate::vdistort::overlay(ui, vs, vd, &specs, &to) || crate::vpuppet::overlay(ui, vs, vd, &specs, &to))
+    {
         return;
     }
     let picked: Vec<&PathSpec> = vs.sel.iter().filter_map(|&i| specs.get(i)).collect();

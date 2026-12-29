@@ -255,6 +255,13 @@ const MODIFY: &[Entry] = &[
         "shape-blend",
         "Blend — click one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl+Alt+B",
     ),
+    entry(
+        Pick::Mode(Mode::Puppet),
+        "puppet",
+        "Puppet Warp",
+        "shape-puppet",
+        "Puppet Warp — select shapes, then click on them to add pins and drag a pin to bend them like rubber; pins left alone hold their part in place. Alt+click a pin to remove it. It stays editable: move the pins later, Reset or Expand",
+    ),
 ];
 
 impl Fly {

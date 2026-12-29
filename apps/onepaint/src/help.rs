@@ -210,6 +210,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Blend (Ctrl+Alt+B)",
                 "Modify tools ▸ Blend: click one shape, then another; in-between shapes go from one to the other and follow when you edit an end. Spacing, spine, Release and Expand are in the options row",
             ),
+            (
+                "Puppet Warp",
+                "Modify tools ▸ Puppet Warp: select shapes, click on them to add pins, drag a pin to bend them; pins left alone hold their part. Alt+click or Delete removes a pin",
+            ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
                 "Path ▾",

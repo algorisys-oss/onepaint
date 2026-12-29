@@ -92,6 +92,9 @@ actions! {
     VectorExpandBlend = "vector-expand-blend", "Expand blend", Vectors, [];
     VectorBlendSpine = "vector-blend-spine", "Blend: Replace Spine", Vectors, [];
     VectorBlendReverse = "vector-blend-reverse", "Blend: Reverse front to back", Vectors, [];
+    VectorPuppetReset = "vector-puppet-reset", "Puppet Warp: Reset pins", Vectors, [];
+    VectorPuppetRemove = "vector-puppet-remove", "Puppet Warp: Remove", Vectors, [];
+    VectorPuppetExpand = "vector-puppet-expand", "Puppet Warp: Expand", Vectors, [];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
@@ -387,6 +390,9 @@ mod tests {
                 Action::VectorExpandBlend,
                 Action::VectorBlendSpine,
                 Action::VectorBlendReverse,
+                Action::VectorPuppetReset,
+                Action::VectorPuppetRemove,
+                Action::VectorPuppetExpand,
             ];
             assert!(!a.defaults().is_empty() || keyless.contains(a));
             for d in a.defaults() {

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bezier::{Affine, AnchorKind, Extra, PathAnchor, PathSpec, Pt, Subpath, flatten_subpath};
 use crate::envelope::Envelope;
+use crate::puppet::Puppet;
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -53,8 +54,10 @@ pub enum ShapeEffect {
     },
     /// Distort: the outline bent by a grid ([`crate::envelope`]).
     Envelope(Envelope),
-    /// An effect this build can't draw (happypaint's `puppet` and `repeat`,
-    /// or a newer one), as the file has it, so a save keeps it.
+    /// Puppet Warp: the outline bent by pins ([`crate::puppet`]).
+    Puppet(Puppet),
+    /// An effect this build can't draw (happypaint's `repeat`, or a newer
+    /// one), as the file has it, so a save keeps it.
     #[serde(untagged)]
     Other(Extra),
 }
@@ -119,14 +122,14 @@ pub fn without_shadow(spec: &PathSpec) -> PathSpec {
     without(spec, |e| matches!(e, ShapeEffect::Shadow { .. }))
 }
 
-/// Does an effect change the outline as drawn (Roughen or Distort)?
+/// Does an effect change the outline as drawn (Roughen, Distort or Puppet Warp)?
 pub fn reshapes(spec: &PathSpec) -> bool {
-    roughen_of(spec).is_some() || crate::envelope::envelope_of(spec).is_some()
+    roughen_of(spec).is_some() || crate::envelope::envelope_of(spec).is_some() || crate::puppet::puppet_of(spec).is_some()
 }
 
-/// The shape without its Roughen and Distort (after the outline was made real).
+/// The shape without its Roughen, Distort and Puppet Warp (after the outline was made real).
 pub fn without_reshaping(spec: &PathSpec) -> PathSpec {
-    without(spec, |e| matches!(e, ShapeEffect::Roughen { .. } | ShapeEffect::Envelope(_)))
+    without(spec, |e| matches!(e, ShapeEffect::Roughen { .. } | ShapeEffect::Envelope(_) | ShapeEffect::Puppet(_)))
 }
 
 /// The shape without its Distort.
@@ -138,6 +141,18 @@ pub fn without_envelope(spec: &PathSpec) -> PathSpec {
 pub fn with_envelope(spec: &PathSpec, env: &Envelope) -> PathSpec {
     let mut out = without_envelope(spec);
     out.effects.get_or_insert_default().push(ShapeEffect::Envelope(env.clone()));
+    out
+}
+
+/// The shape without its Puppet Warp.
+pub fn without_puppet(spec: &PathSpec) -> PathSpec {
+    without(spec, |e| matches!(e, ShapeEffect::Puppet(_)))
+}
+
+/// The shape bent by `warp` instead of any Puppet Warp it had.
+pub fn with_puppet(spec: &PathSpec, warp: &Puppet) -> PathSpec {
+    let mut out = without_puppet(spec);
+    out.effects.get_or_insert_default().push(ShapeEffect::Puppet(warp.clone()));
     out
 }
 
@@ -283,6 +298,7 @@ pub fn affine_effects(list: &[ShapeEffect], m: &Affine) -> Vec<ShapeEffect> {
                 ShapeEffect::Shadow { dx: m.a * dx + m.c * dy, dy: m.b * dx + m.d * dy, blur: blur * k, color, opacity, hidden }
             }
             ShapeEffect::Envelope(e) => ShapeEffect::Envelope(e.affine(m)),
+            ShapeEffect::Puppet(e) => ShapeEffect::Puppet(e.affine(m)),
             ShapeEffect::Other(o) => ShapeEffect::Other(carry_other(&o, m)),
         })
         .collect()

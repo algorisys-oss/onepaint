@@ -2617,7 +2617,7 @@ fn the_appearance_panel_stacks_paints_and_effects() {
     assert_eq!(h.state().session.paths(&id).len(), 2);
     assert_eq!(spec(&h, 0).effects.map(|e| e.len()), Some(2));
 
-    // A Puppet Warp from a newer happypaint is listed, and doesn't pass for a roughen.
+    // A Puppet Warp that doesn't read is listed, and doesn't pass for a roughen.
     let mut s = sq(100.0);
     s.effects = serde_json::from_value(serde_json::json!([{ "kind": "puppet" }, { "kind": "repeat" }])).ok();
     h.state_mut().session.execute(Command::SetPathObjects { id: id.clone(), specs: vec![s], tree: None, live: false }).unwrap();

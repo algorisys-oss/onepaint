@@ -173,6 +173,7 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     let selecting = app.session.tool() == Tool::SelectShape;
     if selecting {
         crate::vdistort::bar(app, ui);
+        crate::vpuppet::bar(app, ui);
         crate::vblend::bar(app, ui);
     }
     let shown = shown_style(app);

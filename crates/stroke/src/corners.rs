@@ -351,8 +351,8 @@ pub fn live_subpath(sp: &Subpath) -> Cow<'_, Subpath> {
 }
 
 /// The outline as drawn: the subpaths with every live corner rounded, then
-/// any Roughen (v0.251.0), then any Distort (v0.261.0), which bends the
-/// outline as drawn. Borrowed when there is none (most shapes), so this
+/// any Roughen (v0.251.0), then any Distort (v0.261.0) and Puppet Warp
+/// (v0.263.0), which bend the outline as drawn. Borrowed when there is none (most shapes), so this
 /// costs one scan.
 pub fn geometry_of(spec: &PathSpec) -> Cow<'_, [Subpath]> {
     let mut out = Cow::Borrowed(&spec.subpaths[..]);
@@ -365,10 +365,13 @@ pub fn geometry_of(spec: &PathSpec) -> Cow<'_, [Subpath]> {
     if let Some(e) = crate::envelope::envelope_of(spec) {
         out = Cow::Owned(crate::envelope::envelope_subpaths(&out, e));
     }
+    if let Some(e) = crate::puppet::puppet_of(spec) {
+        out = Cow::Owned(crate::puppet::puppet_subpaths(&out, e));
+    }
     out
 }
 
-/// The shape with its live corners, Roughen and Distort made real points
+/// The shape with its live corners, Roughen, Distort and Puppet Warp made real points
 /// (none of them left, so nothing is applied twice), for operations that
 /// rebuild the outline. Borrowed when it has none.
 pub fn bake_corners(spec: &PathSpec) -> Cow<'_, PathSpec> {

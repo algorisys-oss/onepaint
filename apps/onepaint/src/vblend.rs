@@ -153,7 +153,8 @@ pub fn act(app: &mut App, what: Act, now: f64) {
 /// to make one.
 pub fn bar(app: &mut App, ui: &mut Ui) {
     let vs = &app.canvas.vector;
-    if vs.mode == Mode::Distort || !crate::tool_flyout::plain(vs) || !app.session.is_path_layer(app.session.active()) {
+    if matches!(vs.mode, Mode::Distort | Mode::Puppet) || !crate::tool_flyout::plain(vs) || !app.session.is_path_layer(app.session.active())
+    {
         return;
     }
     let Some(b) = selected(app) else {

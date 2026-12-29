@@ -202,6 +202,7 @@ pub enum Fx {
     Shadow,
     Roughen,
     Distort,
+    Puppet,
 }
 
 fn fx_of(e: &ShapeEffect) -> Option<Fx> {
@@ -209,6 +210,7 @@ fn fx_of(e: &ShapeEffect) -> Option<Fx> {
         ShapeEffect::Shadow { .. } => Some(Fx::Shadow),
         ShapeEffect::Roughen { .. } => Some(Fx::Roughen),
         ShapeEffect::Envelope(_) => Some(Fx::Distort),
+        ShapeEffect::Puppet(_) => Some(Fx::Puppet),
         ShapeEffect::Other(_) => None,
     }
 }
@@ -456,6 +458,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
         let hidden = match e {
             ShapeEffect::Shadow { hidden, .. } | ShapeEffect::Roughen { hidden, .. } => *hidden,
             ShapeEffect::Envelope(e) => e.hidden,
+            ShapeEffect::Puppet(e) => e.hidden,
             ShapeEffect::Other(_) => continue,
         };
         ui.horizontal(|ui| {
@@ -464,6 +467,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                     match x {
                         ShapeEffect::Shadow { hidden, .. } | ShapeEffect::Roughen { hidden, .. } => *hidden = !*hidden,
                         ShapeEffect::Envelope(e) => e.hidden = !e.hidden,
+                        ShapeEffect::Puppet(e) => e.hidden = !e.hidden,
                         ShapeEffect::Other(_) => {}
                     }
                     true
@@ -481,6 +485,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                     EnvelopeMode::Perspective => "Perspective distort".into(),
                     EnvelopeMode::Mesh => format!("Mesh distort {}×{}", e.rows, e.cols),
                 },
+                ShapeEffect::Puppet(e) => format!("Puppet warp, {} pin{}", e.pins.len(), if e.pins.len() == 1 { "" } else { "s" }),
                 _ => "Roughen".into(),
             };
             ui.label(RichText::new(name).font(theme::medium(12.0)).color(if hidden { t.fg_faint } else { t.fg }));
@@ -560,7 +565,7 @@ fn effects(app: &mut App, ui: &mut Ui, spec: &PathSpec, now: f64) {
                     });
                 }
             }
-            ShapeEffect::Envelope(_) | ShapeEffect::Other(_) => {}
+            ShapeEffect::Envelope(_) | ShapeEffect::Puppet(_) | ShapeEffect::Other(_) => {}
         });
     }
 }

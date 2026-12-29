@@ -565,8 +565,8 @@ fn a_brushed_shape_has_its_own_opacity_and_blend() {
     assert!(over[3] > 0.98 && over[..3].iter().all(|v| *v < 0.02), "{over:?}");
 }
 
-/// Distort, Puppet Warp and Repeat (happypaint v0.261 to v0.264) aren't drawn
-/// here, but editing the layer and saving keeps them, on the edited shape
+/// Effects from happypaint v0.261 to v0.264, drawn here (Distort, Puppet
+/// Warp) or not (Repeat): editing the layer and saving keeps them, on the edited shape
 /// and on the others.
 #[test]
 fn effects_from_a_newer_happypaint_survive_an_edit_and_a_save() {

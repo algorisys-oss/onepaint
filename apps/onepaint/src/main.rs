@@ -98,6 +98,7 @@ mod vector_taskbar;
 mod vector_tool_tests;
 mod vops;
 mod vprops;
+mod vpuppet;
 mod vselect;
 mod vsnap;
 mod vstyle;
@@ -1821,6 +1822,15 @@ impl App {
                 ] {
                     if on(key) {
                         vblend::act(self, what, now);
+                    }
+                }
+                for (key, what) in [
+                    (Action::VectorPuppetReset, vpuppet::Act::Reset),
+                    (Action::VectorPuppetRemove, vpuppet::Act::Remove),
+                    (Action::VectorPuppetExpand, vpuppet::Act::Expand),
+                ] {
+                    if on(key) {
+                        vpuppet::act(self, what, now);
                     }
                 }
             } else if on(Action::VectorJoin) {

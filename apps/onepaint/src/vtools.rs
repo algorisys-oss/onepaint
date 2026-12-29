@@ -38,6 +38,8 @@ pub enum Mode {
     Distort,
     /// Click two shapes to blend them (`vblend`).
     Blend,
+    /// Pins on shapes bend them (`vpuppet`).
+    Puppet,
 }
 
 impl Mode {
@@ -84,6 +86,8 @@ pub enum ToolDrag {
     },
     /// One point of Distort's grid.
     Distort(crate::vdistort::PointDrag),
+    /// One pin of a Puppet Warp.
+    Puppet(Box<crate::vpuppet::PinDrag>),
 }
 
 /// Pick a mode: ends Cut, Width, aiming and Shape Builder.
@@ -93,6 +97,7 @@ pub fn set_mode(vs: &mut VectorState, mode: Mode) {
         vs.nodes = false;
         vs.anchors.clear();
         vs.blend = Default::default();
+        vs.pin = None;
     }
     vs.mode = mode;
 }
@@ -167,7 +172,8 @@ pub fn press(
     let say = |s: &str| Some(VDrag::Say(s.to_string()));
     let mode = vs.mode;
     match mode {
-        Mode::Select | Mode::Direct | Mode::Group | Mode::Free => None,
+        // Puppet Warp had the press first (`vselect::press`).
+        Mode::Select | Mode::Direct | Mode::Group | Mode::Free | Mode::Puppet => None,
         Mode::Distort => crate::vdistort::press(vs, specs, pick, d, p, scale, editable),
         Mode::Blend => Some(crate::vblend::press(vs, specs, pick, d, scale, editable)),
         Mode::Lasso => {
@@ -274,6 +280,7 @@ pub fn drag(td: &mut ToolDrag, vs: &mut VectorState, session: &mut Session, d: P
             commit(session, &id, map_selected(base, &vs.sel, &map), true);
         }
         ToolDrag::Distort(q) => crate::vdistort::drag(q, vs, session, d, p),
+        ToolDrag::Puppet(q) => crate::vpuppet::drag(q, vs, session, d, p),
         ToolDrag::Brush { pts, .. } => {
             if pts.last().is_some_and(|q| far(d, *q, vs.snap_scale) >= 2.0) {
                 pts.push(d);
@@ -286,6 +293,10 @@ pub fn drag(td: &mut ToolDrag, vs: &mut VectorState, session: &mut Session, d: P
 pub fn release(td: ToolDrag, vs: &mut VectorState, session: &mut Session) -> Option<String> {
     match td {
         ToolDrag::Lasso { .. } => None,
+        ToolDrag::Puppet(q) => {
+            crate::vpuppet::release(&q, vs, session);
+            None
+        }
         ToolDrag::Distort(q) => {
             if q.live {
                 let _ = session.execute(Command::SealHistory);
@@ -504,8 +515,18 @@ mod tests {
         for m in [Mode::Select, Mode::Direct, Mode::Group, Mode::Free] {
             assert!(!m.hides_handles());
         }
-        for m in [Mode::Lasso, Mode::Rotate, Mode::Scale, Mode::Reflect, Mode::TypePath, Mode::Smooth, Mode::Erase, Mode::Join, Mode::Blend]
-        {
+        for m in [
+            Mode::Lasso,
+            Mode::Rotate,
+            Mode::Scale,
+            Mode::Reflect,
+            Mode::TypePath,
+            Mode::Smooth,
+            Mode::Erase,
+            Mode::Join,
+            Mode::Blend,
+            Mode::Puppet,
+        ] {
             assert!(m.hides_handles());
         }
         assert_eq!((Mode::Smooth.radius(false), Mode::Smooth.radius(true)), (14.0, 22.0));

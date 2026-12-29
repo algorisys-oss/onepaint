@@ -2,7 +2,14 @@
 
 NOW (2026-12-29): v0.1.13 is published; packages, site and update feed say
 0.1.13. If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
-Next from happypaint, not started: Puppet Warp.
+Done on `dev`, not released (2026-12-30; user: "continue"): Puppet Warp
+(happypaint v0.263.0): `stroke::puppet` (goldens from happypaint),
+`vpuppet.rs`, menu, palette, Appearance, `ONEPAINT_VECTOR=puppet` scene. 2,014
+tests, clippy, fmt and format-compat pass; seen in both themes, not tried by
+hand. Next: v0.1.14 when the user says "ship it". Not started: Repeat, art,
+scatter and pattern brushes, pattern fills, happypaint 0.268-0.271.
+Bug found in happypaint (not changed there): `puppet.ts` `unwarp` runs away
+once a shape is bent by 60° or more (divergence 137).
 Released in v0.1.13 (2026-12-29; user: "ship it"): Blend (happypaint v0.262.0 +
 the blend parts of v0.263.1 and v0.264.0): `vector::blend` (goldens from
 happypaint), settled in `path_ops::write_settled` and `Session::seal_history`,

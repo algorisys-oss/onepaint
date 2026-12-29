@@ -15,6 +15,7 @@ pub mod fisheye;
 pub mod fit;
 pub mod guide_lines;
 pub mod pressure_profile;
+pub mod puppet;
 pub mod shape;
 pub mod snap;
 pub mod speed_lines;

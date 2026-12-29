@@ -63,8 +63,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, stage: Rect) {
         return;
     }
     let Some(sel) = selection_box(app) else { return };
-    // Clear of a finger aimed at a point of Distort's grid.
-    let gap = match (distorting(app), app.canvas.vector.touch) {
+    // Clear of a finger aimed at a point of Distort's grid or a pin.
+    let points = distorting(app) || app.canvas.vector.mode == crate::vtools::Mode::Puppet;
+    let gap = match (points, app.canvas.vector.touch) {
         (false, _) => GAP,
         (true, false) => GAP + 10.0,
         (true, true) => GAP + 20.0,

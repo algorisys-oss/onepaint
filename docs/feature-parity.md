@@ -72,6 +72,9 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] Blend: live in-between shapes between two or more ends, by steps,
   distance or smooth colour, straight or along a spine; Reverse, Release and
   Expand (happypaint v0.262.0, v0.263.1; `vector::blend`, `vblend.rs`)
+- [x] Puppet Warp: pins on the selected shapes bend them, live and
+  editable; Stretch, Reset, Remove, Expand (happypaint v0.263.0;
+  `stroke::puppet`, `vpuppet.rs`)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

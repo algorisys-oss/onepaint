@@ -42,7 +42,7 @@
 //! - `ONEPAINT_PAPER=khadi` starts on a new canvas of that paper, its Background the sheet colour (spec 57).
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
-//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=puppet`: two shapes bent by three pins. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
 //! - `ONEPAINT_FLYOUT=select|draw|shapes|modify|type|navigate` opens that group of the vector toolbox (with
 //!   `ONEPAINT_VECTOR=1`); `customise` opens Customise toolbar.
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
@@ -762,6 +762,23 @@ fn vector_scene(app: &mut App, mode: &str) {
                 }
                 let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
             }
+        }
+        // The rectangle and the ellipse bent by one set of pins.
+        "puppet" => {
+            use onepaint_stroke::puppet::Puppet;
+            crate::vtools::set_mode(&mut app.canvas.vector, crate::vtools::Mode::Puppet);
+            let mut specs = app.session.paths(&id);
+            let mut warp = Puppet { group: Some("demo".into()), ..Default::default() };
+            for (x, y) in [(0.16, 0.26), (0.3, 0.35), (0.44, 0.44)] {
+                warp = warp.with_pin([w * x, h * y]).unwrap_or(warp);
+            }
+            warp = warp.with_pin_at(0, [w * 0.14, h * 0.4]).with_pin_at(2, [w * 0.48, h * 0.3]);
+            for s in specs.iter_mut().take(2) {
+                *s = onepaint_stroke::effects::with_puppet(s, &warp);
+            }
+            let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
+            let sel = app.canvas.vector.sel.clone();
+            app.canvas.vector.pin = Some((id.clone(), sel, 2));
         }
         // The first two blended along a curve.
         "blend" => {
