@@ -17,6 +17,23 @@ it; a plain open and save did not. Tests: `stroke/tests/effects.rs`,
 `engine/tests/paths.rs`, the Appearance panel test. Not tried
 with a real file saved by happypaint v0.261 or later.
 
+Review of happypaint v0.267.2 (2026-12-29; user: "see what fixes onepaint
+needs"): reviewed only, nothing fixed yet, waiting for the user. Probed:
+1. Duplicating or pasting shapes puts the copies in the source's group
+   (`vselect::add_and_select` passes no tree, `reconcile_tree` puts them beside
+   their neighbour). Copying a clip group whole makes the copy's mask clip
+   both, and the original vanishes. Port `duplicate-tree.ts` + tests (v0.264.0).
+2. A stroke in another manga panel is clipped away whole but is an undo step.
+   Port `panel-target.ts` + tests and its setting (v0.267.2).
+3. Drawing sounds lag: half loud / quiet after a stop, ms (synthetic bank):
+   pencil 39/124, charcoal 28/100, ink 24/93, marker 43/154. v0.267.0: HOLD
+   0.045, speed smoothing by time (tau 15 ms), faster fades, pencil slices
+   already overlapping at the start.
+4. v0.268.0 (not released): `fill.field` (freeform, mesh) has a `transform`
+   that `bezier::affine` must carry, as it does a pattern's.
+Not needed: v0.260.1 and v0.263.1 (`affine` clones the whole shape), Esc keeps
+text (it does), the iPad fixes (v0.267.0, v0.267.1).
+
 Proposed next (2026-12-29; offered, not started):
 1. Port happypaint v0.260.1 -> v0.267.0: Distort, Blend, Puppet Warp, Repeat
    and vector symmetry, art/scatter/pattern brushes, pattern fills, text in
