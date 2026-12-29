@@ -129,6 +129,7 @@ pub static ICONS: &[(&str, &[u8])] = icons![
     "shape-arc",
     "shape-spiral",
     "shape-distort",
+    "shape-blend",
     "text-path",
 ];
 

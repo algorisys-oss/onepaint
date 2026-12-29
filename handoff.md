@@ -1,9 +1,17 @@
 # Handoff
 
 NOW (2026-12-29): v0.1.12 is published; packages, site and update feed say
-0.1.12. Nothing is in progress. It adds Distort (happypaint v0.261.0; 1,981 tests),
+0.1.12. It adds Distort (happypaint v0.261.0; 1,981 tests),
 `stroke::envelope`, `apps/onepaint/src/vdistort.rs`. If a macOS job gets no
 GitHub runner: `gh run rerun ID --failed`.
+RELEASING v0.1.13 (2026-12-29; user: "ship it"): Blend (happypaint v0.262.0 +
+the blend parts of v0.263.1 and v0.264.0): `vector::blend` (goldens from
+happypaint), settled in `path_ops::write_settled` and `Session::seal_history`,
+`blendOp` replay, `vblend.rs`. Also fixed: merging layers renames connector
+ends and labels; vector commands in recordings are no longer reported as
+skipped. 2,002 tests, clippy, fmt and format-compat pass. Not tried by hand.
+With the desktop locked, screenshots need a virtual display: unset
+WAYLAND_DISPLAY and run under `xvfb-run -a -s "-screen 0 1440x900x24"`.
 Open: v0.1.8 to v0.1.10 were checked in test programs, not tried in the real
 window, and the bench gate was not run; nobody has listened to the drawing
 sounds; dragging a layer's opacity on 8192 x 100 layers took 30-32 ms a frame

@@ -588,6 +588,16 @@ impl Session {
                 };
                 self.run(Command::SetPathObjects { id, specs: next, tree, live: false });
             }
+            "blendOp" => {
+                let (Some(id), Some(op)) = (self.hid_of(a, "id"), a.get("op").and_then(|v| serde_json::from_value(v.clone()).ok())) else {
+                    return false;
+                };
+                let mut have = self.paths(&id);
+                onepaint_vector::tree::ensure_shape_ids(&mut have);
+                if let Some(b) = onepaint_vector::blend::run(self.vector_tree(&id).as_deref(), &have, &op) {
+                    self.run(Command::SetPathObjects { id, specs: b.paths, tree: Some(b.tree), live: false });
+                }
+            }
             "rasterizePathLayer" => {
                 if let Some(id) = self.hid_of(a, "id") {
                     self.run(Command::RasterizePath { id });
@@ -705,4 +715,10 @@ const HANDLED: &[&str] = &[
     "updatePathObject",
     "removePathObject",
     "rasterizePathLayer",
+    "createVectorLayer",
+    "setPathObjects",
+    "addPathObjects",
+    "replacePathObjects",
+    "arrangePathObjects",
+    "blendOp",
 ];

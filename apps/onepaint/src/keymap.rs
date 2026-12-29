@@ -87,6 +87,11 @@ actions! {
     VectorCut = "vector-cut", "Cut paths (Scissors: click an outline · Knife: drag across shapes)", Vectors, ["c"];
     VectorWidth = "vector-width", "Width (drag on a plain stroke to vary its width)", Vectors, ["shift+w"];
     VectorJoin = "vector-join", "Join paths (close one, or join two)", Vectors, ["ctrl+alt+j"];
+    VectorBlend = "vector-blend", "Make blend (in-between shapes)", Vectors, ["ctrl+alt+b"];
+    VectorReleaseBlend = "vector-release-blend", "Release blend", Vectors, ["ctrl+alt+shift+b"];
+    VectorExpandBlend = "vector-expand-blend", "Expand blend", Vectors, [];
+    VectorBlendSpine = "vector-blend-spine", "Blend: Replace Spine", Vectors, [];
+    VectorBlendReverse = "vector-blend-reverse", "Blend: Reverse front to back", Vectors, [];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
@@ -373,8 +378,16 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for a in Action::ALL {
             // These live in the command palette; bind a key in Settings.
-            let keyless =
-                [Action::ToolLassoFill, Action::ToolLassoErase, Action::ToolConnector, Action::ToolZoom, Action::CustomiseToolbar];
+            let keyless = [
+                Action::ToolLassoFill,
+                Action::ToolLassoErase,
+                Action::ToolConnector,
+                Action::ToolZoom,
+                Action::CustomiseToolbar,
+                Action::VectorExpandBlend,
+                Action::VectorBlendSpine,
+                Action::VectorBlendReverse,
+            ];
             assert!(!a.defaults().is_empty() || keyless.contains(a));
             for d in a.defaults() {
                 assert!(is_valid(d), "{d}");

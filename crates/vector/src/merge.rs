@@ -5,6 +5,7 @@
 //! are renamed on the upper layer, and its references follow.
 
 use crate::PathSpec;
+use crate::duplicate_tree::MARKS;
 use crate::tree::{VectorNode, ensure_shape_ids};
 use std::collections::{HashMap, HashSet};
 
@@ -37,6 +38,12 @@ fn collect(nodes: &[VectorNode], out: &mut HashSet<String>) {
     }
 }
 
+fn rename(v: &mut serde_json::Value, ids: &HashMap<String, String>) {
+    if let Some(new) = v.as_str().and_then(|s| ids.get(s)) {
+        *v = new.as_str().into();
+    }
+}
+
 /// An id not in `taken`, which then holds it.
 fn unique(taken: &mut HashSet<String>, next: &mut usize) -> String {
     loop {
@@ -48,7 +55,15 @@ fn unique(taken: &mut HashSet<String>, next: &mut usize) -> String {
     }
 }
 
-fn remap(nodes: &mut [VectorNode], ids: &HashMap<String, String>, taken: &mut HashSet<String>, next: &mut usize) {
+/// Rename the shapes in `ids` and any group whose id is taken; the groups'
+/// new ids go into `groups`.
+fn remap(
+    nodes: &mut [VectorNode],
+    ids: &HashMap<String, String>,
+    taken: &mut HashSet<String>,
+    next: &mut usize,
+    groups: &mut HashMap<String, String>,
+) {
     for n in nodes {
         match n {
             VectorNode::Shape { id } => {
@@ -58,9 +73,13 @@ fn remap(nodes: &mut [VectorNode], ids: &HashMap<String, String>, taken: &mut Ha
             }
             VectorNode::Group { group, children } => {
                 if !taken.insert(group.id.clone()) {
-                    group.id = unique(taken, next);
+                    let new = unique(taken, next);
+                    groups.insert(std::mem::replace(&mut group.id, new.clone()), new);
                 }
-                remap(children, ids, taken, next);
+                if let Some(spine) = group.extra.get_mut("blend").and_then(|b| b.get_mut("spine")) {
+                    rename(spine, ids);
+                }
+                remap(children, ids, taken, next, groups);
             }
         }
     }
@@ -89,24 +108,21 @@ pub fn merge_vector_specs(lower: (&[PathSpec], Option<&[VectorNode]>), upper: (&
     let mut group_taken = below;
     group_taken.extend(up.iter().filter_map(|p| p.id.clone()));
     group_taken.extend(id_map.values().cloned());
-    remap(&mut up_tree, &id_map, &mut group_taken, &mut next);
+    let mut groups = HashMap::new();
+    remap(&mut up_tree, &id_map, &mut group_taken, &mut next, &mut groups);
 
-    let re = |v: &mut serde_json::Value| {
-        if let Some(new) = v.as_str().and_then(|s| id_map.get(s)) {
-            *v = serde_json::Value::String(new.clone());
-        }
-    };
     for p in &mut up {
-        if let Some(new) = p.id.as_ref().and_then(|id| id_map.get(id)) {
-            p.id = Some(new.clone());
-        }
         // A connector's ends and a label's owner name shapes by id.
-        if let Some(v) = p.extra.get_mut("labelFor") {
-            re(v);
+        let ends = p.connector.iter_mut().flat_map(|c| [&mut c.from, &mut c.to]).flatten().map(|e| &mut e.id);
+        for id in p.id.iter_mut().chain(&mut p.label_for).chain(ends) {
+            if let Some(new) = id_map.get(id) {
+                id.clone_from(new);
+            }
         }
-        for end in ["from", "to"] {
-            if let Some(v) = p.extra.get_mut("connector").and_then(|c| c.get_mut(end)).and_then(|e| e.get_mut("id")) {
-                re(v);
+        // A made shape names its group.
+        for (mark, field) in MARKS {
+            if let Some(v) = p.extra.get_mut(mark).and_then(|m| m.get_mut(field)) {
+                rename(v, &groups);
             }
         }
     }
@@ -156,10 +172,12 @@ mod tests {
 
     #[test]
     fn colliding_ids_are_renamed_and_references_follow() {
-        let mut conn = shape("k");
-        conn.extra.insert("connector".into(), serde_json::json!({"route": "straight", "from": {"id": "a"}, "to": {"id": "b"}}));
-        let mut label = shape("L");
-        label.extra.insert("labelFor".into(), "k".into());
+        // As files hold them.
+        let read = |v| serde_json::from_value::<PathSpec>(v).unwrap();
+        let end = |id: &str| serde_json::json!({"id": id, "sub": 0, "seg": 0, "t": 0.5});
+        let conn =
+            read(serde_json::json!({"id": "k", "subpaths": [], "connector": {"route": "straight", "from": end("a"), "to": end("b")}}));
+        let label = read(serde_json::json!({"id": "L", "subpaths": [], "labelFor": "k"}));
         let paths = [shape("a"), shape("b"), conn, label];
         let tree = [s("a"), g("g", vec![s("b")]), s("k"), s("L")];
         let r = merge_vector_specs((&paths, Some(&tree)), (&paths, Some(&tree)));
@@ -167,10 +185,13 @@ mod tests {
         assert_eq!(all.iter().collect::<HashSet<_>>().len(), 8, "{all:?}");
         let m = |id: &str| r.id_map[id].clone();
         assert_eq!(all[4..], [m("a"), m("b"), m("k"), m("L")]);
-        assert_eq!(r.paths[6].extra["connector"]["from"]["id"], m("a"));
-        assert_eq!(r.paths[6].extra["connector"]["to"]["id"], m("b"));
-        assert_eq!(r.paths[7].extra["labelFor"], m("k"));
-        assert_eq!(r.paths[2].extra["connector"]["from"]["id"], "a", "the lower layer keeps its own");
+        let ends = |i: usize| {
+            let c = r.paths[i].connector.clone().unwrap();
+            [c.from.unwrap().id, c.to.unwrap().id]
+        };
+        assert_eq!(ends(6), [m("a"), m("b")]);
+        assert_eq!(r.paths[7].label_for, Some(m("k")));
+        assert_eq!(ends(2), ["a", "b"], "the lower layer keeps its own");
         let groups: Vec<_> =
             r.tree.iter().filter_map(|n| if let VectorNode::Group { group, .. } = n { Some(group.id.as_str()) } else { None }).collect();
         assert_eq!(groups[0], "g");

@@ -1786,10 +1786,7 @@ impl Session {
                 self.set_warp(warp);
                 Ok(())
             }
-            Command::SealHistory => {
-                self.history_sealed = true;
-                Ok(())
-            }
+            Command::SealHistory => self.seal_history(),
             Command::StrokePath { tool, simulate_pressure } => self.stroke_path(tool, simulate_pressure),
             Command::MaskFromPath => self.mask_from_path(),
             Command::DeleteSavedSelection { id } => {

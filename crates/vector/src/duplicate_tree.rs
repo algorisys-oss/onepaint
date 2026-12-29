@@ -18,7 +18,7 @@ pub struct Duplicated {
 }
 
 /// The marks happypaint puts on made shapes, and the field naming the group.
-const MARKS: [(&str, &str); 3] = [("blendStep", "blend"), ("repeatCopy", "repeat"), ("livePaintFace", "group")];
+pub(crate) const MARKS: [(&str, &str); 3] = [("blendStep", "blend"), ("repeatCopy", "repeat"), ("livePaintFace", "group")];
 
 struct Copier<'a> {
     by_old: HashMap<&'a str, &'a PathSpec>,

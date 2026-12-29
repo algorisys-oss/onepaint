@@ -69,6 +69,9 @@ Sources, all under `../happypaint/frontend/src/`:
   shape on screen and in SVG and PDF (happypaint v0.260.0; `vprops.rs`)
 - [x] Distort: Free, Perspective or a mesh of up to 8 × 8 over the selected shapes, live and editable, with Reset and Expand
   (happypaint v0.261.0; `stroke::envelope`, `vdistort.rs`)
+- [x] Blend: live in-between shapes between two or more ends, by steps,
+  distance or smooth colour, straight or along a spine; Reverse, Release and
+  Expand (happypaint v0.262.0, v0.263.1; `vector::blend`, `vblend.rs`)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

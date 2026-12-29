@@ -36,6 +36,8 @@ pub enum Mode {
     Free,
     /// Drag the points of a grid to bend shapes (`vdistort`).
     Distort,
+    /// Click two shapes to blend them (`vblend`).
+    Blend,
 }
 
 impl Mode {
@@ -90,6 +92,7 @@ pub fn set_mode(vs: &mut VectorState, mode: Mode) {
     if vs.mode != mode {
         vs.nodes = false;
         vs.anchors.clear();
+        vs.blend = Default::default();
     }
     vs.mode = mode;
 }
@@ -147,7 +150,7 @@ fn origin_of(vs: &VectorState, specs: &[PathSpec]) -> Option<Pt> {
     Some([b[0] + b[2] / 2.0, b[1] + b[3] / 2.0])
 }
 
-const LOCKED: &str = "Layer is locked";
+pub const LOCKED: &str = "Layer is locked";
 
 /// A press in a mode of its own; `None` lets Select Shape have it.
 #[allow(clippy::too_many_arguments)]
@@ -166,6 +169,7 @@ pub fn press(
     match mode {
         Mode::Select | Mode::Direct | Mode::Group | Mode::Free => None,
         Mode::Distort => crate::vdistort::press(vs, specs, pick, d, p, scale, editable),
+        Mode::Blend => Some(crate::vblend::press(vs, specs, pick, d, scale, editable)),
         Mode::Lasso => {
             let before = vs.sel.clone();
             if !shift {
@@ -500,7 +504,8 @@ mod tests {
         for m in [Mode::Select, Mode::Direct, Mode::Group, Mode::Free] {
             assert!(!m.hides_handles());
         }
-        for m in [Mode::Lasso, Mode::Rotate, Mode::Scale, Mode::Reflect, Mode::TypePath, Mode::Smooth, Mode::Erase, Mode::Join] {
+        for m in [Mode::Lasso, Mode::Rotate, Mode::Scale, Mode::Reflect, Mode::TypePath, Mode::Smooth, Mode::Erase, Mode::Join, Mode::Blend]
+        {
             assert!(m.hides_handles());
         }
         assert_eq!((Mode::Smooth.radius(false), Mode::Smooth.radius(true)), (14.0, 22.0));

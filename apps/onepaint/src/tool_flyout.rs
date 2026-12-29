@@ -248,6 +248,13 @@ const MODIFY: &[Entry] = &[
         "shape-distort",
         "Distort — drag a point of the grid over the selected shapes to bend them: Free (four corners), Perspective (four corners; straight lines stay straight) or Mesh (a grid of points). It stays editable: change or reset it later, or Expand it to plain points",
     ),
+    entry(
+        Pick::Mode(Mode::Blend),
+        "blend",
+        "Blend",
+        "shape-blend",
+        "Blend — click one shape, then another: in-between shapes go from one to the other (shape, colour, size). It stays live: edit an end and the steps follow. Or select shapes and press Ctrl+Alt+B",
+    ),
 ];
 
 impl Fly {

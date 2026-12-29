@@ -69,7 +69,7 @@ fn change(app: &mut App, r: Option<&Response>, f: impl Fn(usize, &PathSpec) -> P
     }
 }
 
-fn seal(app: &mut App, r: &Response) {
+pub fn seal(app: &mut App, r: &Response) {
     if r.drag_stopped() {
         let _ = app.session.execute(Command::SealHistory);
     }

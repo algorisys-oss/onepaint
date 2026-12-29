@@ -318,6 +318,7 @@ fn the_vector_toolbar_can_be_customised() {
         "Reflect",
         "Scale",
         "Distort",
+        "Blend",
         "Rectangle",
         "Connector",
     ] {
@@ -327,7 +328,7 @@ fn the_vector_toolbar_can_be_customised() {
     }
     h.get_by_label("Done").click();
     h.run();
-    assert_eq!(h.state().layout.hidden_tools.len(), 10);
+    assert_eq!(h.state().layout.hidden_tools.len(), 11);
     assert!(h.query_all_by_label_contains("(Modify tools)").count() == 0, "an empty group leaves");
     assert!(h.query_by_label("Ellipse (Shapes tools)").is_some(), "the next tool takes the button");
     h.state_mut().customise_dock = true;
@@ -603,4 +604,184 @@ fn shapes_distorted_together_share_one_grid() {
     h.get_by_label("Free distort");
     crate::appearance_ui::change_effect(h.state_mut(), crate::appearance_ui::Fx::Distort, false, 0.0, |_| false);
     assert!(envelope(&h, &id, 0).is_none() && envelope(&h, &id, 1).is_some());
+}
+
+fn colour(s: &PathSpec) -> [f32; 3] {
+    s.fill.as_ref().map(|f| f.color).unwrap_or_default()
+}
+
+/// (blends, steps, shapes) on the layer.
+fn blends(h: &H<'_>, id: &str) -> (usize, usize, usize) {
+    use onepaint_engine::vector::{blend, edit};
+    let (s, specs) = (&h.state().session, h.state().session.paths(id));
+    let all = edit::list_groups(s.vector_tree(id).as_deref());
+    let n = all.iter().filter(|g| blend::blend_of(&g.group).is_some()).count();
+    (n, specs.iter().filter(|s| blend::is_step(s)).count(), specs.len())
+}
+
+fn middle(h: &H<'_>, id: &str, i: usize) -> [f64; 2] {
+    let b = boxes(h, id)[i];
+    [b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]
+}
+
+fn undo(h: &mut H<'_>) {
+    h.state_mut().session.execute(Command::Undo).unwrap();
+    h.run();
+}
+
+fn choose_in(h: &mut H<'_>, list: &str, item: &str) {
+    h.get_by_label(list).click();
+    h.run();
+    h.get_by_label(item).click();
+    h.run();
+}
+
+/// A click at `d` shows `notice` (read before it times out).
+fn says(h: &mut H<'_>, d: [f64; 2], notice: &str) {
+    drag_doc(h, &[d, d]);
+    let got = h.state().toast.as_ref().map(|t| t.0.clone());
+    assert!(got.as_ref().is_some_and(|t| t.starts_with(notice)), "{got:?}");
+}
+
+/// A red square at the left and a blue one at the right, centres 600 px apart.
+fn two_ends() -> Vec<PathSpec> {
+    let mut a = square(200.0, 300.0);
+    let mut b = square(800.0, 300.0);
+    for (s, c) in [(&mut a, [1.0, 0.0, 0.0]), (&mut b, [0.0, 0.0, 1.0])] {
+        s.fill.as_mut().unwrap().color = c;
+    }
+    vec![a, b]
+}
+
+/// happypaint `vector-blend-2026-12-28`, checks 1 to 5.
+#[test]
+fn the_blend_tool_blends_two_clicked_shapes_and_stays_live() {
+    let (mut h, id) = setup(two_ends());
+    mode(&mut h, Mode::Blend);
+    h.get_by_label("Blend: click one shape, then the shape to blend it to");
+    let n = h.state().session.history_len();
+    says(&mut h, [100.0, 100.0], "Blend: click one shape");
+    // The same shape twice still waits for another one.
+    click(&mut h, [300.0, 400.0]);
+    click(&mut h, [300.0, 400.0]);
+    assert_eq!((blends(&h, &id), sel(&h)), ((0, 0, 2), vec![0]));
+    click(&mut h, [900.0, 400.0]);
+    h.run();
+    assert_eq!((blends(&h, &id), sel(&h)), ((1, 5, 7), (0..7).collect()));
+    assert_eq!(h.state().session.history_len(), n + 1);
+    assert_eq!((middle(&h, &id, 3), colour(&h.state().session.paths(&id)[3])), ([600.0, 400.0], [0.5, 0.0, 0.5]));
+
+    // Moving an end takes the steps along; moving it all keeps the blend.
+    mode(&mut h, Mode::Group);
+    click(&mut h, [100.0, 100.0]);
+    drag_doc(&mut h, &[[950.0, 450.0], [950.0, 550.0]]);
+    assert_eq!((blends(&h, &id), sel(&h)), ((1, 5, 7), vec![6]));
+    near(middle(&h, &id, 6)[1], 500.0, 1.5);
+    near(middle(&h, &id, 3)[1], 450.0, 1.5);
+    mode(&mut h, Mode::Select);
+    click(&mut h, [100.0, 100.0]);
+    drag_doc(&mut h, &[[250.0, 350.0], [250.0, 300.0]]);
+    assert_eq!((blends(&h, &id), sel(&h).len()), ((1, 5, 7), 7));
+    near(middle(&h, &id, 0)[1], 350.0, 1.5);
+    near(middle(&h, &id, 6)[1], 450.0, 1.5);
+}
+
+/// Checks 3 and 5: the options bar, and the selection when the steps' number
+/// changes.
+#[test]
+fn blend_options_change_the_steps_and_the_selection_follows() {
+    let (mut h, id) = setup(two_ends());
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    key(&mut h, Key::B, Modifiers::COMMAND | Modifiers::ALT);
+    h.run();
+    assert_eq!(blends(&h, &id), (1, 5, 7));
+    choose_in(&mut h, "Blend spacing", "Specified distance");
+    assert_eq!((blends(&h, &id).1, sel(&h).len()), (29, 31), "every 20 px of 600");
+    undo(&mut h);
+    assert_eq!((blends(&h, &id).1, sel(&h).len()), (5, 7), "the whole blend is still selected");
+    choose_in(&mut h, "Blend spacing", "Specified distance");
+    // A distance: an end dragged away keeps the count until it is let go.
+    mode(&mut h, Mode::Group);
+    click(&mut h, [100.0, 100.0]);
+    drag_doc(&mut h, &[[950.0, 450.0], [750.0, 450.0]]);
+    h.run();
+    let after = blends(&h, &id);
+    assert_eq!((after.0, after.1), (1, 19), "every 20 px of 400");
+    assert_eq!(sel(&h), [after.2 - 1], "the dragged end is still the one selected");
+    near(middle(&h, &id, after.2 - 1)[0], 700.0, 1.5);
+    undo(&mut h);
+    assert_eq!((blends(&h, &id).1, sel(&h)), (29, vec![30]));
+}
+
+/// Checks 6 to 8: a spine and back, Reverse, Release, Expand.
+#[test]
+fn a_blend_follows_a_spine_and_can_be_released_or_expanded() {
+    let bend = poly(&[[300.0, 400.0], [600.0, 100.0], [900.0, 400.0]], false);
+    let (mut h, id) = setup([two_ends(), vec![bend]].concat());
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    crate::vblend::make(h.state_mut(), 0.0);
+    h.run();
+    crate::vblend::act(h.state_mut(), crate::vblend::Act::Spine, 0.0);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Replace Spine: select")));
+    h.state_mut().canvas.vector.select(&id, (0..8).collect());
+    h.run();
+    h.get_by_label("Spine").click();
+    h.run();
+    assert_eq!(blends(&h, &id), (1, 5, 8));
+    near(middle(&h, &id, 3)[1], 100.0, 3.0);
+    assert!(h.state().session.paths(&id)[7].stroke.is_none(), "the spine lost its paint");
+    h.get_by_label("Straight").click();
+    h.run();
+    assert_eq!(blends(&h, &id), (1, 5, 7), "the spine went with it");
+    near(middle(&h, &id, 3)[1], 400.0, 0.1);
+    h.get_by_label("Reverse").click();
+    h.run();
+    assert_eq!(colour(&h.state().session.paths(&id)[0]), [0.0, 0.0, 1.0]);
+    h.get_by_label("Release").click();
+    h.run();
+    assert_eq!((blends(&h, &id), sel(&h)), ((0, 0, 2), vec![0, 1]));
+    undo(&mut h);
+    assert_eq!(blends(&h, &id), (1, 5, 7));
+    h.state_mut().canvas.vector.select(&id, vec![0]);
+    h.run();
+    h.get_by_label("Expand").click();
+    h.run();
+    assert_eq!((blends(&h, &id), sel(&h).len()), ((0, 0, 7), 7));
+}
+
+/// Check 4c, and what can't be blended.
+#[test]
+fn a_copied_blend_is_another_blend_and_a_locked_layer_refuses() {
+    let (mut h, id) = setup(two_ends());
+    crate::vblend::make(h.state_mut(), 0.0);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Select two or more shapes")));
+    h.state_mut().canvas.vector.select(&id, vec![0, 1]);
+    crate::vblend::make(h.state_mut(), 0.0);
+    h.run();
+    crate::vblend::make(h.state_mut(), 0.0);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.starts_with("Blend needs two or more single shapes")));
+    assert!(crate::vselect::duplicate(h.state_mut()));
+    h.run();
+    assert_eq!((blends(&h, &id), sel(&h)), ((2, 10, 14), (7..14).collect()));
+    undo(&mut h);
+    // Alt+drag.
+    h.state_mut().canvas.vector.select(&id, (0..7).collect());
+    let (a, b) = (at(&h, [250.0, 350.0]), at(&h, [250.0, 600.0]));
+    h.event_modifiers(Event::PointerMoved(a), Modifiers::ALT);
+    h.step();
+    press(&mut h, a, true, Modifiers::ALT);
+    for i in 1..=10 {
+        h.event_modifiers(Event::PointerMoved(a + (b - a) * (i as f32 / 10.0)), Modifiers::ALT);
+        h.step();
+    }
+    press(&mut h, b, false, Modifiers::ALT);
+    h.run();
+    assert_eq!((blends(&h, &id), sel(&h)), ((2, 10, 14), (7..14).collect()));
+    undo(&mut h);
+    let props = onepaint_engine::LayerProps { locked: Some(true), ..Default::default() };
+    h.state_mut().session.execute(Command::SetLayerProps { id: id.clone(), props }).unwrap();
+    crate::vblend::act(h.state_mut(), crate::vblend::Act::Release, 0.0);
+    assert_eq!(blends(&h, &id), (1, 5, 7));
+    mode(&mut h, Mode::Blend);
+    says(&mut h, [300.0, 400.0], "Layer is locked");
 }

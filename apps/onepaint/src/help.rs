@@ -206,6 +206,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Arrowheads",
                 "Plain stroke ▸ Arrows ▸ Start and End: an arrow, triangle, diamond, dot, circle or bar, and its size; ⋯ has the offset along the line and Flip",
             ),
+            (
+                "Blend (Ctrl+Alt+B)",
+                "Modify tools ▸ Blend: click one shape, then another; in-between shapes go from one to the other and follow when you edit an end. Spacing, spine, Release and Expand are in the options row",
+            ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
                 "Path ▾",

@@ -264,7 +264,8 @@ fn draw_object(out: &mut Surface, specs: &[PathSpec], tree: Option<&[VectorNode]
 
 /// Store `specs` on the layer with its group tree kept in step
 /// (`reconcileTree`: ids given, gone shapes dropped, new ones placed beside
-/// their neighbours, the list in tree order), then redraw. `paths` and
+/// their neighbours, the list in tree order) and its blends' steps made
+/// again from their ends, then redraw. `paths` and
 /// `vectorTree` change together, so one undo step restores both.
 /// An empty list keeps it a vector layer, ready for the next shape
 /// (happypaint `removePathObject`).
@@ -273,10 +274,26 @@ pub(crate) fn write_paths(l: &mut Layer, specs: &[PathSpec], w: u32, h: u32, mix
     write_paths_tree(l, specs, old.as_deref(), w, h, mix);
 }
 
+/// [`write_paths`] for one frame of a live edit when `live`: blends keep
+/// their number of steps, so every shape keeps its place in the list until
+/// the edit ends ([`Session::seal_history`]). An edit that brings its own
+/// `tree` may change them.
+fn write_paths_live(l: &mut Layer, specs: &[PathSpec], tree: Option<&[VectorNode]>, live: bool, w: u32, h: u32, mix: Mix) {
+    let old = if tree.is_none() { onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")) } else { None };
+    write_settled(l, specs, tree.or(old.as_deref()), live && tree.is_none(), w, h, mix);
+}
+
 /// [`write_paths`] with `tree` as the group tree to reconcile against.
 pub(crate) fn write_paths_tree(l: &mut Layer, specs: &[PathSpec], tree: Option<&[VectorNode]>, w: u32, h: u32, mix: Mix) {
+    write_settled(l, specs, tree, false, w, h, mix);
+}
+
+fn write_settled(l: &mut Layer, specs: &[PathSpec], tree: Option<&[VectorNode]>, live: bool, w: u32, h: u32, mix: Mix) {
     let mut specs = specs.to_vec();
-    let tree = onepaint_vector::tree::reconcile_tree(tree, &mut specs);
+    let mut tree = onepaint_vector::tree::reconcile_tree(tree, &mut specs);
+    if let Some(next) = onepaint_vector::blend::settle_blends(tree.as_deref(), &specs, live) {
+        (tree, specs) = next;
+    }
     l.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap_or_default());
     match &tree {
         Some(t) => {
@@ -341,12 +358,38 @@ impl Session {
         let specs = settled(&before, specs);
         self.tree_edit(key, |s| {
             if let Some(l) = s.doc.layer_mut(id) {
-                let old = tree.or_else(|| onepaint_vector::tree::parse_tree(l.extra.get("vectorTree")));
-                write_paths_tree(l, &specs, old.as_deref(), w, h, mix);
+                write_paths_live(l, &specs, tree.as_deref(), live, w, h, mix);
             }
             crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())
         })
+    }
+
+    /// End a live edit. Its last frame kept the blends' step counts; now they
+    /// are worked out for real (a spacing by distance can change them), in
+    /// the same undo step.
+    pub(crate) fn seal_history(&mut self) -> Result<(), EngineError> {
+        let key = match self.history.top_mut() {
+            Some(crate::Change::Tree { key: Some(k), .. }) if !self.history_sealed => k.clone(),
+            _ => String::new(),
+        };
+        let id = key.strip_prefix("paths:").or_else(|| key.strip_prefix("path:")?.rsplit_once(':').map(|(id, _)| id));
+        let settled = id.and_then(|id| {
+            let tree = self.vector_tree(id)?;
+            onepaint_vector::blend::settle_blends(Some(&tree), &self.paths(id), false).map(|(tree, specs)| (id, tree, specs))
+        });
+        if let Some((id, tree, specs)) = settled {
+            let (w, h) = (self.doc.width, self.doc.height);
+            let mix = Mix::of(&self.doc);
+            self.tree_edit(Some(key.clone()), |s| {
+                if let Some(l) = s.doc.layer_mut(id) {
+                    write_paths_tree(l, &specs, tree.as_deref(), w, h, mix);
+                }
+                Ok(())
+            })?;
+        }
+        self.history_sealed = true;
+        Ok(())
     }
 
     /// A layer's shapes before the edit coming with `key`: for one that will
@@ -432,7 +475,8 @@ impl Session {
         }
         let (w, h) = (self.doc.width, self.doc.height);
         let mix = crate::path_ops::Mix::of(&self.doc);
-        let key = spec.is_some().then(|| format!("path:{id}:{index}"));
+        let live = spec.is_some();
+        let key = live.then(|| format!("path:{id}:{index}"));
         // This shape as the gesture found it; the others as they are now.
         let first = self.paths_before(id, key.as_deref()).get(index).cloned();
         self.tree_edit(key, |s| {
@@ -448,7 +492,7 @@ impl Session {
                         specs.remove(index);
                     }
                 }
-                write_paths(l, &settled(&before, specs), w, h, mix);
+                write_paths_live(l, &settled(&before, specs), None, live, w, h, mix);
             }
             crate::text_path_ops::sync_linked_texts(&mut s.doc, id);
             Ok(())

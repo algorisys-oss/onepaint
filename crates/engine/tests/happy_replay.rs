@@ -167,3 +167,24 @@ fn a_tone_fill_replays_from_its_parts() {
     assert_eq!((m.get(30, 30)[0], m.get(80, 80)[0]), (1.0, 0.0));
     assert!(r.session.selection().is_none());
 }
+
+/// Blend's own command (happypaint v0.262.0).
+#[test]
+fn a_blend_replays() {
+    let sq = |x: i32| {
+        let at = [[x, 10], [x + 20, 10], [x + 20, 30], [x, 30]].map(|[x, y]| json!({"x": x, "y": y, "kind": "corner"}));
+        json!({"subpaths": [{"anchors": at, "closed": true}], "fill": {"color": [1, 0, 0], "opacity": 1}})
+    };
+    let op = |t: i32, op: serde_json::Value| json!({"t": t, "op": "blendOp", "args": {"id": "v", "op": op}});
+    let bytes = rec(json!([
+        {"t": 0, "op": "createVectorLayer", "args": {"id": "v", "name": "Vector"}},
+        {"t": 10, "op": "addPathObjects", "args": {"id": "v", "specs": [sq(0), sq(160)]}},
+        op(20, json!({"kind": "make", "indices": [0, 1], "scope": null})),
+        op(30, json!({"kind": "options", "group": "nope", "patch": {"steps": 3}})),
+    ]));
+    let (mut r, skipped) = Replay::from_happypaint(&bytes).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    r.step(r.len());
+    let id = r.session.active().to_string();
+    assert_eq!(r.session.paths(&id).len(), 7);
+}

@@ -42,7 +42,7 @@
 //! - `ONEPAINT_PAPER=khadi` starts on a new canvas of that paper, its Background the sheet colour (spec 57).
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
-//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
 //! - `ONEPAINT_FLYOUT=select|draw|shapes|modify|type|navigate` opens that group of the vector toolbox (with
 //!   `ONEPAINT_VECTOR=1`); `customise` opens Customise toolbar.
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
@@ -680,7 +680,9 @@ fn connectors(mut specs: Vec<onepaint_stroke::bezier::PathSpec>, w: f64, h: f64)
 
 fn vector_scene(app: &mut App, mode: &str) {
     let nodes = mode == "nodes";
-    use onepaint_stroke::bezier::{Affine, Gradient, GradientKind, GradientStop, LineCap, PathFill, PathSpec, PathStroke, StrokeKind};
+    use onepaint_stroke::bezier::{
+        Affine, Gradient, GradientKind, GradientStop, LineCap, PathAnchor, PathFill, PathSpec, PathStroke, StrokeKind, Subpath,
+    };
     use onepaint_stroke::shape::{Shape, shape_to_subpath};
     let (w, h) = (app.session.doc().width as f64, app.session.doc().height as f64);
     let plain = |size: f64, color: [f32; 3]| PathStroke {
@@ -760,6 +762,24 @@ fn vector_scene(app: &mut App, mode: &str) {
                 }
                 let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
             }
+        }
+        // The first two blended along a curve.
+        "blend" => {
+            let arc = Subpath {
+                closed: false,
+                anchors: vec![
+                    PathAnchor { out_x: Some(w * 0.2), out_y: Some(-h * 0.35), ..PathAnchor::corner(w * 0.2, h * 0.5) },
+                    PathAnchor { in_x: Some(-w * 0.2), in_y: Some(h * 0.35), ..PathAnchor::corner(w * 0.8, h * 0.5) },
+                ],
+            };
+            let mut specs = app.session.paths(&id);
+            specs.push(PathSpec { subpaths: vec![arc], ..Default::default() });
+            let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
+            crate::vtools::set_mode(&mut app.canvas.vector, crate::vtools::Mode::Blend);
+            crate::vblend::make(app, 0.0);
+            let last = app.session.paths(&id).len() - 1;
+            app.canvas.vector.sel.push(last);
+            crate::vblend::act(app, crate::vblend::Act::Spine, 0.0);
         }
         "props" => {
             crate::dock::set_panel_open(app, crate::layout::PanelId::Layers, false);

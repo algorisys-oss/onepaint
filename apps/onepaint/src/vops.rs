@@ -766,6 +766,9 @@ fn path_items(app: &App) -> Vec<String> {
     items.push("Appearance…".into());
     items.push("Transform Each…".into());
     items.push("Transform Again (Ctrl+D)".into());
+    items.push("Make Blend (Ctrl+Alt+B)".into());
+    items.push("Release Blend (Ctrl+Alt+Shift+B)".into());
+    items.push("Expand Blend".into());
     let same = onepaint_engine::vector::select_same::SameKind::ALL;
     items.extend(same.iter().map(|k| format!("Select Same: {}", k.short())));
     items.extend(crate::symbols_ui::menu_items(app).into_iter().map(|(l, _)| l));
@@ -795,9 +798,12 @@ fn run_path_item(app: &mut App, k: usize, now: f64) {
         17 => {
             crate::vagain::transform_again(app, now);
         }
-        k if (18..18 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 18], now),
+        18 => crate::vblend::make(app, now),
+        19 => crate::vblend::act(app, crate::vblend::Act::Release, now),
+        20 => crate::vblend::act(app, crate::vblend::Act::Expand, now),
+        k if (21..21 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 21], now),
         _ => {
-            if let Some((_, a)) = crate::symbols_ui::menu_items(app).into_iter().nth(k - 18 - same.len()) {
+            if let Some((_, a)) = crate::symbols_ui::menu_items(app).into_iter().nth(k - 21 - same.len()) {
                 crate::symbols_ui::run(app, a, now);
             }
         }

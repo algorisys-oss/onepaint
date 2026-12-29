@@ -13,7 +13,7 @@ use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::vector::duplicate_tree::{Duplicated, duplicate_tree};
 use onepaint_engine::vector::points::{self, AnchorRef};
 use onepaint_engine::vector::transform_again::{AgainStep, is_identity_map};
-use onepaint_engine::vector::{edit, select, style, tree};
+use onepaint_engine::vector::{blend, edit, select, style, tree};
 use onepaint_engine::{Command, Session, Tool};
 use onepaint_stroke::bezier::{Affine, PathSpec, affine, flatten_subpath};
 use onepaint_ui_kit::Tokens;
@@ -75,6 +75,15 @@ impl Isolation {
     }
 }
 
+/// A layer's shapes (their ids, and the blend each step belongs to) and the
+/// selection among them.
+#[derive(Default)]
+struct Listed {
+    layer: String,
+    shapes: Vec<(String, Option<String>)>,
+    sel: Vec<usize>,
+}
+
 /// The selection and the vector style.
 #[derive(Default)]
 pub struct VectorState {
@@ -97,6 +106,10 @@ pub struct VectorState {
     pub(crate) pending_type: bool,
     /// The grid the next Distort starts with.
     pub distort: crate::vdistort::Lattice,
+    /// The shapes clicked with the Blend tool.
+    pub blend: crate::vblend::Taps,
+    /// The layer's shapes and the selection when last synced.
+    listed: Listed,
     /// This press is a finger's.
     pub touch: bool,
     /// Cut mode (C): a click cuts an outline, a drag cuts shapes apart.
@@ -155,17 +168,19 @@ impl VectorState {
             self.seen = Some(now);
             self.clear();
         }
-        let n = session.paths(session.active()).len();
+        let specs = session.paths(session.active());
+        let n = specs.len();
         if self.layer.as_deref() != Some(session.active()) {
             self.sel.clear();
         }
+        self.follow_steps(session.active(), &specs);
         self.sel.retain(|&i| i < n);
         if self.sel.len() != 1 {
             self.nodes = false;
         }
         if !self.nodes {
             self.anchors.clear();
-        } else if let Some(spec) = self.sel.first().and_then(|&i| session.paths(session.active()).get(i).cloned()) {
+        } else if let Some(spec) = self.sel.first().and_then(|&i| specs.get(i)) {
             // An undo can take picked points away.
             self.anchors.retain(|r| spec.subpaths.get(r.sub).is_some_and(|s| r.anchor < s.anchors.len()));
         }
@@ -183,6 +198,25 @@ impl VectorState {
             self.isolation = None;
         }
         crate::vops::refresh_faces(self, session);
+    }
+
+    /// An edit, or an undo, can change how many steps a blend has, which
+    /// moves the shapes above it in the list: keep the same ones selected.
+    fn follow_steps(&mut self, layer: &str, specs: &[PathSpec]) {
+        let shapes: Vec<_> = specs.iter().map(|s| (s.id.clone().unwrap_or_default(), blend::step_of(s).map(String::from))).collect();
+        let now = Listed { layer: layer.into(), shapes, sel: Vec::new() };
+        let was = std::mem::replace(&mut self.listed, now);
+        let plain = |l: &Listed| l.shapes.iter().filter(|s| s.1.is_none()).map(|s| s.0.clone()).collect::<Vec<_>>();
+        let now = &self.listed;
+        if was.layer == now.layer && was.sel == self.sel && was.shapes != now.shapes && plain(&was) == plain(now) {
+            let picked: HashSet<_> = was.sel.iter().filter_map(|&i| was.shapes.get(i)).collect();
+            // A blend whose steps were all selected still is.
+            let whole = |b: &Option<String>| {
+                b.is_some() && was.shapes.iter().any(|s| s.1 == *b) && was.shapes.iter().all(|s| s.1 != *b || picked.contains(s))
+            };
+            self.sel = (0..now.shapes.len()).filter(|&i| picked.contains(&now.shapes[i]) || whole(&now.shapes[i].1)).collect();
+        }
+        self.listed.sel.clone_from(&self.sel);
     }
 
     /// The layer the selection belongs to (the debug scene sets it).
@@ -1002,7 +1036,9 @@ fn add_and_select_from(app: &mut App, id: &str, t: Option<&[tree::VectorNode]>, 
     let ids: HashSet<String> = added.specs.iter().filter_map(|s| s.id.clone()).collect();
     let have = with_ids(app.session.paths(id));
     add_copies(&mut app.session, id, have, added, false);
+    // A copied blend's steps are made again, under other ids.
     let sel = indices_of(&app.session, id, &ids);
+    let sel = edit::expand_to_groups(app.session.vector_tree(id).as_deref(), &app.session.paths(id), &sel);
     app.canvas.vector.select(id, sel);
     app.canvas.vector.nodes = false;
 }
@@ -1342,7 +1378,9 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         }
         return;
     }
-    for s in &picked {
+    crate::vblend::overlay(ui, vs, session.vector_tree(&id).as_deref(), &specs, &to);
+    // A blend's steps are made, not edited: no box each.
+    for s in picked.iter().filter(|s| !blend::is_step(s)) {
         if let Some(b) = select::geometry_box([*s]) {
             painter.add(egui::Shape::dashed_line(&rect_pts(b, &to), line, 4.0, 3.0));
         }

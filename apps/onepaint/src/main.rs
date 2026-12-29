@@ -88,6 +88,7 @@ mod ui_tests;
 mod update;
 mod update_ui;
 mod vagain;
+mod vblend;
 mod vcut;
 mod vdistort;
 mod vector_io;
@@ -1808,8 +1809,24 @@ impl App {
                 if on(Action::VectorJoin) {
                     vops::join(self, now);
                 }
+                if on(Action::VectorBlend) {
+                    vblend::make(self, now);
+                }
+                use vblend::Act;
+                for (key, what) in [
+                    (Action::VectorReleaseBlend, Act::Release),
+                    (Action::VectorExpandBlend, Act::Expand),
+                    (Action::VectorBlendSpine, Act::Spine),
+                    (Action::VectorBlendReverse, Act::Reverse),
+                ] {
+                    if on(key) {
+                        vblend::act(self, what, now);
+                    }
+                }
             } else if on(Action::VectorJoin) {
                 self.notify("Select open paths with Select Shape (V) to join them", now);
+            } else if on(Action::VectorBlend) {
+                self.notify("Select two shapes with Select Shape (V) to blend them", now);
             }
             if on(Action::VectorCut) {
                 vcut::toggle(self, now);
@@ -1980,6 +1997,7 @@ impl eframe::App for App {
         // A symbol copy was left after editing: every copy follows it.
         symbols_ui::finish_edit(self, ui.input(|i| i.time));
         vtools::finish_type(self, ui.input(|i| i.time));
+        vblend::finish(self, ui.input(|i| i.time));
         self.canvas.panel_follow = self.settings.panel_follow;
         self.canvas.note_panel(&self.session);
         self.canvas.quick_shape = canvas::QuickShapePrefs {

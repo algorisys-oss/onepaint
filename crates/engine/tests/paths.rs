@@ -600,3 +600,68 @@ fn effects_from_a_newer_happypaint_survive_an_edit_and_a_save() {
         assert_eq!(fx[i]["frame"]["e"], 5.0, "{}", fx[i]);
     }
 }
+
+/// Blend (happypaint v0.262.0): its steps are made again with every edit, in
+/// the same undo step.
+mod blends {
+    use super::*;
+    use onepaint_vector::blend::{BlendOp, is_step, run, selected_blend};
+    use serde_json::json;
+
+    fn blended(options: serde_json::Value) -> (Session, String) {
+        let mut s = Session::new(600, 200, None);
+        s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+        let id = s.active().to_string();
+        let sq = |id: &str, x: f64| PathSpec { id: Some(id.into()), ..square(x, 20.0, x + 40.0, 60.0, false, true) };
+        set(&mut s, &id, vec![sq("a", 10.0), sq("b", 210.0)], None, false);
+        let op: BlendOp = serde_json::from_value(json!({"kind": "make", "indices": [0, 1], "options": options})).unwrap();
+        let b = run(None, &s.paths(&id), &op).unwrap();
+        set(&mut s, &id, b.paths, Some(b.tree), false);
+        (s, id)
+    }
+
+    fn set(s: &mut Session, id: &str, specs: Vec<PathSpec>, tree: Option<Vec<onepaint_vector::tree::VectorNode>>, live: bool) {
+        s.execute(Command::SetPathObjects { id: id.into(), specs, tree, live }).unwrap();
+    }
+
+    fn steps(s: &Session, id: &str) -> usize {
+        s.paths(id).iter().filter(|p| is_step(p)).count()
+    }
+
+    #[test]
+    fn a_drag_keeps_the_count_and_its_end_settles_it_in_one_undo_step() {
+        let (mut s, id) = blended(json!({"spacing": "distance", "distance": 50}));
+        assert_eq!((steps(&s, &id), s.paths(&id).len()), (3, 5));
+        assert!(px(&s, &id, 130, 40)[3] > 0.99, "the middle step is drawn");
+        let (base, n) = (s.paths(&id), s.history_len());
+        for dx in [40.0, 100.0, 200.0] {
+            let mut specs = base.clone();
+            specs[4] = affine(&base[4], &Affine { e: dx, ..Default::default() });
+            set(&mut s, &id, specs, None, true);
+            assert_eq!(steps(&s, &id), 3);
+        }
+        s.execute(Command::SealHistory).unwrap();
+        assert_eq!((steps(&s, &id), s.history_len()), (7, n + 1));
+        assert!(selected_blend(s.vector_tree(&id).as_deref(), &s.paths(&id), &[0]).is_some_and(|b| b.ends.len() == 2));
+        s.execute(Command::Undo).unwrap();
+        assert_eq!(s.paths(&id), base);
+        s.execute(Command::Redo).unwrap();
+        assert_eq!(steps(&s, &id), 7);
+    }
+
+    #[test]
+    fn one_shape_edits_a_lost_end_and_ungrouping_settle_too() {
+        let (mut s, id) = blended(json!({"steps": 1}));
+        let b = affine(&s.paths(&id)[2], &Affine { f: 100.0, ..Default::default() });
+        s.execute(Command::UpdatePathObject { id: id.clone(), index: 2, spec: Some(Box::new(b)) }).unwrap();
+        s.execute(Command::SealHistory).unwrap();
+        assert_eq!(s.paths(&id)[1].subpaths[0].anchors[0].y, 70.0);
+        s.execute(Command::UpdatePathObject { id: id.clone(), index: 2, spec: None }).unwrap();
+        assert_eq!(s.paths(&id).len(), 1);
+        s.execute(Command::Undo).unwrap();
+        let ids = s.paths(&id).into_iter().filter_map(|p| p.id).map(|id| onepaint_vector::tree::VectorNode::Shape { id }).collect();
+        let specs = s.paths(&id);
+        set(&mut s, &id, specs, Some(ids), false);
+        assert_eq!((s.paths(&id).len(), steps(&s, &id)), (3, 0), "ungrouped: plain shapes");
+    }
+}
