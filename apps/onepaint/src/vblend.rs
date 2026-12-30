@@ -4,12 +4,11 @@
 //! the ends after every edit (`onepaint_vector::blend`).
 
 use crate::App;
-use crate::vselect::{VDrag, VectorState, active_editable, indices_of, with_ids};
+use crate::vselect::{VDrag, VectorState, active_editable, store_group, with_ids};
 use crate::vtools::Mode;
 use egui::{Pos2, Stroke, Ui};
-use onepaint_engine::Command;
 use onepaint_engine::vector::blend::{self, BlendOp, Found, MAX_BLEND_STEPS, Spacing, SpineWalk};
-use onepaint_engine::vector::{edit, select, tree::VectorNode};
+use onepaint_engine::vector::{select, tree::VectorNode};
 use onepaint_stroke::bezier::{PathSpec, Pt};
 use onepaint_ui_kit::{Tokens, inline};
 use serde_json::{Value, json};
@@ -68,12 +67,7 @@ fn run(app: &mut App, op: &BlendOp, live: bool) -> bool {
     let Some(id) = active_editable(app) else { return false };
     let specs = with_ids(app.session.paths(&id));
     let Some(b) = blend::run(app.session.vector_tree(&id).as_deref(), &specs, op) else { return false };
-    let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs: b.paths, tree: Some(b.tree), live });
-    let all = edit::list_groups(app.session.vector_tree(&id).as_deref());
-    let members = all.into_iter().find(|g| g.group.id == b.group).map(|g| g.ids).unwrap_or_default();
-    let sel = indices_of(&app.session, &id, &members.into_iter().collect());
-    app.canvas.vector.nodes = false;
-    app.canvas.vector.select(&id, sel);
+    store_group(app, &id, b.paths, b.tree, &b.group, live);
     true
 }
 

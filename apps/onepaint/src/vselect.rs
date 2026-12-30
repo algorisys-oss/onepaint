@@ -13,7 +13,7 @@ use egui::{Color32, Modifiers, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::vector::duplicate_tree::{Duplicated, duplicate_tree};
 use onepaint_engine::vector::points::{self, AnchorRef};
 use onepaint_engine::vector::transform_again::{AgainStep, is_identity_map};
-use onepaint_engine::vector::{blend, edit, select, style, tree};
+use onepaint_engine::vector::{edit, repeat, select, style, tree};
 use onepaint_engine::{Command, Session, Tool};
 use onepaint_stroke::bezier::{Affine, PathSpec, affine, flatten_subpath};
 use onepaint_ui_kit::Tokens;
@@ -202,10 +202,11 @@ impl VectorState {
         crate::vops::refresh_faces(self, session);
     }
 
-    /// An edit, or an undo, can change how many steps a blend has, which
-    /// moves the shapes above it in the list: keep the same ones selected.
+    /// An edit, or an undo, can change how many steps a blend has (or copies a
+    /// repeat), which moves the shapes above it in the list: keep the same
+    /// ones selected.
     fn follow_steps(&mut self, layer: &str, specs: &[PathSpec]) {
-        let shapes: Vec<_> = specs.iter().map(|s| (s.id.clone().unwrap_or_default(), blend::step_of(s).map(String::from))).collect();
+        let shapes: Vec<_> = specs.iter().map(|s| (s.id.clone().unwrap_or_default(), repeat::made_by(s).map(String::from))).collect();
         let now = Listed { layer: layer.into(), shapes, sel: Vec::new() };
         let was = std::mem::replace(&mut self.listed, now);
         let plain = |l: &Listed| l.shapes.iter().filter(|s| s.1.is_none()).map(|s| s.0.clone()).collect::<Vec<_>>();
@@ -392,6 +393,17 @@ pub(crate) fn commit(session: &mut Session, id: &str, specs: Vec<PathSpec>, live
     let _ = session.execute(Command::SetPathObjects { id: id.to_string(), specs, tree: None, live });
 }
 
+/// Store a layer's shapes and groups after a command on `group`, and select
+/// that group's shapes.
+pub(crate) fn store_group(app: &mut App, id: &str, specs: Vec<PathSpec>, t: Vec<tree::VectorNode>, group: &str, live: bool) {
+    let _ = app.session.execute(Command::SetPathObjects { id: id.to_string(), specs, tree: Some(t), live });
+    let all = edit::list_groups(app.session.vector_tree(id).as_deref());
+    let members = all.into_iter().find(|g| g.group.id == group).map(|g| g.ids).unwrap_or_default();
+    let sel = indices_of(&app.session, id, &members.into_iter().collect());
+    app.canvas.vector.nodes = false;
+    app.canvas.vector.select(id, sel);
+}
+
 /// Give new shapes their ids before they go in, so they can be found again
 /// after the layer re-sorts its list into tree order.
 pub(crate) fn with_ids(mut specs: Vec<PathSpec>) -> Vec<PathSpec> {
@@ -546,7 +558,8 @@ pub fn press(vs: &mut VectorState, session: &mut Session, d: Pt, p: Pos2, m: Mod
             _ => VDrag::Scale { handle, base: specs, bx },
         };
     }
-    let hit = select::hit_test(&pick, d, SLACK / scale);
+    // A repeat's copy stands for its source.
+    let hit = select::hit_test(&pick, d, SLACK / scale).map(|i| repeat::source_of(t.as_deref(), &specs, i));
     if vs.nodes && hit != vs.sel.first().copied() {
         vs.nodes = false;
     }
@@ -842,7 +855,7 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                     // topmost one's place; else added on top.
                     let tree = session.vector_tree(&id);
                     match blob_merge(&base, tree.as_deref(), &shape) {
-                        Some(m) => select::replace_objects(&base, &m.indices, &[m.spec], true),
+                        Some(m) => repeat::replace_shapes(&base, &m.indices, &[m.spec], true),
                         None => {
                             let n = base.len();
                             (base.iter().cloned().chain([shape]).collect(), vec![n])
@@ -1386,8 +1399,8 @@ pub fn overlay(ui: &Ui, vs: &VectorState, vd: &VDrag, session: &Session, scale: 
         return;
     }
     crate::vblend::overlay(ui, vs, session.vector_tree(&id).as_deref(), &specs, &to);
-    // A blend's steps are made, not edited: no box each.
-    for s in picked.iter().filter(|s| !blend::is_step(s)) {
+    // A blend's steps and a repeat's copies are made, not edited: no box each.
+    for s in picked.iter().filter(|s| !repeat::is_made(s)) {
         if let Some(b) = select::geometry_box([*s]) {
             painter.add(egui::Shape::dashed_line(&rect_pts(b, &to), line, 4.0, 3.0));
         }

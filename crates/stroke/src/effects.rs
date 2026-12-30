@@ -117,6 +117,36 @@ pub fn has_shadow_entry(spec: &PathSpec) -> bool {
     spec.effects.iter().flatten().any(|e| matches!(e, ShapeEffect::Shadow { .. }))
 }
 
+fn is_repeat_frame(e: &ShapeEffect) -> bool {
+    matches!(e, ShapeEffect::Other(x) if x.get("kind").and_then(|k| k.as_str()) == Some("repeat"))
+}
+
+/// The map from a repeat's own space to the page, on one of its sources
+/// (happypaint v0.264.0). It is stored as an effect but draws nothing.
+pub fn repeat_frame_of(spec: &PathSpec) -> Option<Affine> {
+    spec.effects.iter().flatten().filter(|e| is_repeat_frame(e)).find_map(|e| {
+        let ShapeEffect::Other(x) = e else { return None };
+        let m = Affine::deserialize(x.get("frame")?).ok()?;
+        let det = m.a * m.d - m.b * m.c;
+        ([m.a, m.b, m.c, m.d, m.e, m.f].iter().all(|v| v.is_finite()) && det.abs() > 1e-9).then_some(m)
+    })
+}
+
+/// The shape as a repeat's source, in the space `frame` maps to the page.
+pub fn with_repeat_frame(spec: &PathSpec, frame: &Affine) -> PathSpec {
+    let mut out = without_repeat_frame(spec);
+    let mut e = Extra::default();
+    e.insert("kind".into(), "repeat".into());
+    e.insert("frame".into(), serde_json::to_value(frame).unwrap_or_default());
+    out.effects.get_or_insert_default().push(ShapeEffect::Other(e));
+    out
+}
+
+/// The shape without its repeat frame.
+pub fn without_repeat_frame(spec: &PathSpec) -> PathSpec {
+    without(spec, is_repeat_frame)
+}
+
 /// The shape without its drop shadow.
 pub fn without_shadow(spec: &PathSpec) -> PathSpec {
     without(spec, |e| matches!(e, ShapeEffect::Shadow { .. }))

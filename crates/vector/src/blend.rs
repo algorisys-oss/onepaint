@@ -746,7 +746,8 @@ fn patched(o: &BlendOptions, patch: &Value) -> Option<BlendOptions> {
 }
 
 fn make(tree: &[VectorNode], paths: &[PathSpec], indices: &[usize], scope: Option<&str>, options: &Value) -> Option<Blended> {
-    let ids: HashSet<String> = indices.iter().filter_map(|&i| paths.get(i)).filter(|s| !is_step(s)).filter_map(|s| s.id.clone()).collect();
+    let ids: HashSet<String> =
+        indices.iter().filter_map(|&i| paths.get(i)).filter(|s| !crate::repeat::is_made(s)).filter_map(|s| s.id.clone()).collect();
     if ids.len() < 2 {
         return None;
     }

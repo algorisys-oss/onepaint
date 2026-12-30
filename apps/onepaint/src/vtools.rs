@@ -9,7 +9,7 @@ use crate::vselect::{DRAG_SLOP, VDrag, VectorState, commit, indices_of, pickable
 use egui::{Color32, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::vector::path_brushes::{erase_along, join_ends, open_end_near, smooth_along};
 use onepaint_engine::vector::transform_tools::{reflect_tool_map, rotate_tool_map, scale_tool_map};
-use onepaint_engine::vector::{cut, edit, join, lasso_select, select};
+use onepaint_engine::vector::{cut, edit, join, lasso_select, repeat, select};
 use onepaint_engine::{Command, Session, Tool};
 use onepaint_stroke::bezier::{Affine, PathSpec, Pt};
 use onepaint_ui_kit::Tokens;
@@ -40,12 +40,14 @@ pub enum Mode {
     Blend,
     /// Pins on shapes bend them (`vpuppet`).
     Puppet,
+    /// Selects, and offers live copies of the selection (`vrepeat`).
+    Repeat,
 }
 
 impl Mode {
     /// Every press is the mode's, so the box's handles would mislead.
     pub fn hides_handles(self) -> bool {
-        !matches!(self, Mode::Select | Mode::Direct | Mode::Group | Mode::Free)
+        !matches!(self, Mode::Select | Mode::Direct | Mode::Group | Mode::Free | Mode::Repeat)
     }
 
     /// The brush's radius, screen px.
@@ -173,7 +175,7 @@ pub fn press(
     let mode = vs.mode;
     match mode {
         // Puppet Warp had the press first (`vselect::press`).
-        Mode::Select | Mode::Direct | Mode::Group | Mode::Free | Mode::Puppet => None,
+        Mode::Select | Mode::Direct | Mode::Group | Mode::Free | Mode::Puppet | Mode::Repeat => None,
         Mode::Distort => crate::vdistort::press(vs, specs, pick, d, p, scale, editable),
         Mode::Blend => Some(crate::vblend::press(vs, specs, pick, d, scale, editable)),
         Mode::Lasso => {
@@ -355,7 +357,7 @@ fn brush(vs: &mut VectorState, session: &mut Session, mode: Mode, pts: &[Pt], ra
                 let keep = &specs[a.index.max(b.index)];
                 (vec![a.index, b.index], join_ends(&specs[a.index], a.at_start, &specs[b.index], b.at_start, keep)?, "Joined")
             };
-            let (out, added) = select::replace_objects(&specs, &gone, &[made], true);
+            let (out, added) = repeat::replace_shapes(&specs, &gone, &[made], true);
             put(session, vs, out, &added);
             Some(msg.into())
         }
@@ -512,7 +514,7 @@ mod tests {
 
     #[test]
     fn modes_that_take_every_press_hide_the_handles() {
-        for m in [Mode::Select, Mode::Direct, Mode::Group, Mode::Free] {
+        for m in [Mode::Select, Mode::Direct, Mode::Group, Mode::Free, Mode::Repeat] {
             assert!(!m.hides_handles());
         }
         for m in [

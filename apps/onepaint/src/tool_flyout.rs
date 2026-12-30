@@ -262,6 +262,13 @@ const MODIFY: &[Entry] = &[
         "shape-puppet",
         "Puppet Warp — select shapes, then click on them to add pins and drag a pin to bend them like rubber; pins left alone hold their part in place. Alt+click a pin to remove it. It stays editable: move the pins later, Reset or Expand",
     ),
+    entry(
+        Pick::Mode(Mode::Repeat),
+        "repeat",
+        "Repeat",
+        "shape-repeat",
+        "Repeat — select shapes, then pick Radial, Grid or Mirror: live copies laid out round a centre, in rows and columns, or mirrored. Edit a shape and its copies follow; change the count, radius or gaps later, Release or Expand",
+    ),
 ];
 
 impl Fly {

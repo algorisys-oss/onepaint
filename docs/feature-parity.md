@@ -75,6 +75,10 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] Puppet Warp: pins on the selected shapes bend them, live and
   editable; Stretch, Reset, Remove, Expand (happypaint v0.263.0;
   `stroke::puppet`, `vpuppet.rs`)
+- [x] Repeat: live copies of shapes, radial, in a grid or mirrored; Release
+  and Expand (happypaint v0.264.0; `vector::repeat`, `vrepeat.rs`)
+- [ ] Vector symmetry: with the symmetry guides on, a new shape on a vector
+  layer is added with its copies (happypaint v0.264.0)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

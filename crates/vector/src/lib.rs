@@ -25,6 +25,7 @@ pub mod points;
 pub mod recolor;
 pub mod refit;
 pub mod render;
+pub mod repeat;
 pub mod select;
 pub mod select_same;
 pub mod shadow;

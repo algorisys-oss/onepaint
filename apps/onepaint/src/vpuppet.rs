@@ -8,7 +8,7 @@ use crate::vdistort::{edit, map_selection};
 use crate::vselect::{DRAG_SLOP, GRAB, VDrag, VectorState, commit};
 use crate::vtools::{Mode, ToolDrag};
 use egui::{Color32, Modifiers, Pos2, Stroke, Ui};
-use onepaint_engine::vector::{blend, select};
+use onepaint_engine::vector::{repeat, select};
 use onepaint_engine::{Command, Session};
 use onepaint_stroke::bezier::{PathSpec, Pt};
 use onepaint_stroke::corners::bake_corners;
@@ -37,9 +37,9 @@ pub struct PinDrag {
     live: bool,
 }
 
-/// The selected shapes that are warped (a blend's steps follow its ends).
+/// The selected shapes that are warped (a blend's steps and a repeat's copies follow).
 fn picked<'a>(vs: &VectorState, specs: &'a [PathSpec]) -> Vec<&'a PathSpec> {
-    vs.sel.iter().filter_map(|&i| specs.get(i)).filter(|s| !blend::is_step(s)).collect()
+    vs.sel.iter().filter_map(|&i| specs.get(i)).filter(|s| !repeat::is_made(s)).collect()
 }
 
 /// The warp all the selected shapes share: the same one, or one group's.
@@ -76,7 +76,13 @@ pub fn press(
     }
     let say = |s: String| Some(VDrag::Say(s));
     let slack = 6.0 / scale;
-    let on_selection = || vs.sel.iter().filter_map(|&i| pick.get(i)).any(|s| select::hit_test(std::slice::from_ref(s), d, slack).is_some());
+    let on_selection = || {
+        vs.sel
+            .iter()
+            .filter_map(|&i| pick.get(i))
+            .filter(|s| !repeat::is_copy(s))
+            .any(|s| select::hit_test(std::slice::from_ref(s), d, slack).is_some())
+    };
     if picked(vs, specs).is_empty() {
         let nothing = select::hit_test(pick, d, slack).is_none();
         return nothing.then(|| VDrag::Say("Puppet Warp: select shapes first, then click on them to add pins".into()));

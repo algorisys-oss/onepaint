@@ -264,8 +264,8 @@ fn draw_object(out: &mut Surface, specs: &[PathSpec], tree: Option<&[VectorNode]
 
 /// Store `specs` on the layer with its group tree kept in step
 /// (`reconcileTree`: ids given, gone shapes dropped, new ones placed beside
-/// their neighbours, the list in tree order) and its blends' steps made
-/// again from their ends, then redraw. `paths` and
+/// their neighbours, the list in tree order), its blends' steps and its
+/// repeats' copies made again, then redraw. `paths` and
 /// `vectorTree` change together, so one undo step restores both.
 /// An empty list keeps it a vector layer, ready for the next shape
 /// (happypaint `removePathObject`).
@@ -292,6 +292,10 @@ fn write_settled(l: &mut Layer, specs: &[PathSpec], tree: Option<&[VectorNode]>,
     let mut specs = specs.to_vec();
     let mut tree = onepaint_vector::tree::reconcile_tree(tree, &mut specs);
     if let Some(next) = onepaint_vector::blend::settle_blends(tree.as_deref(), &specs, live) {
+        (tree, specs) = next;
+    }
+    // After the blends, so a repeated blend copies its fresh steps.
+    if let Some(next) = onepaint_vector::repeat::settle_repeats(tree.as_deref(), &specs) {
         (tree, specs) = next;
     }
     l.extra.insert("paths".into(), serde_json::to_value(&specs).unwrap_or_default());

@@ -9,7 +9,7 @@ use crate::vselect::{DRAG_SLOP, GRAB, VDrag, VectorState, commit};
 use crate::vtools::{Mode, ToolDrag};
 use egui::{Color32, Pos2, Stroke, Ui, vec2};
 use onepaint_engine::Session;
-use onepaint_engine::vector::select;
+use onepaint_engine::vector::{repeat, select};
 use onepaint_stroke::bezier::{PathSpec, Pt};
 use onepaint_stroke::corners::bake_corners;
 use onepaint_stroke::effects::{with_envelope, without_envelope};
@@ -52,8 +52,9 @@ fn shared<'a>(specs: &[&'a PathSpec]) -> Option<&'a Envelope> {
     specs.iter().all(|s| envelope_of(s).is_some_and(same)).then_some(first)
 }
 
+/// The selected shapes to bend; a repeat's copies follow their sources.
 fn picked<'a>(vs: &VectorState, specs: &'a [PathSpec]) -> Vec<&'a PathSpec> {
-    vs.sel.iter().filter_map(|&i| specs.get(i)).collect()
+    vs.sel.iter().filter_map(|&i| specs.get(i)).filter(|s| !repeat::is_copy(s)).collect()
 }
 
 /// The grid over the selection and whether the shapes hold it already:

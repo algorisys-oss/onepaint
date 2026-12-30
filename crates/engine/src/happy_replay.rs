@@ -564,7 +564,7 @@ impl Session {
                     }
                     "replacePathObjects" => {
                         let front = str_of(a, "at") != Some("back");
-                        (onepaint_vector::select::replace_objects(&have, &indices, &specs, front).0, None)
+                        (onepaint_vector::repeat::replace_shapes(&have, &indices, &specs, front).0, None)
                     }
                     _ => {
                         let dir = match str_of(a, "dir") {
@@ -596,6 +596,16 @@ impl Session {
                 onepaint_vector::tree::ensure_shape_ids(&mut have);
                 if let Some(b) = onepaint_vector::blend::run(self.vector_tree(&id).as_deref(), &have, &op) {
                     self.run(Command::SetPathObjects { id, specs: b.paths, tree: Some(b.tree), live: false });
+                }
+            }
+            "repeatOp" => {
+                let (Some(id), Some(op)) = (self.hid_of(a, "id"), a.get("op").and_then(|v| serde_json::from_value(v.clone()).ok())) else {
+                    return false;
+                };
+                let mut have = self.paths(&id);
+                onepaint_vector::tree::ensure_shape_ids(&mut have);
+                if let Some(r) = onepaint_vector::repeat::run(self.vector_tree(&id).as_deref(), &have, &op) {
+                    self.run(Command::SetPathObjects { id, specs: r.paths, tree: Some(r.tree), live: false });
                 }
             }
             "rasterizePathLayer" => {
@@ -721,4 +731,5 @@ const HANDLED: &[&str] = &[
     "replacePathObjects",
     "arrangePathObjects",
     "blendOp",
+    "repeatOp",
 ];

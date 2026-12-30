@@ -7,7 +7,7 @@
 
 use crate::PathSpec;
 use crate::tree::{Group, VectorNode};
-use onepaint_stroke::effects::ShapeEffect;
+use onepaint_stroke::effects::without_repeat_frame;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -101,10 +101,6 @@ fn copy_group(g: &Group, id: &str, ids: &HashMap<&str, String>) -> Group {
     out
 }
 
-fn is_repeat_frame(e: &ShapeEffect) -> bool {
-    matches!(e, ShapeEffect::Other(x) if x.get("kind").and_then(Value::as_str) == Some("repeat"))
-}
-
 /// `copies` are copies of shapes on the layer whose tree is `tree`, still
 /// carrying the originals' ids. They come back with fresh ids, in the order
 /// of the tree to add with them. Ones the tree doesn't hold go in at the top.
@@ -135,12 +131,7 @@ pub fn duplicate_tree(tree: Option<&[VectorNode]>, copies: &[PathSpec], fresh: &
         if s.id.as_deref().is_some_and(|id| in_repeat.contains(id)) {
             continue;
         }
-        if let Some(effects) = &mut s.effects {
-            effects.retain(|e| !is_repeat_frame(e));
-            if effects.is_empty() {
-                s.effects = None;
-            }
-        }
+        *s = without_repeat_frame(s);
     }
     Duplicated { specs, tree: nodes }
 }

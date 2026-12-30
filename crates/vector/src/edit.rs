@@ -74,9 +74,12 @@ fn selected_tops(tree: &[VectorNode], ids: &HashSet<String>) -> Vec<usize> {
     ids.iter().filter_map(|id| top.get(id).copied()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-/// A group id not used in `tree`: `g1`, `g2`, …
+/// A group id not used in `tree`: `g1`, `g2`, … A shape a blend or a repeat
+/// made is named after its group (`g1~r2~0`) and keeps that name when it is
+/// expanded and ungrouped, so its group's id counts as used too.
 pub fn fresh_group_id(tree: &[VectorNode]) -> String {
-    let used: HashSet<String> = list_groups(Some(tree)).into_iter().map(|g| g.group.id).collect();
+    let mut used: HashSet<String> = list_groups(Some(tree)).into_iter().map(|g| g.group.id).collect();
+    used.extend(flatten_ids(tree).iter().filter_map(|id| Some(id.split_once('~')?.0.to_string())));
     (1..).map(|n| format!("g{n}")).find(|id| !used.contains(id)).unwrap_or_default()
 }
 

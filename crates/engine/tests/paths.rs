@@ -665,3 +665,55 @@ mod blends {
         assert_eq!((s.paths(&id).len(), steps(&s, &id)), (3, 0), "ungrouped: plain shapes");
     }
 }
+
+/// Repeat (happypaint v0.264.0): its copies are made again with every edit, in
+/// the same undo step.
+mod repeats {
+    use super::*;
+    use onepaint_vector::repeat::{RepeatOp, is_copy, run};
+    use serde_json::json;
+
+    fn grid() -> (Session, String) {
+        let mut s = Session::new(400, 200, None);
+        s.execute(Command::CreateVectorLayer { name: None }).unwrap();
+        let id = s.active().to_string();
+        s.execute(Command::AddPathObject { id: id.clone(), spec: Box::new(square(10.0, 10.0, 50.0, 50.0, false, true)) }).unwrap();
+        let options = json!({"kind": "grid", "cols": 2, "rows": 1, "gapX": 60});
+        let op: RepeatOp = serde_json::from_value(json!({"kind": "make", "indices": [0], "options": options})).unwrap();
+        let r = run(None, &s.paths(&id), &op).unwrap();
+        s.execute(Command::SetPathObjects { id: id.clone(), specs: r.paths, tree: Some(r.tree), live: false }).unwrap();
+        (s, id)
+    }
+
+    fn copies(s: &Session, id: &str) -> usize {
+        s.paths(id).iter().filter(|p| is_copy(p)).count()
+    }
+
+    #[test]
+    fn copies_are_drawn_follow_a_drag_and_survive_a_save() {
+        let (mut s, id) = grid();
+        assert_eq!((copies(&s, &id), s.paths(&id).len()), (1, 2));
+        assert!(px(&s, &id, 130, 30)[3] > 0.99, "the copy is drawn");
+        let (base, n) = (s.paths(&id), s.history_len());
+        for dy in [40.0, 100.0] {
+            let mut specs = base.clone();
+            specs[0] = affine(&base[0], &Affine { f: dy, ..Default::default() });
+            s.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: true }).unwrap();
+        }
+        s.execute(Command::SealHistory).unwrap();
+        assert_eq!(s.history_len(), n + 1);
+        assert!(px(&s, &id, 130, 130)[3] > 0.99 && px(&s, &id, 130, 30)[3] == 0.0, "the copy went along");
+        let mut t = Session::new(8, 8, None);
+        t.open_happypaint(&s.save_happypaint().unwrap()).unwrap();
+        assert_eq!(t.paths(&id), s.paths(&id));
+        s.execute(Command::Undo).unwrap();
+        assert_eq!(s.paths(&id), base);
+    }
+
+    #[test]
+    fn a_shape_drawn_after_a_repeat_is_not_repeated() {
+        let (mut s, id) = grid();
+        s.execute(Command::AddPathObject { id: id.clone(), spec: Box::new(square(300.0, 10.0, 320.0, 30.0, false, true)) }).unwrap();
+        assert_eq!((copies(&s, &id), s.paths(&id).len()), (1, 3));
+    }
+}

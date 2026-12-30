@@ -214,6 +214,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Puppet Warp",
                 "Modify tools ▸ Puppet Warp: select shapes, click on them to add pins, drag a pin to bend them; pins left alone hold their part. Alt+click or Delete removes a pin",
             ),
+            (
+                "Repeat",
+                "Modify tools ▸ Repeat: select shapes, then Radial, Grid or Mirror. The copies are live: edit a shape and they follow. Count, radius and gaps, Release and Expand are in the options row",
+            ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
                 "Path ▾",

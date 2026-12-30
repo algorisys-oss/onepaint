@@ -95,6 +95,11 @@ actions! {
     VectorPuppetReset = "vector-puppet-reset", "Puppet Warp: Reset pins", Vectors, [];
     VectorPuppetRemove = "vector-puppet-remove", "Puppet Warp: Remove", Vectors, [];
     VectorPuppetExpand = "vector-puppet-expand", "Puppet Warp: Expand", Vectors, [];
+    VectorRepeatRadial = "vector-repeat-radial", "Repeat: Radial (copies round a circle)", Vectors, [];
+    VectorRepeatGrid = "vector-repeat-grid", "Repeat: Grid (rows and columns)", Vectors, [];
+    VectorRepeatMirror = "vector-repeat-mirror", "Repeat: Mirror", Vectors, [];
+    VectorRepeatRelease = "vector-repeat-release", "Release repeat", Vectors, [];
+    VectorRepeatExpand = "vector-repeat-expand", "Expand repeat", Vectors, [];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
@@ -393,6 +398,11 @@ mod tests {
                 Action::VectorPuppetReset,
                 Action::VectorPuppetRemove,
                 Action::VectorPuppetExpand,
+                Action::VectorRepeatRadial,
+                Action::VectorRepeatGrid,
+                Action::VectorRepeatMirror,
+                Action::VectorRepeatRelease,
+                Action::VectorRepeatExpand,
             ];
             assert!(!a.defaults().is_empty() || keyless.contains(a));
             for d in a.defaults() {

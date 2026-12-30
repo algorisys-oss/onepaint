@@ -175,6 +175,7 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
         crate::vdistort::bar(app, ui);
         crate::vpuppet::bar(app, ui);
         crate::vblend::bar(app, ui);
+        crate::vrepeat::bar(app, ui);
     }
     let shown = shown_style(app);
     let mut next = shown;

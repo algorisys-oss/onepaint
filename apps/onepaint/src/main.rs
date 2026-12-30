@@ -92,6 +92,8 @@ mod vblend;
 mod vcut;
 mod vdistort;
 mod vector_io;
+#[cfg(test)]
+mod vector_repeat_tests;
 mod vector_rows;
 mod vector_taskbar;
 #[cfg(test)]
@@ -99,6 +101,7 @@ mod vector_tool_tests;
 mod vops;
 mod vprops;
 mod vpuppet;
+mod vrepeat;
 mod vselect;
 mod vsnap;
 mod vstyle;
@@ -1831,6 +1834,23 @@ impl App {
                 ] {
                     if on(key) {
                         vpuppet::act(self, what, now);
+                    }
+                }
+                use onepaint_engine::vector::repeat::RepeatKind;
+                for (key, kind) in [
+                    (Action::VectorRepeatRadial, RepeatKind::Radial),
+                    (Action::VectorRepeatGrid, RepeatKind::Grid),
+                    (Action::VectorRepeatMirror, RepeatKind::Mirror),
+                ] {
+                    if on(key) {
+                        vrepeat::make(self, kind, now);
+                    }
+                }
+                for (key, what) in
+                    [(Action::VectorRepeatRelease, vrepeat::Act::Release), (Action::VectorRepeatExpand, vrepeat::Act::Expand)]
+                {
+                    if on(key) {
+                        vrepeat::act(self, what, now);
                     }
                 }
             } else if on(Action::VectorJoin) {

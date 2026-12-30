@@ -15,7 +15,7 @@ use onepaint_stroke::bezier::{PathAnchor, PathFill, PathSpec, PathStroke, ShapeB
 use onepaint_stroke::envelope::{Envelope, EnvelopeMode, envelope_of};
 use onepaint_stroke::shape::ShapeKind;
 
-type H<'a> = Harness<'a, App>;
+pub(crate) type H<'a> = Harness<'a, App>;
 
 fn poly(pts: &[[f64; 2]], closed: bool) -> PathSpec {
     let paint = PathFill { color: [0.2, 0.5, 0.9], opacity: 1.0, ..Default::default() };
@@ -28,11 +28,11 @@ fn poly(pts: &[[f64; 2]], closed: bool) -> PathSpec {
     }
 }
 
-fn square(x: f64, y: f64) -> PathSpec {
+pub(crate) fn square(x: f64, y: f64) -> PathSpec {
     poly(&[[x, y], [x + 200.0, y], [x + 200.0, y + 200.0], [x, y + 200.0]], true)
 }
 
-fn setup(specs: Vec<PathSpec>) -> (H<'static>, String) {
+pub(crate) fn setup(specs: Vec<PathSpec>) -> (H<'static>, String) {
     setup_in(harness(), specs)
 }
 
@@ -44,7 +44,7 @@ fn setup_in(mut h: H<'static>, specs: Vec<PathSpec>) -> (H<'static>, String) {
     (h, id)
 }
 
-fn mode(h: &mut H<'_>, m: Mode) {
+pub(crate) fn mode(h: &mut H<'_>, m: Mode) {
     assert!(pick(h.state_mut(), m));
     h.run();
 }
@@ -54,7 +54,7 @@ fn at(h: &H<'_>, d: [f64; 2]) -> Pos2 {
     pos2(p[0] as f32, p[1] as f32)
 }
 
-fn drag_doc(h: &mut H<'_>, pts: &[[f64; 2]]) {
+pub(crate) fn drag_doc(h: &mut H<'_>, pts: &[[f64; 2]]) {
     let win: Vec<Pos2> = pts.iter().map(|d| at(h, *d)).collect();
     h.event(Event::PointerMoved(win[0]));
     h.step();
@@ -69,12 +69,12 @@ fn drag_doc(h: &mut H<'_>, pts: &[[f64; 2]]) {
     h.step();
 }
 
-fn click(h: &mut H<'_>, d: [f64; 2]) {
+pub(crate) fn click(h: &mut H<'_>, d: [f64; 2]) {
     let p = at(h, d);
     click_with(h, p, Modifiers::NONE);
 }
 
-fn sel(h: &H<'_>) -> Vec<usize> {
+pub(crate) fn sel(h: &H<'_>) -> Vec<usize> {
     h.state().canvas.vector.sel.clone()
 }
 
@@ -82,7 +82,7 @@ fn boxes(h: &H<'_>, id: &str) -> Vec<[f64; 4]> {
     h.state().session.paths(id).iter().filter_map(|s| geometry_box([s])).collect()
 }
 
-fn near(a: f64, b: f64, tol: f64) {
+pub(crate) fn near(a: f64, b: f64, tol: f64) {
     assert!((a - b).abs() <= tol, "{a} is not {b}");
 }
 
@@ -326,6 +326,7 @@ fn the_vector_toolbar_can_be_customised() {
         "Distort",
         "Blend",
         "Puppet Warp",
+        "Repeat",
         "Rectangle",
         "Connector",
     ] {
@@ -335,7 +336,7 @@ fn the_vector_toolbar_can_be_customised() {
     }
     h.get_by_label("Done").click();
     h.run();
-    assert_eq!(h.state().layout.hidden_tools.len(), 12, "{:?}", h.state().layout.hidden_tools);
+    assert_eq!(h.state().layout.hidden_tools.len(), 13, "{:?}", h.state().layout.hidden_tools);
     assert!(h.query_all_by_label_contains("(Modify tools)").count() == 0, "an empty group leaves");
     assert!(h.query_by_label("Ellipse (Shapes tools)").is_some(), "the next tool takes the button");
     h.state_mut().customise_dock = true;
@@ -626,17 +627,17 @@ fn blends(h: &H<'_>, id: &str) -> (usize, usize, usize) {
     (n, specs.iter().filter(|s| blend::is_step(s)).count(), specs.len())
 }
 
-fn middle(h: &H<'_>, id: &str, i: usize) -> [f64; 2] {
+pub(crate) fn middle(h: &H<'_>, id: &str, i: usize) -> [f64; 2] {
     let b = boxes(h, id)[i];
     [b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]
 }
 
-fn undo(h: &mut H<'_>) {
+pub(crate) fn undo(h: &mut H<'_>) {
     h.state_mut().session.execute(Command::Undo).unwrap();
     h.run();
 }
 
-fn choose_in(h: &mut H<'_>, list: &str, item: &str) {
+pub(crate) fn choose_in(h: &mut H<'_>, list: &str, item: &str) {
     h.get_by_label(list).click();
     h.run();
     h.get_by_label(item).click();

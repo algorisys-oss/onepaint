@@ -11,7 +11,7 @@ use onepaint_engine::vector::gradient::{self, FillKind};
 use onepaint_engine::vector::offset;
 use onepaint_engine::vector::pathfinder::{self, DIVIDE_MAX, PathfinderOp, ShapeFace};
 use onepaint_engine::vector::tree::{self, VectorNode};
-use onepaint_engine::vector::{compound, edit, join, select, simplify};
+use onepaint_engine::vector::{compound, edit, join, repeat, simplify};
 use onepaint_engine::{Command, Session};
 use onepaint_licence::features::Feature;
 use onepaint_stroke::bezier::{Gradient, PathSpec, Pt, flatten_subpath};
@@ -149,7 +149,7 @@ fn build(vs: &mut VectorState, session: &mut Session, picked: &[usize], remove: 
         vs.building = false;
         return;
     }
-    let (next, added) = select::replace_objects(&specs, &sel, &out, true);
+    let (next, added) = repeat::replace_shapes(&specs, &sel, &out, true);
     if commit_select(session, vs, &id, next, &added) < 2 {
         vs.building = false;
     }
@@ -232,7 +232,7 @@ pub fn toggle_builder(app: &mut App, now: f64) {
 /// Front) and select the new shapes.
 fn replace_selection(app: &mut App, id: &str, added: &[PathSpec], front: bool) {
     let specs = app.session.paths(id);
-    let (next, fresh) = select::replace_objects(&specs, &app.canvas.vector.sel, added, front);
+    let (next, fresh) = repeat::replace_shapes(&specs, &app.canvas.vector.sel, added, front);
     commit_and_select(app, id, next, fresh);
 }
 
@@ -770,6 +770,7 @@ fn path_items(app: &App) -> Vec<String> {
     items.push("Release Blend (Ctrl+Alt+Shift+B)".into());
     items.push("Expand Blend".into());
     items.push("Expand Puppet Warp".into());
+    items.extend(["Repeat: Radial", "Repeat: Grid", "Repeat: Mirror", "Release Repeat", "Expand Repeat"].map(String::from));
     let same = onepaint_engine::vector::select_same::SameKind::ALL;
     items.extend(same.iter().map(|k| format!("Select Same: {}", k.short())));
     items.extend(crate::symbols_ui::menu_items(app).into_iter().map(|(l, _)| l));
@@ -777,6 +778,7 @@ fn path_items(app: &App) -> Vec<String> {
 }
 
 fn run_path_item(app: &mut App, k: usize, now: f64) {
+    use onepaint_engine::vector::repeat::RepeatKind;
     let same = onepaint_engine::vector::select_same::SameKind::ALL;
     match k {
         0 => group(app, false, now),
@@ -805,9 +807,14 @@ fn run_path_item(app: &mut App, k: usize, now: f64) {
         21 => {
             crate::vpuppet::act(app, crate::vpuppet::Act::Expand, now);
         }
-        k if (22..22 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 22], now),
+        22 => crate::vrepeat::make(app, RepeatKind::Radial, now),
+        23 => crate::vrepeat::make(app, RepeatKind::Grid, now),
+        24 => crate::vrepeat::make(app, RepeatKind::Mirror, now),
+        25 => crate::vrepeat::act(app, crate::vrepeat::Act::Release, now),
+        26 => crate::vrepeat::act(app, crate::vrepeat::Act::Expand, now),
+        k if (27..27 + same.len()).contains(&k) => crate::vagain::select_same_as(app, same[k - 27], now),
         _ => {
-            if let Some((_, a)) = crate::symbols_ui::menu_items(app).into_iter().nth(k - 22 - same.len()) {
+            if let Some((_, a)) = crate::symbols_ui::menu_items(app).into_iter().nth(k - 27 - same.len()) {
                 crate::symbols_ui::run(app, a, now);
             }
         }

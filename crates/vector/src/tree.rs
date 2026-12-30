@@ -93,9 +93,10 @@ pub fn has_groups(tree: Option<&[VectorNode]>) -> bool {
     tree.is_some_and(|t| t.iter().any(|n| matches!(n, VectorNode::Group { .. })))
 }
 
-/// Put `node` beside the shape `at`, after it or before it. False when
-/// `at` is not in `nodes`.
-fn insert_beside(nodes: &mut Vec<VectorNode>, at: &str, node: &VectorNode, after: bool) -> bool {
+/// Put `node` beside the shape `at`, after it or before it; above the whole
+/// repeat when `at` is one of its `copies`, or it would be one more source.
+/// False when `at` is not in `nodes`.
+fn insert_beside(nodes: &mut Vec<VectorNode>, at: &str, node: &VectorNode, after: bool, copies: &HashSet<String>) -> bool {
     for i in 0..nodes.len() {
         match &mut nodes[i] {
             VectorNode::Shape { id } if id == at => {
@@ -103,7 +104,11 @@ fn insert_beside(nodes: &mut Vec<VectorNode>, at: &str, node: &VectorNode, after
                 return true;
             }
             VectorNode::Group { children, .. } => {
-                if insert_beside(children, at, node, after) {
+                if after && copies.contains(at) && children.iter().any(|c| matches!(c, VectorNode::Shape { id } if id == at)) {
+                    nodes.insert(i + 1, node.clone());
+                    return true;
+                }
+                if insert_beside(children, at, node, after, copies) {
                     return true;
                 }
             }
@@ -147,6 +152,7 @@ pub fn reconcile_tree(tree: Option<&[VectorNode]>, paths: &mut Vec<PathSpec>) ->
     }
     let mut next = prune(tree.unwrap_or_default(), &present, &mut placed);
     let ids: Vec<String> = paths.iter().filter_map(|p| p.id.clone()).collect();
+    let copies: HashSet<String> = paths.iter().filter(|p| crate::repeat::is_copy(p)).filter_map(|p| p.id.clone()).collect();
     for (i, id) in ids.iter().enumerate() {
         if placed.contains(id) {
             continue;
@@ -154,8 +160,8 @@ pub fn reconcile_tree(tree: Option<&[VectorNode]>, paths: &mut Vec<PathSpec>) ->
         let node = VectorNode::Shape { id: id.clone() };
         let below = ids[..i].iter().rev().find(|b| placed.contains(*b));
         let above = ids[i + 1..].iter().find(|a| placed.contains(*a));
-        let done = below.is_some_and(|b| insert_beside(&mut next, b, &node, true))
-            || above.is_some_and(|a| insert_beside(&mut next, a, &node, false));
+        let done = below.is_some_and(|b| insert_beside(&mut next, b, &node, true, &copies))
+            || above.is_some_and(|a| insert_beside(&mut next, a, &node, false, &copies));
         if !done {
             next.push(node);
         }
