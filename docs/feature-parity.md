@@ -77,8 +77,9 @@ Sources, all under `../happypaint/frontend/src/`:
   `stroke::puppet`, `vpuppet.rs`)
 - [x] Repeat: live copies of shapes, radial, in a grid or mirrored; Release
   and Expand (happypaint v0.264.0; `vector::repeat`, `vrepeat.rs`)
-- [ ] Vector symmetry: with the symmetry guides on, a new shape on a vector
-  layer is added with its copies (happypaint v0.264.0)
+- [x] Vector symmetry: with the symmetry guides on, a new shape, Pencil or
+  Blob stroke or Pen path on a vector layer is added with its copies
+  (happypaint v0.264.0; `engine::shape_symmetry`)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

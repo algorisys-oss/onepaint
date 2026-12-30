@@ -1,7 +1,15 @@
 # Handoff
 
 NOW (2026-12-30): v0.1.14 is published; packages, site and update feed say
-0.1.14. Next: vector symmetry, if the user says "continue". If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
+0.1.14.
+On `dev`, not released (2026-12-30; user: "continue"): vector symmetry
+(happypaint v0.264.0): `engine::shape_symmetry` (`DrawPath`, `with_symmetry`),
+`blob_brush::add_blobs`, `vsymmetry.rs`, `ONEPAINT_VECTOR=symmetry` scene. A
+brush stroke's copies preview as plain lines while dragging (24 brushed copies
+took about 40 times one shape per frame); not timed in a release build. 2,039
+tests, clippy, fmt and format-compat pass; seen in both themes, not tried by
+hand. Next release would be v0.1.15.
+If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
 Released in v0.1.14 (2026-12-30; user: "ship it"): Puppet Warp and Repeat.
 Repeat (happypaint v0.264.0): `vector::repeat` (goldens from happypaint),
 settled after blends in `path_ops::write_settled`, `repeatOp` replay,
@@ -10,7 +18,7 @@ blend made after expanding and ungrouping another took over its ids
 (`edit::fresh_group_id`), and Pathfinder on a whole blend or repeat (v0.1.13:
 Divide on a blend left 19 shapes, not 9; `repeat::replace_shapes`). 2,034
 tests, clippy, fmt and format-compat pass; seen in both themes, not tried by
-hand. Vector symmetry (same happypaint version) is not ported.
+hand.
 Also in v0.1.14 (2026-12-30; user: "continue"): Puppet Warp
 (happypaint v0.263.0): `stroke::puppet` (goldens from happypaint),
 `vpuppet.rs`, menu, palette, Appearance, `ONEPAINT_VECTOR=puppet` scene. 2,014

@@ -15,6 +15,7 @@ mod depth_ops;
 mod filter_ops;
 pub mod guides;
 pub mod navigator;
+mod shape_symmetry;
 mod step_names;
 pub use command::{Command, WashFillOptions};
 pub use onepaint_selection::MAX_CLOSE_GAP;
@@ -1747,7 +1748,8 @@ impl Session {
             }
             Command::SaveSelection { name } => self.save_selection(name),
             Command::CreatePathLayer { spec } => self.create_path_layer(*spec),
-            Command::AddPathObject { id, spec } => self.add_path_object(&id, *spec),
+            Command::AddPathObject { id, spec } => self.add_path_objects(&id, vec![*spec]),
+            Command::DrawPath { spec } => self.draw_path(*spec),
             Command::UpdatePathObject { id, index, spec } => self.update_path_object(&id, index, spec.map(|s| *s)),
             Command::RasterizePath { id } => self.rasterize_path(&id),
             Command::CreateVectorLayer { name } => self.create_vector_layer(name),

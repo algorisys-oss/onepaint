@@ -359,6 +359,7 @@ fn shortcuts(ui: &mut Ui, keys: &crate::keymap::Overrides) {
                 ("Ctrl+[ / ]", "Rotate 15°"),
                 ("R-drag, 5", "Rotate / reset rotation"),
                 ("Y, Shift+Y", "Symmetry, move axis"),
+                ("Symmetry on a vector layer", "New shapes, Pencil and Blob strokes and Pen paths get their copies, one undo step"),
                 ("Shift+R / G / P / D", "Rulers, guides, perspective, measure"),
                 ("Alt+L / Alt+B / Alt+R", "Layers / brushes / reference"),
                 ("Ctrl+Y", "Grayscale value check"),

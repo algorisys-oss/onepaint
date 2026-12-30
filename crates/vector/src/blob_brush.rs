@@ -17,7 +17,7 @@
 
 use crate::offset::outline_stroke_specs;
 use crate::pathfinder::{MultiPoly, area, intersect, multi_poly_to_subpaths, spec_area, union};
-use crate::tree::VectorNode;
+use crate::tree::{VectorNode, reconcile_tree};
 use crate::widths::locate_on_stroke;
 use onepaint_stroke::bezier::{LineCap, LineJoin, PathFill, PathSpec, PathStroke, PressurePoint, Pt, StrokeKind, Subpath, WidthPoint};
 use onepaint_stroke::width_profile::MAX_WIDTH_POINTS;
@@ -207,6 +207,35 @@ fn top_level_ids(tree: Option<&[VectorNode]>) -> Option<HashSet<&str>> {
 pub struct BlobMerge {
     pub indices: Vec<usize>,
     pub spec: PathSpec,
+}
+
+/// Add new blobs one after another, each merged with what [`blob_merge`]
+/// finds (the ones before it too) or put on top. Gives the layer's shapes
+/// and the id of the one that holds the first blob.
+pub fn add_blobs(paths: &[PathSpec], tree: Option<&[VectorNode]>, blobs: &[PathSpec]) -> (Vec<PathSpec>, Option<String>) {
+    let mut paths = paths.to_vec();
+    let mut tree = reconcile_tree(tree, &mut paths);
+    let mut drawn: Option<String> = None;
+    for blob in blobs {
+        let (merge, at) = match blob_merge(&paths, tree.as_deref(), blob) {
+            Some(m) => {
+                let first = drawn.is_none() || m.indices.iter().any(|&i| paths[i].id == drawn);
+                let (next, at) = crate::repeat::replace_shapes(&paths, &m.indices, &[m.spec], true);
+                paths = next;
+                (first, at.first().copied())
+            }
+            None => {
+                paths.push(PathSpec { id: None, ..blob.clone() });
+                (drawn.is_none(), Some(paths.len() - 1))
+            }
+        };
+        crate::tree::ensure_shape_ids(&mut paths);
+        if merge {
+            drawn = at.and_then(|i| paths[i].id.clone());
+        }
+        tree = reconcile_tree(tree.as_deref(), &mut paths);
+    }
+    (paths, drawn)
 }
 
 /// Where a new blob goes on a layer of `paths` (drawn on top): the shapes

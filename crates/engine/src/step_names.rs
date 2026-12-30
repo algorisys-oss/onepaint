@@ -61,7 +61,9 @@ pub(crate) fn command_label(cmd: &Command) -> String {
         Command::CreateOutlines { .. } => "Create outlines",
         Command::SetArtboards { .. } => "Artboards",
         Command::MaskFromPath => "Mask from paths",
-        Command::AddPathObject { .. } | Command::UpdatePathObject { .. } | Command::CreatePathLayer { .. } => "Edit paths",
+        Command::AddPathObject { .. } | Command::DrawPath { .. } | Command::UpdatePathObject { .. } | Command::CreatePathLayer { .. } => {
+            "Edit paths"
+        }
         Command::SetSmartFilters { .. } | Command::AddSmartFilter { .. } => "Smart filters",
         Command::BakeSmartFilters { .. } => "Bake smart filters",
         Command::Fill { .. } | Command::WashFill { .. } | Command::FillSelection | Command::FillLayerSolid { .. } => "Fill",

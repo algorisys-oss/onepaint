@@ -42,7 +42,7 @@
 //! - `ONEPAINT_PAPER=khadi` starts on a new canvas of that paper, its Background the sheet colour (spec 57).
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
-//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=puppet`: two shapes bent by three pins. `ONEPAINT_VECTOR=repeat`: two shapes repeated round a circle. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=puppet`: two shapes bent by three pins. `ONEPAINT_VECTOR=repeat`: two shapes repeated round a circle. `ONEPAINT_VECTOR=symmetry`: two shapes drawn with six-way symmetry. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
 //! - `ONEPAINT_FLYOUT=select|draw|shapes|modify|type|navigate` opens that group of the vector toolbox (with
 //!   `ONEPAINT_VECTOR=1`); `customise` opens Customise toolbar.
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
@@ -789,6 +789,18 @@ fn vector_scene(app: &mut App, mode: &str) {
             let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
             app.canvas.vector.select(&id, vec![0, 1]);
             crate::vrepeat::make(app, RepeatKind::Radial, 0.0);
+        }
+        // The rectangle and the ellipse drawn with six-way symmetry on.
+        "symmetry" => {
+            use onepaint_engine::{Symmetry, SymmetryMode};
+            let _ = app
+                .session
+                .execute(Command::SetSymmetry { symmetry: Symmetry { mode: SymmetryMode::Radial, radial_count: 6, ..Default::default() } });
+            let m = onepaint_stroke::bezier::Affine { a: 0.3, d: 0.3, e: w * 0.4, f: h * 0.02, ..Default::default() };
+            let two: Vec<PathSpec> = app.session.paths(&id).iter().take(2).map(|s| onepaint_stroke::bezier::affine(s, &m)).collect();
+            let specs = two.into_iter().flat_map(|s| app.session.with_symmetry(s)).map(|s| PathSpec { id: None, ..s }).collect();
+            let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
+            app.canvas.vector.select(&id, vec![0]);
         }
         // The first two blended along a curve.
         "blend" => {

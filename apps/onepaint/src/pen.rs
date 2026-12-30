@@ -106,12 +106,7 @@ pub fn finish(
         fill: onepaint_engine::vector::style::fill_for_new_path(&mk.style, mk.fill, mk.fg, mk.bg, 1.0),
         ..Default::default()
     };
-    let active = session.active().to_string();
-    let _ = if session.is_path_layer(&active) {
-        session.execute(Command::AddPathObject { id: active, spec: Box::new(spec) })
-    } else {
-        session.execute(Command::CreatePathLayer { spec: Box::new(spec) })
-    };
+    let _ = session.execute(Command::DrawPath { spec: Box::new(spec) });
     let _ = session.execute(Command::SealHistory);
 }
 

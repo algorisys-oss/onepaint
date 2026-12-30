@@ -95,6 +95,8 @@ mod vector_io;
 #[cfg(test)]
 mod vector_repeat_tests;
 mod vector_rows;
+#[cfg(test)]
+mod vector_symmetry_tests;
 mod vector_taskbar;
 #[cfg(test)]
 mod vector_tool_tests;
@@ -105,6 +107,7 @@ mod vrepeat;
 mod vselect;
 mod vsnap;
 mod vstyle;
+mod vsymmetry;
 mod vtools;
 mod vwidth;
 

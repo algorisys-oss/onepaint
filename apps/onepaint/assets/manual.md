@@ -142,7 +142,7 @@ Open the **Guides** button in the header, or the **View ▸ Guides** menu.
 
 - **Rulers** (`Shift+R`): drag from a ruler to make a guide line, and drag a guide back onto the ruler to remove it. **Edit guides** (`Shift+G`) moves and turns them; **Measure** (`Shift+D`) reads distances and angles.
 - **Grid**: set its size and subdivisions, and snap to it.
-- **Symmetry** (`Y`): mirror vertically, horizontally or both, or repeat around a centre with up to 24 spokes. `Shift+Y` moves the axis.
+- **Symmetry** (`Y`): mirror vertically, horizontally or both, or repeat around a centre with up to 24 spokes. `Shift+Y` moves the axis. On a vector layer each new shape, Pencil or Blob Brush stroke and Pen path gets its copies too, as shapes of their own, in one undo step; connectors do not.
 - **Perspective**: one to five vanishing points; strokes can snap to them. `Shift+P` edits the points.
 
 ## Comic panels

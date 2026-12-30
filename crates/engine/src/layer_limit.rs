@@ -37,6 +37,7 @@ impl Session {
             | Command::CreateVectorLayer { .. }
             | Command::CreatePathLayer { .. }
             | Command::ImportVectorLayer { .. } => 1,
+            Command::DrawPath { .. } => usize::from(!self.is_path_layer(&self.active)),
             Command::AddText { .. } => usize::from(!self.is_text_layer(&self.active)),
             Command::CreateOutlines { indices, .. } => usize::from(indices.is_some()),
             Command::DuplicateLayer { id } => self.doc.find(id).map_or(0, |n| layer_count(std::slice::from_ref(n))),

@@ -144,6 +144,11 @@ pub enum Command {
         id: NodeId,
         spec: Box<onepaint_stroke::bezier::PathSpec>,
     },
+    /// A finished Pen path: onto the active vector layer, or a new one, with
+    /// its copies when the symmetry guides are on.
+    DrawPath {
+        spec: Box<onepaint_stroke::bezier::PathSpec>,
+    },
     /// Replace one path object (`None` removes it); live edits coalesce.
     UpdatePathObject {
         id: NodeId,

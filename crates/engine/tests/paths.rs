@@ -717,3 +717,56 @@ mod repeats {
         assert_eq!((copies(&s, &id), s.paths(&id).len()), (1, 3));
     }
 }
+
+mod symmetry {
+    use super::*;
+
+    fn with(sym: Symmetry) -> Session {
+        let mut s = Session::new(200, 100, None);
+        s.execute(Command::SetSymmetry { symmetry: sym }).unwrap();
+        s
+    }
+
+    fn corner(p: &PathSpec) -> [f64; 2] {
+        let a = &p.subpaths[0].anchors[0];
+        [(a.x * 1e6).round() / 1e6, (a.y * 1e6).round() / 1e6]
+    }
+
+    #[test]
+    fn a_shape_gets_the_copies_of_each_mode() {
+        let sq = || square(10.0, 20.0, 30.0, 40.0, false, true);
+        let corners = |mode, angle| {
+            let s = with(Symmetry { mode, radial_count: 4, angle, ..Default::default() });
+            s.with_symmetry(sq()).iter().map(corner).collect::<Vec<_>>()
+        };
+        assert_eq!(corners(SymmetryMode::Off, 0.0), [[10.0, 20.0]]);
+        assert_eq!(corners(SymmetryMode::Vertical, 0.0), [[10.0, 20.0], [190.0, 20.0]]);
+        assert_eq!(corners(SymmetryMode::Horizontal, 0.0), [[10.0, 20.0], [10.0, 80.0]]);
+        assert_eq!(corners(SymmetryMode::Both, 0.0), [[10.0, 20.0], [10.0, 80.0], [190.0, 20.0], [190.0, 80.0]]);
+        // Tilted, a brush's first copy is turned; the drawn shape is not.
+        for tilt in [0.0, 0.4] {
+            assert_eq!(corners(SymmetryMode::Radial, tilt), [[10.0, 20.0], [130.0, -40.0], [190.0, 80.0], [70.0, 140.0]]);
+        }
+    }
+
+    #[test]
+    fn a_pen_path_and_its_copies_are_one_step() {
+        let mut s = with(Symmetry { mode: SymmetryMode::Vertical, ..Default::default() });
+        let (layers, n) = (s.doc().root.len(), s.history_len());
+        let draw = |s: &mut Session, y: f64| s.execute(Command::DrawPath { spec: Box::new(square(10.0, y, 30.0, y + 20.0, false, true)) });
+        draw(&mut s, 10.0).unwrap();
+        let id = s.active().to_string();
+        assert_eq!((s.doc().root.len(), s.paths(&id).len(), s.history_len()), (layers + 1, 2, n + 1));
+        assert!(px(&s, &id, 20, 20)[3] > 0.99 && px(&s, &id, 180, 20)[3] > 0.99);
+        // On a vector layer it joins the others.
+        draw(&mut s, 60.0).unwrap();
+        assert_eq!((s.doc().root.len(), s.paths(&id).len(), s.history_len()), (layers + 1, 4, n + 2));
+        s.execute(Command::Undo).unwrap();
+        assert_eq!(s.paths(&id).len(), 2);
+        s.execute(Command::Undo).unwrap();
+        assert_eq!(s.doc().root.len(), layers);
+        // A layer limit counts the layer it would make.
+        s.set_layer_limit(Some(layers));
+        assert!(draw(&mut s, 10.0).is_err());
+    }
+}

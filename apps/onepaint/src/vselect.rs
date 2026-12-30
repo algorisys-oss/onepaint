@@ -746,13 +746,15 @@ pub fn drag(
                 (st.cap, st.join) = (Some(LineCap::Round), Some(LineJoin::Round));
                 spec.fill = None;
             }
-            commit(session, &id, base.iter().cloned().chain([spec]).collect(), true);
+            let made = crate::vsymmetry::preview(session, spec);
+            commit(session, &id, base.iter().cloned().chain(made).collect(), true);
         }
         VDrag::NewShape { start, base, live, has } => {
             match new_shape(*start, crate::vsnap::snap_point(vs, session, d, (true, true), &[])) {
                 Some(spec) => {
                     (*live, *has) = (true, true);
-                    commit(session, &id, base.iter().cloned().chain([spec]).collect(), true);
+                    let made = crate::vsymmetry::preview(session, spec);
+                    commit(session, &id, base.iter().cloned().chain(made).collect(), true);
                 }
                 None if *has => {
                     *has = false;
@@ -839,7 +841,7 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
             }
         }
         VDrag::Pencil { pts, press, pressure, blob, base, scale, smooth, live } => {
-            use onepaint_engine::vector::blob_brush::{blob_merge, blob_shape, brush_pressure, pressure_mul, pressure_profile};
+            use onepaint_engine::vector::blob_brush::{add_blobs, blob_shape, brush_pressure, pressure_mul, pressure_profile};
             use onepaint_stroke::bezier::{StrokeKind, WidthPoint};
             // Fit to within the smoothing (screen px → doc); ends within 10
             // screen px close it. A blob is a swept line: it never closes.
@@ -849,27 +851,16 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
             let prof = fitted.as_ref().filter(|_| pressure).and_then(|sp| pressure_profile(&pts, &press, sp));
             let widths: Option<Vec<WidthPoint>> =
                 prof.as_ref().map(|p| p.iter().map(|q| WidthPoint { t: q.t, w: (pressure_mul(q.p) * 1000.0).round() / 1000.0 }).collect());
-            let blob_specs = match (&fitted, &blob) {
-                (Some(sp), Some(bp)) => blob_shape(sp, bp, widths.clone()).map(|shape| {
-                    // Merged with the same-colour shapes it overlaps, at the
-                    // topmost one's place; else added on top.
-                    let tree = session.vector_tree(&id);
-                    match blob_merge(&base, tree.as_deref(), &shape) {
-                        Some(m) => repeat::replace_shapes(&base, &m.indices, &[m.spec], true),
-                        None => {
-                            let n = base.len();
-                            (base.iter().cloned().chain([shape]).collect(), vec![n])
-                        }
-                    }
-                }),
-                _ => None,
-            };
             if blob.is_some() {
-                match blob_specs {
-                    Some((specs, added)) => {
+                let shape = fitted.as_ref().zip(blob.as_ref()).and_then(|(sp, bp)| blob_shape(sp, bp, widths));
+                match shape {
+                    Some(shape) => {
+                        let tree = session.vector_tree(&id);
+                        let (specs, drawn) = add_blobs(&base, tree.as_deref(), &session.with_symmetry(shape));
                         commit(session, &id, specs, true);
                         let _ = session.execute(Command::SealHistory);
-                        vs.select(&id, added);
+                        let sel = indices_of(session, &id, &drawn.into_iter().collect());
+                        vs.select(&id, sel);
                     }
                     None if live => {
                         let _ = session.execute(Command::Undo);
@@ -891,12 +882,10 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                             st.pressure = Some(brush_pressure(p));
                         }
                     }
-                    commit(session, &id, base.into_iter().chain([spec]).collect(), true);
+                    let made = session.with_symmetry(spec);
+                    commit(session, &id, base.into_iter().chain(made).collect(), true);
                     let _ = session.execute(Command::SealHistory);
-                    let n = session.paths(&id).len();
-                    if n > 0 {
-                        vs.select(&id, vec![n - 1]);
-                    }
+                    crate::vsymmetry::select_drawn(vs, session, &id);
                 }
                 // A tap: take the raw stroke back.
                 _ if live => {
@@ -910,11 +899,9 @@ pub fn release(vd: VDrag, vs: &mut VectorState, session: &mut Session, p: Pos2, 
                 // The drag ended as a tap: take the half-made shape back.
                 let _ = session.execute(Command::Undo);
             } else if live {
+                crate::vsymmetry::finish(session, &id);
                 let _ = session.execute(Command::SealHistory);
-                let n = session.paths(&id).len();
-                if n > 0 {
-                    vs.select(&id, vec![n - 1]);
-                }
+                crate::vsymmetry::select_drawn(vs, session, &id);
             }
         }
         VDrag::Node { moved: false, refs: Some(_), hit, .. } => {

@@ -319,11 +319,14 @@ impl Session {
         self.doc.layer(id).is_some_and(|l| l.extra.contains_key("paths"))
     }
 
-    pub(crate) fn create_path_layer(&mut self, spec: PathSpec) -> Result<(), EngineError> {
-        let (w, h) = (self.doc.width, self.doc.height);
-        let mix = crate::path_ops::Mix::of(&self.doc);
+    pub(crate) fn new_path_layer(&self, specs: &[PathSpec]) -> Layer {
         let mut l = Layer::new("Path");
-        write_paths(&mut l, &[spec], w, h, mix);
+        write_paths(&mut l, specs, self.doc.width, self.doc.height, crate::path_ops::Mix::of(&self.doc));
+        l
+    }
+
+    pub(crate) fn create_path_layer(&mut self, spec: PathSpec) -> Result<(), EngineError> {
+        let l = self.new_path_layer(&[spec]);
         self.insert_above_active(Node::Layer(l))
     }
 
@@ -455,7 +458,7 @@ impl Session {
         self.set_path_objects(id, specs, None, false)
     }
 
-    pub(crate) fn add_path_object(&mut self, id: &str, spec: PathSpec) -> Result<(), EngineError> {
+    pub(crate) fn add_path_objects(&mut self, id: &str, added: Vec<PathSpec>) -> Result<(), EngineError> {
         if !self.is_path_layer(id) {
             return Err(EngineError::NoSuchLayer(id.into()));
         }
@@ -465,7 +468,7 @@ impl Session {
             if let Some(l) = s.doc.layer_mut(id) {
                 let before = read_paths(l);
                 let mut specs = before.clone();
-                specs.push(spec);
+                specs.extend(added);
                 write_paths(l, &settled(&before, specs), w, h, mix);
             }
             Ok(())

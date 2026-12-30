@@ -49,7 +49,7 @@ pub(crate) fn mode(h: &mut H<'_>, m: Mode) {
     h.run();
 }
 
-fn at(h: &H<'_>, d: [f64; 2]) -> Pos2 {
+pub(crate) fn at(h: &H<'_>, d: [f64; 2]) -> Pos2 {
     let p = h.state().canvas.doc_to_win(d);
     pos2(p[0] as f32, p[1] as f32)
 }
