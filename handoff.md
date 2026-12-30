@@ -1,14 +1,15 @@
 # Handoff
 
-NOW (2026-12-30): v0.1.14 is published; packages, site and update feed say
-0.1.14.
-On `dev`, not released (2026-12-30; user: "continue"): vector symmetry
+NOW (2026-12-30): v0.1.15 is published; packages, site and update feed say
+0.1.15. Next, if the user says "continue": art, scatter and pattern brushes
+(happypaint v0.265.0).
+Released in v0.1.15 (2026-12-30; user: "ship it"): vector symmetry
 (happypaint v0.264.0): `engine::shape_symmetry` (`DrawPath`, `with_symmetry`),
 `blob_brush::add_blobs`, `vsymmetry.rs`, `ONEPAINT_VECTOR=symmetry` scene. A
 brush stroke's copies preview as plain lines while dragging (24 brushed copies
 took about 40 times one shape per frame); not timed in a release build. 2,039
 tests, clippy, fmt and format-compat pass; seen in both themes, not tried by
-hand. Next release would be v0.1.15.
+hand.
 If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
 Released in v0.1.14 (2026-12-30; user: "ship it"): Puppet Warp and Repeat.
 Repeat (happypaint v0.264.0): `vector::repeat` (goldens from happypaint),
