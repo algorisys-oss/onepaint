@@ -1,8 +1,8 @@
 # Handoff
 
-NOW (2026-12-29): v0.1.13 is published; packages, site and update feed say
-0.1.13. If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
-RELEASING v0.1.14 (2026-12-30; user: "ship it"): Puppet Warp and Repeat.
+NOW (2026-12-30): v0.1.14 is published; packages, site and update feed say
+0.1.14. Next: vector symmetry, if the user says "continue". If a macOS job gets no GitHub runner: `gh run rerun ID --failed`.
+Released in v0.1.14 (2026-12-30; user: "ship it"): Puppet Warp and Repeat.
 Repeat (happypaint v0.264.0): `vector::repeat` (goldens from happypaint),
 settled after blends in `path_ops::write_settled`, `repeatOp` replay,
 `vrepeat.rs`, menu, palette, `ONEPAINT_VECTOR=repeat` scene. Also fixed: a
