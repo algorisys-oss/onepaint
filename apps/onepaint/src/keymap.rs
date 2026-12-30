@@ -100,6 +100,9 @@ actions! {
     VectorRepeatMirror = "vector-repeat-mirror", "Repeat: Mirror", Vectors, [];
     VectorRepeatRelease = "vector-repeat-release", "Release repeat", Vectors, [];
     VectorRepeatExpand = "vector-repeat-expand", "Expand repeat", Vectors, [];
+    VectorArtBrush = "vector-art-brush", "New Art Brush (the selected shapes, stretched along a line)", Vectors, [];
+    VectorScatterBrush = "vector-scatter-brush", "New Scatter Brush (copies of the selected shapes along a line)", Vectors, [];
+    VectorPatternBrush = "vector-pattern-brush", "New Pattern Brush (the selected shapes as a repeated tile)", Vectors, [];
     VectorReleaseCompound = "vector-release-compound", "Release compound path", Vectors, ["ctrl+alt+shift+8"];
     CreateOutlines = "create-outlines", "Create outlines (text → vector shapes)", Vectors, ["ctrl+shift+o"];
     ToolSelectRect = "tool-select-rect", "Rectangle select", Tools, ["m"];
@@ -403,6 +406,9 @@ mod tests {
                 Action::VectorRepeatMirror,
                 Action::VectorRepeatRelease,
                 Action::VectorRepeatExpand,
+                Action::VectorArtBrush,
+                Action::VectorScatterBrush,
+                Action::VectorPatternBrush,
             ];
             assert!(!a.defaults().is_empty() || keyless.contains(a));
             for d in a.defaults() {

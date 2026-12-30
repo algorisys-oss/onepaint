@@ -167,7 +167,7 @@ fn a_translucent_line_and_its_head_show_no_overlap() {
     let mut spec = line(PathStroke { opacity: 0.5, ..ended(10.0, ArrowHead::new(ArrowHeadKind::Dot)) });
     let parts = paints_of(&spec).into_owned();
     let groups = paint_groups(&parts);
-    let [PaintGroup::Pair(pair, o)] = &groups[..] else { panic!("{groups:?}") };
+    let [PaintGroup::Group(pair, o)] = &groups[..] else { panic!("{groups:?}") };
     assert_eq!((*o, pair[0].stroke.as_ref().unwrap().opacity, pair[1].fill.as_ref().unwrap().opacity), (0.5, 1.0, 1.0));
     let svg = path_element(&spec, None);
     assert!(svg.contains("<g opacity=\"0.5\">") && !svg.contains("stroke-opacity"), "{svg}");

@@ -158,6 +158,11 @@ pub struct PathStroke {
     pub start_head: Option<crate::arrowheads::ArrowHead>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub end_head: Option<crate::arrowheads::ArrowHead>,
+    /// Plain strokes: an art, scatter or pattern brush (happypaint v0.265.0);
+    /// see `crate::art_brush`. The stroke draws this artwork along the path,
+    /// sized by `size`. Absent = a line. One that doesn't read is dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub art: Option<std::sync::Arc<crate::art_brush::StrokeArt>>,
     /// Linked to this global swatch (happypaint v0.245.0). `color` still
     /// holds the colour: rendering never reads the link.
     #[serde(default, skip_serializing_if = "Option::is_none")]

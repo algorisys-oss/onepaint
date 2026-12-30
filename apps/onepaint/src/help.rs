@@ -218,6 +218,10 @@ pub const GUIDE: &[(&str, &[(&str, &str)])] = &[
                 "Repeat",
                 "Modify tools ▸ Repeat: select shapes, then Radial, Grid or Mirror. The copies are live: edit a shape and they follow. Count, radius and gaps, Release and Expand are in the options row",
             ),
+            (
+                "Art, scatter and pattern brushes",
+                "With a Plain stroke, pick one in the Brush list: Art stretches along the line, Scatter places copies along it, Pattern repeats a tile. The width sets the size; ⋯ has the options. Path ▾ ▸ New Art, Scatter or Pattern Brush makes one from the selected shapes",
+            ),
             ("Shape Builder (Shift+M)", "Drag across the pieces the shapes make to merge them; Alt+drag deletes pieces; Esc to finish"),
             (
                 "Path ▾",

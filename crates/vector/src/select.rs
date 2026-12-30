@@ -41,6 +41,8 @@ pub(crate) fn inside(p: Pt, contours: &[Vec<Pt>], rule: FillRule) -> bool {
 /// Does `spec` cover `p`? Inside a visible fill (closed subpaths, by the
 /// rule), or within half the stroke width plus `slack` of any outline.
 pub fn spec_hit(spec: &PathSpec, p: Pt, slack: f64) -> bool {
+    // A brush's artwork hits along its line, as wide as the stroke.
+    let spec = &*onepaint_stroke::appearance::without_art(spec);
     // A width-profile stroke hits by its width (v0.248.0); the drop shadow
     // never hits.
     if onepaint_stroke::appearance::paints_of(spec)

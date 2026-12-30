@@ -1406,7 +1406,8 @@ impl Canvas {
             Tool::Shape if session.is_editable_vector_layer(session.active()) => {
                 let o = self.options;
                 let seed = (time_ms as u64 % 0x7fff_ffff) as u32;
-                self.vector.maker = Some(crate::vselect::NewShapeStyle::of(session, self.vector.style, o.shape_fill, o.background, seed));
+                self.vector.maker =
+                    Some(crate::vselect::NewShapeStyle::of(session, self.vector.style.clone(), o.shape_fill, o.background, seed));
                 if connecting {
                     return Drag::Vector(crate::connector_ui::press(session, d, m.alt, self.view.scale, o.connector));
                 }

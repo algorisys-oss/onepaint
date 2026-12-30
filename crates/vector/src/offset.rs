@@ -244,6 +244,14 @@ pub fn outline_stroke_specs(spec: &PathSpec) -> Vec<PathSpec> {
     // An appearance stack outlines every stroke in it, in order (v0.250.0);
     // arrowheads are already outlines.
     if onepaint_stroke::appearance::splits(spec) {
+        if onepaint_stroke::appearance::any_art(spec) {
+            // A brush's artwork is the stroke's outline: its filled pieces as
+            // they are, its lines outlined (v0.265.0).
+            return onepaint_stroke::appearance::expand_appearance(spec)
+                .into_iter()
+                .flat_map(|p| if p.stroke.is_some() { outline_stroke_specs(&p) } else { vec![p] })
+                .collect();
+        }
         let parts = onepaint_stroke::appearance::paints_of(spec);
         if !parts.iter().any(|p| p.stroke.as_ref().is_some_and(|s| s.size > 0.0)) {
             return Vec::new();

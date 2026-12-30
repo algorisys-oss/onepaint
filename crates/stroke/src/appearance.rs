@@ -12,7 +12,8 @@
 
 use std::borrow::Cow;
 
-use crate::arrowheads::{has_heads, headed_parts};
+use crate::arrowheads::{HeadRole, has_heads, headed_parts};
+use crate::art_brush::{art_of, art_parts};
 use crate::bezier::{AppearanceEntry, PathFill, PathSpec, PathStroke, StrokeKind};
 
 /// Does the shape carry an appearance stack?
@@ -25,9 +26,24 @@ pub fn any_heads(spec: &PathSpec) -> bool {
     all_strokes(spec).into_iter().any(|s| has_heads(Some(s)))
 }
 
-/// Does the shape draw as several parts (a stack, or arrowheads)?
+/// Does any stroke of the shape draw a brush's artwork (v0.265.0)?
+pub fn any_art(spec: &PathSpec) -> bool {
+    all_strokes(spec).into_iter().any(|s| art_of(Some(s)).is_some())
+}
+
+/// Does the shape draw as several parts (a stack, arrowheads or a brush)?
 pub fn splits(spec: &PathSpec) -> bool {
-    has_appearance(spec) || any_heads(spec)
+    has_appearance(spec) || any_heads(spec) || any_art(spec)
+}
+
+/// The shape with lines where its strokes draw artwork: for hit-testing,
+/// which goes by the line, and is cheaper.
+pub fn without_art(spec: &PathSpec) -> Cow<'_, PathSpec> {
+    if any_art(spec) {
+        Cow::Owned(map_paints(spec, PathFill::clone, |s| PathStroke { art: None, ..s.clone() }))
+    } else {
+        Cow::Borrowed(spec)
+    }
 }
 
 /// The shape as single-paint parts, bottom first. Hidden entries are left
@@ -41,16 +57,19 @@ pub fn paints_of(spec: &PathSpec) -> Cow<'_, [PathSpec]> {
 }
 
 /// The parts, each marked when it is the shape's own whole paint. Arrowheads
-/// split a stroke part into its line and its heads.
+/// split a stroke part into its line and its heads; a brush draws its
+/// artwork, with no arrowheads.
 fn parts(spec: &PathSpec) -> Vec<(PathSpec, bool)> {
     let out = if has_appearance(spec) { stack_parts(spec) } else { vec![(spec.clone(), true)] };
-    if !any_heads(spec) {
+    if !any_heads(spec) && !any_art(spec) {
         return out;
     }
     out.into_iter()
         .flat_map(|(p, own)| {
-            let own = own && !has_heads(p.stroke.as_ref());
-            headed_parts(p).into_iter().map(move |p| (p, own))
+            let art = art_of(p.stroke.as_ref()).is_some();
+            let own = own && !art && !has_heads(p.stroke.as_ref());
+            let parts = if art { art_parts(p) } else { headed_parts(p) };
+            parts.into_iter().map(move |p| (p, own))
         })
         .collect()
 }
@@ -160,11 +179,19 @@ pub fn expand_appearance(spec: &PathSpec) -> Vec<PathSpec> {
     parts(&crate::effects::without_shadow(&baked))
         .into_iter()
         .filter(|(p, _)| p.fill.is_some() || p.stroke.is_some())
-        .map(|(p, own)| if own { p } else { PathSpec { id: None, symbol: None, head: Default::default(), ..p } })
+        .map(|(p, own)| {
+            // A see-through brush stroke's pieces were opaque in its group.
+            let opacity = match p.head {
+                HeadRole::Art { opacity, .. } if opacity < 1.0 => Some(p.look_opacity() * f64::from(opacity)),
+                _ => p.opacity,
+            };
+            if own { p } else { PathSpec { id: None, symbol: None, head: HeadRole::None, opacity, ..p } }
+        })
         .collect()
 }
 
-/// Whether Expand Appearance changes the shape (a stack, arrowheads, a Roughen or a Distort).
+/// Whether Expand Appearance changes the shape (a stack, arrowheads, a
+/// brush, a Roughen or a Distort).
 pub fn can_expand(spec: &PathSpec) -> bool {
     splits(spec) || crate::effects::reshapes(spec)
 }

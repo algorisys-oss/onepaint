@@ -226,6 +226,8 @@ async function make(dir: string): Promise<void> {
     id, subpaths: [{ closed: true, anchors: [{ x, y: 10 }, { x: x + 40, y: 10, outX: 5, outY: 6 }, { x: x + 40, y: 60, inX: -3, inY: 2 }, { x, y: 60 }] }],
     fill: { color: '#336699', opacity: 0.5 }, stroke: { color: '#112233', width: 3, opacity: 1 }, ...more,
   });
+  const brush = { id: 'b1', name: 'Fence', kind: 'scatter', w: 20, h: 10, colorize: 'tint', flip: true, spacing: 1.5, scatter: 0.5, sizeJitter: 0.25, turn: 30, upright: true,
+    shapes: [{ subpaths: [{ closed: true, anchors: [{ x: 0, y: -5, kind: 'corner' }, { x: 20, y: 0, kind: 'corner' }, { x: 0, y: 5, kind: 'corner' }] }], fill: { color: [0, 0, 0], opacity: 1 } }] };
   const range = { src: [10, 40, 200, 255], dst: [0, 0, 128, 250] };
   const nodes = [
     base('paint', { opacity: 0.63, blendMode: 'multiply', clipped: true, locked: true, alphaLock: true, metallic: 0.4, inheritAlpha: true, holdFrames: 3, animStart: 2, animRole: 'background', colorLabel: 'red',
@@ -237,15 +239,15 @@ async function make(dir: string): Promise<void> {
     base('group', { opacity: 0.5, blendMode: 'pass-through', animTrack: true, collapsed: true, colorLabel: 'violet', holdFrames: 2,
       panel: { outline: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }], gutter: 16, border: 4, borderColor: '#010203' },
       children: [base('border', { panelBorder: true, paths: [box(5, 's0')] }), base('hidden child', { visible: false, tiles: [tile(0, 7)] })] }),
-    base('shapes', { paths: [box(10, 's1', { fillRule: 'evenodd', hidden: true, locked: true, opacity: 0.4, blend: 'multiply' }), box(70, 's2', { labelFor: 's1', symbol: { id: 'sym1', version: 1 } }), box(130, 's3')],
-      vectorTree: [{ kind: 'group', group: { id: 'g1', name: 'Pair', clip: true, hidden: true, locked: true }, children: [{ kind: 'shape', id: 's1' }, { kind: 'shape', id: 's2' }] }, { kind: 'shape', id: 's3' }] }),
+    base('shapes', { paths: [box(10, 's1', { fillRule: 'evenodd', hidden: true, locked: true, opacity: 0.4, blend: 'multiply' }), box(70, 's2', { labelFor: 's1', symbol: { id: 'sym1', version: 1 } }), box(130, 's3'), box(190, 's4', { stroke: { kind: 'plain', brushId: 'p', size: 9, color: [1, 0, 0], opacity: 0.5, seed: 7, art: brush } })],
+      vectorTree: [{ kind: 'group', group: { id: 'g1', name: 'Pair', clip: true, hidden: true, locked: true }, children: [{ kind: 'shape', id: 's1' }, { kind: 'shape', id: 's2' }] }, { kind: 'shape', id: 's3' }, { kind: 'shape', id: 's4' }] }),
     base('adjust', { adjustmentKind: 'hue-saturation', adjustmentParams: { hue: 20, saturation: -0.3, lightness: 0.1 } }),
   ];
   const meta: Any = {
     id: 'every', name: 'Every field ✓', width: W, height: H, dpi: 144, depth: '8-bit', colorSpace: 'display-p3', paper: { grainId: 'canvas', scale: 1.5, strength: 0.6 }, wetModel: 2, pigmentModel: 2,
     animation: { enabled: true, fps: 12, mode: 'loop' }, guides: { grid: { enabled: true, size: 32, subdivisions: 4, snap: true, color: '#123456' }, lines: [{ id: 'l1', x: 5, y: 6, angle: 0.5, locked: true }], rulers: true, units: 'mm', lineColor: '#00ffff' },
     savedSelections: [{ id: 'sel', name: 'Sky', w: W, h: H, rle: `0,${W * H}` }], artboards: [{ id: 'a1', name: 'One', x: 0, y: 0, width: 100, height: 90 }],
-    symbols: [{ id: 'sym1', name: 'Leaf', version: 1, paths: [box(0, 'q')] }], swatches: [{ id: 'w1', name: 'Brand', color: '#abcdef' }],
+    symbols: [{ id: 'sym1', name: 'Leaf', version: 1, paths: [box(0, 'q')] }], swatches: [{ id: 'w1', name: 'Brand', color: '#abcdef' }], artBrushes: [brush],
     brushAssets: [{ kind: 'tip', id: 'custom-tip', name: 'Tip', data: new Blob([new Uint8Array(64 * 64).map((_, i) => i & 255)]) }],
     fontLinks: [{ family: 'Foo', label: 'Foo', url: 'https://example.com/foo.css' }], embedFonts: false, createdWith: '0.200.0', createdAt: 1000, updatedAt: 2000,
   };

@@ -13,14 +13,15 @@
 
 use crate::connector_jumps::jumped;
 use crate::tree::{ClipLookup, VectorNode};
-use onepaint_stroke::appearance::{has_appearance, paints_of, splits};
-use onepaint_stroke::arrowheads::{PaintGroup, paint_groups};
+use onepaint_stroke::appearance::{any_art, has_appearance, paints_of, splits};
+use onepaint_stroke::arrowheads::{HeadRole, PaintGroup, paint_groups};
 use onepaint_stroke::bezier::{
     FillRule, Gradient, GradientKind, LineCap, LineJoin, PathSpec, PathStroke, ShapeBlend, Spread, Subpath, cubic_at, segment_controls,
 };
 use onepaint_stroke::corners::{bake_corners, has_live_corners};
 use onepaint_stroke::effects::{reshapes, shadow_of};
 use rayon::prelude::*;
+use std::borrow::Cow;
 use tiny_skia as sk;
 
 pub const DEFAULT_MITER_LIMIT: f64 = 4.0;
@@ -48,9 +49,16 @@ pub fn plain_stroke_pad(s: &PathStroke) -> f64 {
 /// anchors: the box of anchors and control points (it holds every cubic),
 /// padded by the stroke's reach and 1 px of anti-aliasing.
 /// With an appearance stack, the box of every part (the widest stroke); with
-/// a drop shadow, the shadow's box too (offset plus 1.5·blur + 1).
+/// a drop shadow, the shadow's box too (offset plus 1.5·blur + 1). A brush
+/// counts as drawn (a scatter reaches past the line), with its line.
 pub fn spec_bounds(spec: &PathSpec) -> Option<[f64; 4]> {
-    let own = if splits(spec) { paints_of(spec).iter().filter_map(part_bounds).reduce(union_box) } else { part_bounds(spec) }?;
+    if splits(spec) { bounds_with(spec, &paints_of(spec)) } else { bounds_with(spec, std::slice::from_ref(spec)) }
+}
+
+/// [`spec_bounds`] with the shape's paint parts already made.
+fn bounds_with(spec: &PathSpec, parts: &[PathSpec]) -> Option<[f64; 4]> {
+    let line = any_art(spec).then(|| part_bounds(&PathSpec { stroke: None, ..spec.clone() })).flatten();
+    let own = parts.iter().filter_map(part_bounds).chain(line).reduce(union_box)?;
     Some(match shadow_of(spec) {
         Some(sh) => {
             let r = crate::shadow::shadow_reach(&sh);
@@ -273,15 +281,32 @@ fn draw_spec(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, mask: O
     }
 }
 
-/// Draw a shape's parts in order; a translucent line and its arrowheads as
-/// one, through a scratch image.
+/// Is this a piece of a brush's artwork outside the image? A long line has
+/// thousands, and a tile shows a few.
+fn off_image(p: &PathSpec, ts: sk::Transform, w: u32, h: u32) -> bool {
+    if !matches!(p.head, HeadRole::Art { .. }) {
+        return false;
+    }
+    let Some(b) = part_bounds(p) else { return true };
+    let rect = sk::Rect::from_xywh(b[0] as f32, b[1] as f32, b[2] as f32, b[3] as f32).and_then(|r| r.transform(ts));
+    rect.is_some_and(|r| r.right() < 0.0 || r.bottom() < 0.0 || r.left() > w as f32 || r.top() > h as f32)
+}
+
+/// Draw a shape's parts in order; a translucent line and its arrowheads, or
+/// a translucent brush's artwork, as one through a scratch image.
 fn draw_parts(pm: &mut sk::PixmapMut, parts: &[PathSpec], ts: sk::Transform, mask: Option<&sk::Mask>) {
+    let (w, h) = (pm.width(), pm.height());
     for g in paint_groups(parts) {
         match g {
+            PaintGroup::Part(p) if off_image(p, ts, w, h) => {}
             PaintGroup::Part(p) => draw_spec(pm, p, ts, mask),
-            PaintGroup::Pair(pair, opacity) => {
-                let Some(mut scratch) = sk::Pixmap::new(pm.width(), pm.height()) else { continue };
-                for p in pair.iter() {
+            PaintGroup::Group(group, opacity) => {
+                let shown: Vec<&PathSpec> = group.iter().filter(|p| !off_image(p, ts, w, h)).collect();
+                if shown.is_empty() {
+                    continue;
+                }
+                let Some(mut scratch) = sk::Pixmap::new(w, h) else { continue };
+                for p in shown {
                     draw_spec(&mut scratch.as_mut(), p, ts, None);
                 }
                 let paint = sk::PixmapPaint { opacity: opacity.clamp(0.0, 1.0), ..Default::default() };
@@ -297,6 +322,33 @@ fn draw_parts(pm: &mut sk::PixmapMut, parts: &[PathSpec], ts: sk::Transform, mas
 /// still clipped by the others.
 pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNode]>, origin: [f64; 2], scale: f64, only: Option<&[usize]>) {
     let specs = &jumped(specs);
+    draw_prepared(pm, specs, &prepare(specs, only), tree, origin, scale, only);
+}
+
+/// The paint parts and bounds of a shape drawn with a brush: bending the
+/// artwork is too slow to do again for each tile.
+type Prepared = Option<(Vec<PathSpec>, Option<[f64; 4]>)>;
+
+fn prepare(specs: &[PathSpec], only: Option<&[usize]>) -> Vec<Prepared> {
+    let one = |(i, s): (usize, &PathSpec)| {
+        (any_art(s) && !s.hidden && only.is_none_or(|o| o.contains(&i))).then(|| {
+            let parts = paints_of(s).into_owned();
+            let b = bounds_with(s, &parts);
+            (parts, b)
+        })
+    };
+    specs.par_iter().enumerate().map(one).collect()
+}
+
+fn draw_prepared(
+    pm: &mut sk::PixmapMut,
+    specs: &[PathSpec],
+    prepared: &[Prepared],
+    tree: Option<&[VectorNode]>,
+    origin: [f64; 2],
+    scale: f64,
+    only: Option<&[usize]>,
+) {
     let clips = ClipLookup::new(tree, specs);
     let ts = sk::Transform::from_row(scale as f32, 0.0, 0.0, scale as f32, (-origin[0] * scale) as f32, (-origin[1] * scale) as f32);
     let (w, h) = (pm.width(), pm.height());
@@ -308,7 +360,8 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
         {
             continue;
         }
-        let Some(b) = spec_bounds(spec) else { continue };
+        let made = prepared.get(i).and_then(Option::as_ref);
+        let Some(b) = made.map_or_else(|| spec_bounds(spec), |m| m.1) else { continue };
         if b[0] > view[0] + view[2] || b[1] > view[1] + view[3] || b[0] + b[2] < view[0] || b[1] + b[3] < view[1] {
             continue;
         }
@@ -320,7 +373,7 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
             Some(m)
         };
         if !spec.isolates() {
-            draw_whole(pm, spec, ts, scale, mask.as_ref());
+            draw_whole(pm, spec, made.map(|m| &m.0[..]), ts, scale, mask.as_ref());
             continue;
         }
         // Its own opacity or blend mode (v0.260.0): drawn as one image, then
@@ -330,15 +383,16 @@ pub fn draw(pm: &mut sk::PixmapMut, specs: &[PathSpec], tree: Option<&[VectorNod
             continue;
         }
         let Some(mut scratch) = sk::Pixmap::new(w, h) else { continue };
-        draw_whole(&mut scratch.as_mut(), &spec.without_look(), ts, scale, None);
+        draw_whole(&mut scratch.as_mut(), &spec.without_look(), made.map(|m| &m.0[..]), ts, scale, None);
         let paint = sk::PixmapPaint { opacity, blend_mode: blend_mode(spec.blend.unwrap_or_default()), ..Default::default() };
         pm.draw_pixmap(0, 0, scratch.as_ref(), &paint, sk::Transform::identity(), mask.as_ref());
     }
 }
 
-/// Everything one shape paints, inside `mask`.
-fn draw_whole(pm: &mut sk::PixmapMut, spec: &PathSpec, ts: sk::Transform, scale: f64, mask: Option<&sk::Mask>) {
-    let parts = paints_of(spec);
+/// Everything one shape paints, inside `mask`; `made` is its paint parts,
+/// when they are made already.
+fn draw_whole(pm: &mut sk::PixmapMut, spec: &PathSpec, made: Option<&[PathSpec]>, ts: sk::Transform, scale: f64, mask: Option<&sk::Mask>) {
+    let parts = made.map_or_else(|| paints_of(spec), Cow::Borrowed);
     // A drop shadow under every paint at once (v0.251.0).
     if let Some(sh) = shadow_of(spec) {
         crate::shadow::draw_shadow(pm, &sh, ts, scale, mask, &parts, |p, parts, t| {
@@ -393,8 +447,9 @@ pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32;
     let (tx0, ty0) = (rect[0].div_euclid(tile), rect[1].div_euclid(tile));
     let (tx1, ty1) = ((rect[0] + rect[2] - 1).div_euclid(tile), (rect[1] + rect[3] - 1).div_euclid(tile));
     // Only tiles some shape's bounds reach.
-    let boxes: Vec<[f64; 4]> =
-        specs.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o.contains(i))).filter_map(|(_, s)| spec_bounds(s)).collect();
+    let prepared = prepare(specs, only);
+    let bounds = |i: usize| prepared[i].as_ref().map_or_else(|| spec_bounds(&specs[i]), |m| m.1);
+    let boxes: Vec<[f64; 4]> = (0..specs.len()).filter(|i| only.is_none_or(|o| o.contains(i))).filter_map(bounds).collect();
     let keys: Vec<(i32, i32)> = (ty0..=ty1)
         .flat_map(|ty| (tx0..=tx1).map(move |tx| (tx, ty)))
         .filter(|&(tx, ty)| {
@@ -410,7 +465,7 @@ pub fn render_tiles(specs: &[PathSpec], tree: Option<&[VectorNode]>, rect: [i32;
             let side = tile as u32;
             let mut pm = sk::Pixmap::new(side + 2 * M, side + 2 * M)?;
             let origin = [f64::from(tx * tile) - f64::from(M), f64::from(ty * tile) - f64::from(M)];
-            draw(&mut pm.as_mut(), specs, tree, origin, 1.0, only);
+            draw_prepared(&mut pm.as_mut(), specs, &prepared, tree, origin, 1.0, only);
             let px = pm.pixels();
             let stride = (side + 2 * M) as usize;
             let mut rgba = Vec::with_capacity((side * side * 4) as usize);

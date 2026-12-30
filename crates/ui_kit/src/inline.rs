@@ -264,29 +264,26 @@ fn option_list(ui: &mut Ui, id: Id, rect: Rect, toggled: bool, options: &[&str],
         // A list taller than the window scrolls (happypaint v0.252.11: the
         // Path ▾ menu's last items were cut off on a 900 px screen).
         let room = (ui.ctx().content_rect().bottom() - rect.bottom() - 20.0).max(26.0 * 4.0);
-        let list = Area::new(Id::new(("dropdown", id))).order(Order::Foreground).fixed_pos(rect.left_bottom() + vec2(0.0, 4.0)).show(
-            ui.ctx(),
-            |ui| {
-                crate::widgets::popover_frame(ui).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-                    egui::ScrollArea::vertical().id_salt(("dropdown-scroll", id)).max_height(room).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for (i, o) in options.iter().enumerate() {
-                            let (r, row) = ui.allocate_exact_size(vec2(rect.width().max(widest + 24.0), 26.0), Sense::click());
-                            row.widget_info(|| {
-                                egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, Some(i) == selected, *o)
-                            });
-                            if row.hovered() || Some(i) == selected {
-                                ui.painter().rect_filled(r, t.radius_sm, if row.hovered() { t.hover } else { t.accent_soft });
-                            }
-                            ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *o, theme::medium(12.0), t.fg);
-                            if row.clicked() {
-                                picked = Some(i);
-                            }
+        // Without a height of its own an Area stops at egui's default, 400 px.
+        let area = Area::new(Id::new(("dropdown", id))).order(Order::Foreground).default_height(room + 10.0);
+        let list = area.fixed_pos(rect.left_bottom() + vec2(0.0, 4.0)).show(ui.ctx(), |ui| {
+            crate::widgets::popover_frame(ui).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("dropdown-scroll", id)).max_height(room).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, o) in options.iter().enumerate() {
+                        let (r, row) = ui.allocate_exact_size(vec2(rect.width().max(widest + 24.0), 26.0), Sense::click());
+                        row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, Some(i) == selected, *o));
+                        if row.hovered() || Some(i) == selected {
+                            ui.painter().rect_filled(r, t.radius_sm, if row.hovered() { t.hover } else { t.accent_soft });
                         }
-                    });
+                        ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *o, theme::medium(12.0), t.fg);
+                        if row.clicked() {
+                            picked = Some(i);
+                        }
+                    }
                 });
-            },
-        );
+            });
+        });
         // A click anywhere else closes it.
         let press = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
         if picked.is_some() || press.is_some_and(|p| !list.response.rect.contains(p) && !rect.contains(p)) {
@@ -301,6 +298,33 @@ fn option_list(ui: &mut Ui, id: Id, rect: Rect, toggled: bool, options: &[&str],
 mod tests {
     use super::*;
     use crate::theme::ThemeKind;
+
+    /// A long list uses the room under its button, and scrolls past that.
+    #[test]
+    fn a_long_list_fills_the_window() {
+        let names: Vec<String> = (0..45).map(|i| format!("Row {i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let shown = |height: f32| {
+            let ctx = egui::Context::default();
+            theme::install_fonts(&ctx);
+            theme::apply(&ctx, ThemeKind::Dark);
+            for _ in 0..4 {
+                let input =
+                    egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, height))), ..Default::default() };
+                let mut full = ctx.run_ui(input, |ui| {
+                    let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(80.0, 24.0));
+                    ui.data_mut(|d| d.insert_temp(Id::new("long"), true));
+                    option_list(ui, Id::new("long"), rect, false, &names, None, 60.0);
+                });
+                full.textures_delta.clear();
+            }
+            let area = Id::new(("dropdown", Id::new("long")));
+            ctx.memory(|m| m.area_rect(area)).unwrap()
+        };
+        let (short, tall) = (shown(700.0), shown(1400.0));
+        assert!(short.height() > 600.0 && short.bottom() <= 700.0, "{short:?}");
+        assert!(tall.height() >= 45.0 * 26.0 && tall.bottom() <= 1400.0, "{tall:?}");
+    }
 
     /// One frame of `inline_number` on `v` in `kind`: the label's colour and the value after.
     fn number(kind: ThemeKind, v: f64) -> (egui::Color32, Tokens, f64) {

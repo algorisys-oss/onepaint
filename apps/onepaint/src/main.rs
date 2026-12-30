@@ -88,9 +88,12 @@ mod ui_tests;
 mod update;
 mod update_ui;
 mod vagain;
+mod vart;
 mod vblend;
 mod vcut;
 mod vdistort;
+#[cfg(test)]
+mod vector_art_tests;
 mod vector_io;
 #[cfg(test)]
 mod vector_repeat_tests;
@@ -1587,7 +1590,7 @@ impl App {
             if self.canvas.pen.building.is_some() {
                 if sc(Modifiers::NONE, Key::Enter) {
                     let fill = self.canvas.options.pen_fill;
-                    let (st, bg) = (self.canvas.vector.style, self.canvas.options.background);
+                    let (st, bg) = (self.canvas.vector.style.clone(), self.canvas.options.background);
                     pen::finish(&mut self.canvas.pen, &mut self.session, false, fill, ctx.input(|i| (i.time * 1000.0) as u32), &st, bg);
                 }
                 if sc(Modifiers::NONE, Key::Escape) {
@@ -1849,6 +1852,16 @@ impl App {
                         vrepeat::make(self, kind, now);
                     }
                 }
+                use onepaint_stroke::art_brush::ArtKind;
+                for (key, kind) in [
+                    (Action::VectorArtBrush, ArtKind::Art),
+                    (Action::VectorScatterBrush, ArtKind::Scatter),
+                    (Action::VectorPatternBrush, ArtKind::Pattern),
+                ] {
+                    if on(key) {
+                        vart::make(self, kind, now);
+                    }
+                }
                 for (key, what) in
                     [(Action::VectorRepeatRelease, vrepeat::Act::Release), (Action::VectorRepeatExpand, vrepeat::Act::Expand)]
                 {
@@ -2022,7 +2035,7 @@ impl eframe::App for App {
             self.session.set_preferences(prefs);
         }
         self.canvas.pen_curve = self.settings.pen_curve;
-        self.canvas.vector.style = self.settings.vector_style.sane();
+        self.canvas.vector.style = self.settings.vector_style.clone().sane();
         self.canvas.vector.smart = self.settings.smart_guides;
         self.canvas.boards.smart = self.settings.smart_guides;
         self.canvas.boards.move_art = self.settings.artboard_move_art;

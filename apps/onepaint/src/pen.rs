@@ -99,7 +99,7 @@ pub fn finish(
     } else {
         anchors
     };
-    let mk = crate::vselect::NewShapeStyle::of(session, *style, fill && closed, bg, seed);
+    let mk = crate::vselect::NewShapeStyle::of(session, style.clone(), fill && closed, bg, seed);
     let spec = PathSpec {
         subpaths: vec![Subpath { anchors, closed }],
         stroke: Some(onepaint_engine::vector::style::stroke_for_new_path(&mk.style, &mk.brush, mk.fg)),

@@ -110,6 +110,9 @@ pub struct VectorState {
     pub blend: crate::vblend::Taps,
     /// The Puppet Warp pin clicked last.
     pub pin: Option<crate::vpuppet::PickedPin>,
+    /// A Brush option being dragged, and whether the selection shows it.
+    pub art_draft: Option<onepaint_stroke::art_brush::ArtChange>,
+    pub art_previewed: bool,
     /// The layer's shapes and the selection when last synced.
     listed: Listed,
     /// This press is a finger's.
@@ -957,6 +960,7 @@ impl NewShapeStyle {
             opacity: 1.0,
             seed,
             snapshot: Some(onepaint_engine::path_brush::snapshot(b)),
+            art: style.art.as_deref().and_then(|id| session.art_brush(id)).map(std::sync::Arc::new),
         };
         Self { style, brush, fg: [c.r, c.g, c.b], bg: [bg.r, bg.g, bg.b], fill }
     }
@@ -1138,13 +1142,14 @@ pub fn restyle(app: &mut App) {
     if sel.is_empty() {
         return;
     }
-    let st = app.canvas.vector.style;
+    let st = app.canvas.vector.style.clone();
+    let art = crate::vart::picked(app, &st);
     let specs: Vec<PathSpec> = app
         .session
         .paths(&id)
         .iter()
         .enumerate()
-        .map(|(i, s)| if sel.contains(&i) { style::restyle_spec(s, &st, 1) } else { s.clone() })
+        .map(|(i, s)| if sel.contains(&i) { style::restyle_spec(s, &st, i as u32 + 1, art.as_ref()) } else { s.clone() })
         .collect();
     commit(&mut app.session, &id, specs, false);
 }

@@ -42,7 +42,7 @@
 //! - `ONEPAINT_PAPER=khadi` starts on a new canvas of that paper, its Background the sheet colour (spec 57).
 //! - `ONEPAINT_WASH=1` washes the region between the demo's strokes and lets it spread (spec 58 C).
 //! - `ONEPAINT_STYLES=Gold` gives the active layer a built-in layer style (spec 56).
-//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=puppet`: two shapes bent by three pins. `ONEPAINT_VECTOR=repeat`: two shapes repeated round a circle. `ONEPAINT_VECTOR=symmetry`: two shapes drawn with six-way symmetry. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
+//!   (`ONEPAINT_VECTOR=distort`: two shapes bent by one Distort mesh. `ONEPAINT_VECTOR=blend`: two shapes blended along a curve. `ONEPAINT_VECTOR=puppet`: two shapes bent by three pins. `ONEPAINT_VECTOR=repeat`: two shapes repeated round a circle. `ONEPAINT_VECTOR=symmetry`: two shapes drawn with six-way symmetry. `ONEPAINT_VECTOR=art`: a curve in each kind of vector brush. `ONEPAINT_VECTOR=connect`: two shapes joined by a labelled connector, and one jumping it.)
 //! - `ONEPAINT_FLYOUT=select|draw|shapes|modify|type|navigate` opens that group of the vector toolbox (with
 //!   `ONEPAINT_VECTOR=1`); `customise` opens Customise toolbar.
 //! - `ONEPAINT_LASSO=fill|erase` holds a Lasso Fill or Lasso Erase shape half drawn.
@@ -789,6 +789,27 @@ fn vector_scene(app: &mut App, mode: &str) {
             let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
             app.canvas.vector.select(&id, vec![0, 1]);
             crate::vrepeat::make(app, RepeatKind::Radial, 0.0);
+        }
+        // Six curves: art, scatter and pattern brushes, one see-through; the
+        // leaves are selected.
+        "art" => {
+            let names = ["taper", "leaves", "chain", "confetti", "zigzag", "comet"];
+            let colours = [[0.2, 0.3, 0.8], [0.15, 0.55, 0.3], [0.75, 0.45, 0.1], [0.0; 3], [0.7, 0.2, 0.5], [0.85, 0.3, 0.2]];
+            let curve = |i: usize| {
+                let y = h * (0.12 + 0.15 * i as f64);
+                let a = PathAnchor { out_x: Some(w * 0.25), out_y: Some(h * 0.18), ..PathAnchor::corner(w * 0.12, y) };
+                let b = PathAnchor { in_x: Some(-w * 0.25), in_y: Some(-h * 0.18), ..PathAnchor::corner(w * 0.88, y) };
+                Subpath { closed: false, anchors: vec![a, b] }
+            };
+            let one = |(i, (name, c)): (usize, (&str, [f32; 3]))| {
+                let art = onepaint_stroke::art_presets::art_preset(&format!("builtin:{name}")).map(std::sync::Arc::new);
+                let opacity = if name == "chain" { 0.5 } else { 1.0 };
+                let stroke = PathStroke { art, seed: Some(7), opacity, ..plain(44.0, c) };
+                PathSpec { subpaths: vec![curve(i)], stroke: Some(stroke), ..Default::default() }
+            };
+            let specs = names.into_iter().zip(colours).enumerate().map(one).collect();
+            let _ = app.session.execute(Command::SetPathObjects { id: id.clone(), specs, tree: None, live: false });
+            app.canvas.vector.select(&id, vec![1]);
         }
         // The rectangle and the ellipse drawn with six-way symmetry on.
         "symmetry" => {

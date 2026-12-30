@@ -3,8 +3,10 @@
 //! [`VectorStyle`] in its settings.
 
 use onepaint_stroke::arrowheads::{ArrowHead, ArrowHeadKind, HEAD_OFFSET_MAX, HEAD_SCALE_MAX, HEAD_SCALE_MIN};
+use onepaint_stroke::art_brush::{StrokeArt, art_of};
 use onepaint_stroke::bezier::{LineCap, LineJoin, PathFill, PathSpec, PathStroke, StrokeKind};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub const WIDTH_MIN: f64 = 0.5;
 pub const WIDTH_MAX: f64 = 500.0;
@@ -90,7 +92,7 @@ impl HeadStyle {
 
 /// The Pen's and Shape tool's style for new shapes, and what the style bar
 /// shows for a selection. Unknown or bad values read back as the default.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VectorStyle {
     pub stroke: StrokeStyle,
@@ -103,6 +105,9 @@ pub struct VectorStyle {
     /// Arrowheads on open plain lines.
     pub start: HeadStyle,
     pub end: HeadStyle,
+    /// An art, scatter or pattern brush on plain strokes (happypaint
+    /// v0.265.0), by id: a built-in or the drawing's own. `None` = a line.
+    pub art: Option<String>,
 }
 
 impl Default for VectorStyle {
@@ -116,6 +121,7 @@ impl Default for VectorStyle {
             fill_from: FillFrom::Fg,
             start: HeadStyle::default(),
             end: HeadStyle::default(),
+            art: None,
         }
     }
 }
@@ -125,6 +131,7 @@ impl VectorStyle {
     pub fn sane(mut self) -> Self {
         self.width = if self.width.is_finite() { self.width.clamp(WIDTH_MIN, WIDTH_MAX) } else { 4.0 };
         (self.start, self.end) = (self.start.sane(), self.end.sane());
+        self.art = self.art.filter(|a| !a.is_empty() && a.len() <= 64);
         self
     }
 
@@ -168,6 +175,8 @@ pub struct BrushRef {
     pub seed: u32,
     /// A frozen copy of the brush, so the shape keeps its look.
     pub snapshot: Option<serde_json::Value>,
+    /// The style's art, scatter or pattern brush, for a plain stroke.
+    pub art: Option<Arc<StrokeArt>>,
 }
 
 /// The stroke a new shape gets (`strokeForNewPath`): the brush as it is now,
@@ -184,6 +193,9 @@ pub fn stroke_for_new_path(style: &VectorStyle, brush: &BrushRef, color: [f32; 3
             dash: dash_for(style.dash, style.width),
             start_head: style.start.head(),
             end_head: style.end.head(),
+            // The seed places a scatter brush's copies.
+            seed: brush.art.as_ref().map(|_| brush.seed),
+            art: brush.art.clone(),
             ..base
         },
     }
@@ -199,7 +211,7 @@ pub fn fill_for_new_path(style: &VectorStyle, on: bool, fg: [f32; 3], bg: [f32; 
 pub fn style_from_spec(spec: &PathSpec, fallback: &VectorStyle) -> Option<VectorStyle> {
     let s = spec.stroke.as_ref()?;
     if !s.is_plain() {
-        return Some(VectorStyle { stroke: StrokeStyle::Brush, ..*fallback });
+        return Some(VectorStyle { stroke: StrokeStyle::Brush, ..fallback.clone() });
     }
     Some(VectorStyle {
         stroke: StrokeStyle::Plain,
@@ -210,14 +222,17 @@ pub fn style_from_spec(spec: &PathSpec, fallback: &VectorStyle) -> Option<Vector
         fill_from: fallback.fill_from,
         start: HeadStyle::of(s.start_head.as_ref()),
         end: HeadStyle::of(s.end_head.as_ref()),
+        art: art_of(Some(s)).map(|a| a.id.clone()),
     })
 }
 
 /// A selected shape restyled from the bar (`restyleSpec`): the stroke takes
 /// the bar's kind and (plain) width, ends, corners and dash; colour,
 /// opacity and brush stay. No stroke stays no stroke. Switching to the
-/// brush gives a stroke with no seed `seed`.
-pub fn restyle_spec(spec: &PathSpec, style: &VectorStyle, seed: u32) -> PathSpec {
+/// brush gives a stroke with no seed `seed`, and so does taking `art`, the
+/// brush `style.art` names. A shape that has that brush keeps its own copy,
+/// with any options changed on it.
+pub fn restyle_spec(spec: &PathSpec, style: &VectorStyle, seed: u32, art: Option<&Arc<StrokeArt>>) -> PathSpec {
     let Some(s) = &spec.stroke else { return spec.clone() };
     let stroke = match style.stroke {
         StrokeStyle::Brush => PathStroke {
@@ -228,19 +243,26 @@ pub fn restyle_spec(spec: &PathSpec, style: &VectorStyle, seed: u32) -> PathSpec
             dash: None,
             start_head: None,
             end_head: None,
+            art: None,
             seed: s.seed.or(Some(seed)),
             ..s.clone()
         },
-        StrokeStyle::Plain => PathStroke {
-            kind: Some(StrokeKind::Plain),
-            size: style.width,
-            cap: Some(style.cap),
-            join: Some(style.join),
-            dash: dash_for(style.dash, style.width),
-            start_head: style.start.head(),
-            end_head: style.end.head(),
-            ..s.clone()
-        },
+        StrokeStyle::Plain => {
+            let had = s.art.as_ref().filter(|a| Some(&a.id) == style.art.as_ref());
+            let art = style.art.as_ref().and(had.or(art)).cloned();
+            PathStroke {
+                kind: Some(StrokeKind::Plain),
+                size: style.width,
+                cap: Some(style.cap),
+                join: Some(style.join),
+                dash: dash_for(style.dash, style.width),
+                start_head: style.start.head(),
+                end_head: style.end.head(),
+                seed: s.seed.or(art.as_ref().map(|_| seed)),
+                art,
+                ..s.clone()
+            }
+        }
     };
     PathSpec { stroke: Some(stroke), ..spec.clone() }
 }
@@ -279,7 +301,7 @@ mod tests {
     use super::*;
 
     fn brush() -> BrushRef {
-        BrushRef { id: "manga-g-pen".into(), size: 12.0, opacity: 0.8, seed: 7, snapshot: None }
+        BrushRef { id: "manga-g-pen".into(), size: 12.0, opacity: 0.8, seed: 7, ..Default::default() }
     }
 
     #[test]
@@ -287,8 +309,14 @@ mod tests {
         let d = VectorStyle::default();
         let s = stroke_for_new_path(&d, &brush(), [0.0; 3]);
         assert_eq!(s, PathStroke { brush_id: "manga-g-pen".into(), size: 12.0, opacity: 0.8, seed: Some(7), ..Default::default() });
-        let p =
-            VectorStyle { stroke: StrokeStyle::Plain, width: 3.0, cap: LineCap::Butt, join: LineJoin::Miter, dash: DashPreset::Dash, ..d };
+        let p = VectorStyle {
+            stroke: StrokeStyle::Plain,
+            width: 3.0,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            dash: DashPreset::Dash,
+            ..d.clone()
+        };
         let s = stroke_for_new_path(&p, &brush(), [1.0, 0.0, 0.0]);
         assert_eq!(
             s,
@@ -304,14 +332,14 @@ mod tests {
                 ..Default::default()
             }
         );
-        assert_eq!(stroke_for_new_path(&VectorStyle { stroke: StrokeStyle::Plain, ..d }, &brush(), [0.0; 3]).dash, None);
+        assert_eq!(stroke_for_new_path(&VectorStyle { stroke: StrokeStyle::Plain, ..d.clone() }, &brush(), [0.0; 3]).dash, None);
     }
 
     #[test]
     fn saved_styles_read_back_safely() {
         let junk: VectorStyle = serde_json::from_str(r#"{"stroke":"plain","width":99999}"#).unwrap();
-        assert_eq!(junk.sane().width, 500.0);
         assert_eq!(junk.stroke, StrokeStyle::Plain);
+        assert_eq!(junk.sane().width, 500.0);
         assert_eq!(VectorStyle { width: -3.0, ..Default::default() }.sane().width, 0.5);
         let back: VectorStyle = serde_json::from_str(&serde_json::to_string(&VectorStyle::default()).unwrap()).unwrap();
         assert_eq!(back, VectorStyle::default());
@@ -362,17 +390,54 @@ mod tests {
         assert_eq!(style_from_spec(&brushy, &d).unwrap().stroke, StrokeStyle::Brush);
         assert_eq!(style_from_spec(&PathSpec::default(), &d), None);
 
-        let wide = restyle_spec(&plain_spec(), &VectorStyle { stroke: StrokeStyle::Plain, width: 10.0, join: LineJoin::Bevel, ..d }, 1);
+        let wide = restyle_spec(
+            &plain_spec(),
+            &VectorStyle { stroke: StrokeStyle::Plain, width: 10.0, join: LineJoin::Bevel, ..d.clone() },
+            1,
+            None,
+        );
         let w = wide.stroke.as_ref().unwrap();
         assert_eq!(
             (w.size, w.cap, w.join, w.dash.clone(), w.color, w.opacity),
             (10.0, Some(LineCap::Round), Some(LineJoin::Bevel), None, [1.0, 0.0, 0.0], 0.5)
         );
         assert_eq!(wide.fill, plain_spec().fill);
-        let brushed = restyle_spec(&plain_spec(), &d, 42);
+        let brushed = restyle_spec(&plain_spec(), &d, 42, None);
         let b = brushed.stroke.unwrap();
         assert_eq!((b.kind, b.dash, b.size, b.seed), (None, None, 4.0, Some(42)));
-        assert_eq!(restyle_spec(&PathSpec::default(), &d, 1), PathSpec::default());
+        assert_eq!(restyle_spec(&PathSpec::default(), &d, 1, None), PathSpec::default());
+    }
+
+    /// happypaint v0.265.0.
+    #[test]
+    fn a_brush_is_picked_kept_and_dropped() {
+        use onepaint_stroke::art_brush::{ArtChange, ArtKind};
+        use onepaint_stroke::art_presets::art_preset;
+        let brush_of = |id: &str| art_preset(id).map(Arc::new);
+        let pick = |id: &str| VectorStyle { stroke: StrokeStyle::Plain, width: 6.0, art: Some(id.into()), ..Default::default() };
+        let restyle = |s: &PathSpec, st: &VectorStyle| {
+            let art = st.art.as_deref().and_then(brush_of);
+            restyle_spec(s, st, 9, art.as_ref())
+        };
+        let art = |s: &PathSpec| s.stroke.as_ref().and_then(|s| s.art.clone());
+        let taper = pick("builtin:taper");
+        let on = restyle(&plain_spec(), &taper);
+        assert_eq!((art(&on).unwrap().name.as_str(), on.stroke.as_ref().unwrap().seed), ("Taper", Some(9)));
+        assert_eq!(style_from_spec(&on, &taper).unwrap().art, taper.art);
+        // Options changed on the shape survive a restyle with the same brush.
+        let mut edited = on;
+        edited.stroke.as_mut().unwrap().art = Some(Arc::new(art(&edited).unwrap().with(&ArtChange::Flip(true))));
+        assert!(art(&restyle(&edited, &VectorStyle { width: 9.0, ..taper.clone() })).unwrap().flip);
+        assert_eq!(art(&restyle(&edited, &pick("builtin:dots"))).unwrap().kind, ArtKind::Scatter);
+        assert_eq!(art(&restyle(&edited, &VectorStyle { art: None, ..taper.clone() })), None);
+        assert_eq!(art(&restyle(&edited, &VectorStyle { stroke: StrokeStyle::Brush, ..taper.clone() })), None);
+        let s = stroke_for_new_path(&taper, &BrushRef { art: brush_of("builtin:taper"), ..brush() }, [0.0; 3]);
+        assert_eq!((s.art.unwrap().id.as_str(), s.seed), ("builtin:taper", Some(7)));
+        // Options are kept in range, and the artwork stays.
+        let dots = art_preset("builtin:dots").unwrap();
+        let far = dots.with(&ArtChange::Spacing(50.0));
+        assert_eq!((far.spacing, &far.shapes), (Some(10.0), &dots.shapes));
+        assert_eq!(far.with(&ArtChange::Spacing(1.0)).spacing, None);
     }
 
     #[test]

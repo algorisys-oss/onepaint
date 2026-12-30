@@ -6,6 +6,8 @@
 
 pub mod appearance;
 pub mod arrowheads;
+pub mod art_brush;
+pub mod art_presets;
 pub mod bezier;
 pub mod connector;
 pub mod corners;

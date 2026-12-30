@@ -3,6 +3,14 @@
 NOW (2026-12-30): v0.1.15 is published; packages, site and update feed say
 0.1.15. Next, if the user says "continue": art, scatter and pattern brushes
 (happypaint v0.265.0).
+Done on `dev`, not released (2026-12-30; user: "continue"): art, scatter and
+pattern brushes (happypaint v0.265.0): `stroke::art_brush`,
+`stroke::art_presets`, `PathStroke::art`, `VectorStyle::art`,
+`Command::SetArtBrushes`, `vart.rs`, `ONEPAINT_VECTOR=art` scene, divergences
+143-145. `ui_kit` dropdown lists now use the window's height (they stopped at
+400 px). 2,057 tests, clippy, fmt and format-compat pass; seen in both themes,
+not tried by hand with mouse, pen or touch. Next: v0.1.16 when the user says
+"ship it"; then pattern fills (happypaint v0.266.0).
 Released in v0.1.15 (2026-12-30; user: "ship it"): vector symmetry
 (happypaint v0.264.0): `engine::shape_symmetry` (`DrawPath`, `with_symmetry`),
 `blob_brush::add_blobs`, `vsymmetry.rs`, `ONEPAINT_VECTOR=symmetry` scene. A

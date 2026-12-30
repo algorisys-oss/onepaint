@@ -1763,6 +1763,10 @@ impl Session {
                 Ok(())
             }
             Command::TraceToLayer { source, specs } => self.trace_to_layer(&source, specs),
+            Command::SetArtBrushes { brushes } => {
+                self.set_art_brushes(&brushes);
+                Ok(())
+            }
             Command::SetGlobalSwatches { swatches } => {
                 self.set_global_swatches(swatches);
                 Ok(())

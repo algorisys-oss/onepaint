@@ -187,6 +187,27 @@ fn a_repeat_replays() {
     assert_eq!(r.session.paths(&id).len(), 6);
 }
 
+/// The drawing's vector brushes (happypaint v0.265.0), and their undo.
+#[test]
+fn vector_brushes_replay() {
+    let at = [[0, -5], [20, -5], [20, 5]].map(|[x, y]| json!({"x": x, "y": y, "kind": "corner"}));
+    let shape = json!({"subpaths": [{"anchors": at, "closed": true}], "fill": {"color": [0, 0, 0], "opacity": 1}});
+    let lib = |n: &str| json!([{"id": "b1", "name": n, "kind": "pattern", "shapes": [shape], "w": 20, "h": 10}]);
+    let bytes = rec(json!([
+        {"t": 0, "op": "setArtBrushes", "args": {"lib": lib("Fence")}},
+        {"t": 10, "op": "setArtBrushes", "args": {"lib": lib("Hedge")}},
+        {"t": 20, "op": "undo", "args": {}},
+    ]));
+    let (mut r, skipped) = Replay::from_happypaint(&bytes).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    r.step(2);
+    assert_eq!(r.session.art_brush("b1").unwrap().name, "Hedge");
+    r.step(r.len());
+    let b = r.session.art_brushes();
+    assert_eq!((b.len(), b[0].name.as_str(), b[0].w), (1, "Fence", 20.0));
+    assert!(r.session.art_brush("builtin:chain").is_some());
+}
+
 /// Blend's own command (happypaint v0.262.0).
 #[test]
 fn a_blend_replays() {

@@ -81,10 +81,11 @@ fn apply_style(app: &mut App, shown: style::VectorStyle, next: style::VectorStyl
             || next.join != shown.join
             || next.dash != shown.dash
             || next.start != shown.start
-            || next.end != shown.end;
+            || next.end != shown.end
+            || next.art != shown.art;
         app.settings.vector_style = next.sane();
         app.settings.save();
-        app.canvas.vector.style = next.sane();
+        app.canvas.vector.style = app.settings.vector_style.clone();
         if app.session.tool() == Tool::SelectShape && restyles {
             restyle(app);
         }
@@ -95,7 +96,7 @@ fn apply_style(app: &mut App, shown: style::VectorStyle, next: style::VectorStyl
 
 /// The first selected shape's style, or the one for new shapes.
 fn shown_style(app: &App) -> style::VectorStyle {
-    let saved = app.settings.vector_style.sane();
+    let saved = app.settings.vector_style.clone().sane();
     if app.session.tool() != Tool::SelectShape {
         return saved;
     }
@@ -105,7 +106,7 @@ fn shown_style(app: &App) -> style::VectorStyle {
 }
 
 /// Brush or Plain, and a plain stroke's width.
-fn stroke_kind(ui: &mut Ui, shown: style::VectorStyle, next: &mut style::VectorStyle) {
+fn stroke_kind(ui: &mut Ui, shown: &style::VectorStyle, next: &mut style::VectorStyle) {
     use onepaint_ui_kit::inline::inline_number;
     use style::StrokeStyle;
     let kinds = ["Brush", "Plain"];
@@ -150,13 +151,14 @@ fn stroke_dash(ui: &mut Ui, next: &mut style::VectorStyle) {
 /// The Properties panel's Stroke section: the bar's own stroke controls.
 pub fn stroke_panel(app: &mut App, ui: &mut Ui) {
     let shown = shown_style(app);
-    let mut next = shown;
+    let mut next = shown.clone();
     // Set rows, so that no label parts from its control.
-    ui.horizontal(|ui| stroke_kind(ui, shown, &mut next));
+    ui.horizontal(|ui| stroke_kind(ui, &shown, &mut next));
     if next.stroke == style::StrokeStyle::Plain {
         ui.horizontal(|ui| stroke_ends(ui, &mut next));
         ui.horizontal_wrapped(|ui| {
             stroke_dash(ui, &mut next);
+            crate::vart::picker(app, ui, &mut next);
             heads(ui, &mut next);
         });
     }
@@ -178,8 +180,8 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
         crate::vrepeat::bar(app, ui);
     }
     let shown = shown_style(app);
-    let mut next = shown;
-    stroke_kind(ui, shown, &mut next);
+    let mut next = shown.clone();
+    stroke_kind(ui, &shown, &mut next);
     if next.stroke == StrokeStyle::Plain {
         stroke_ends(ui, &mut next);
         stroke_dash(ui, &mut next);
@@ -189,14 +191,15 @@ pub fn style_bar(app: &mut App, ui: &mut Ui) -> Option<egui::Rect> {
     if let Some(i) = onepaint_ui_kit::inline::menu_dropdown(ui, from_label, &["Fill from foreground", "Fill from background"], Some(at)) {
         next.fill_from = if i == 1 { FillFrom::Bg } else { FillFrom::Fg };
     }
-    apply_style(app, shown, next);
-    // Arrowheads come after the older controls, so those keep their places.
+    apply_style(app, shown, next.clone());
+    // Brushes and arrowheads come after the older controls, so those keep their places.
     let arrows = |app: &mut App, ui: &mut Ui| {
-        let mut with = next;
+        let mut with = next.clone();
         if next.stroke == StrokeStyle::Plain {
+            crate::vart::picker(app, ui, &mut with);
             heads(ui, &mut with);
         }
-        apply_style(app, next, with);
+        apply_style(app, next.clone(), with);
     };
     if !selecting {
         arrows(app, ui);

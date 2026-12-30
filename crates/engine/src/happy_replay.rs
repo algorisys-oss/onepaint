@@ -608,6 +608,10 @@ impl Session {
                     self.run(Command::SetPathObjects { id, specs: r.paths, tree: Some(r.tree), live: false });
                 }
             }
+            "setArtBrushes" => {
+                let brushes = onepaint_stroke::art_brush::sanitize_art_list(a.get("lib"));
+                self.run(Command::SetArtBrushes { brushes });
+            }
             "rasterizePathLayer" => {
                 if let Some(id) = self.hid_of(a, "id") {
                     self.run(Command::RasterizePath { id });
@@ -732,4 +736,5 @@ const HANDLED: &[&str] = &[
     "arrangePathObjects",
     "blendOp",
     "repeatOp",
+    "setArtBrushes",
 ];

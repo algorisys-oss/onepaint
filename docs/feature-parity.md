@@ -80,6 +80,9 @@ Sources, all under `../happypaint/frontend/src/`:
 - [x] Vector symmetry: with the symmetry guides on, a new shape, Pencil or
   Blob stroke or Pen path on a vector layer is added with its copies
   (happypaint v0.264.0; `engine::shape_symmetry`)
+- [x] Art, scatter and pattern brushes on plain vector strokes: eight
+  built-in, your own from shapes, options per line, in SVG and PDF
+  (happypaint v0.265.0; `stroke::art_brush`, `vart.rs`)
 - [x] Pen ▸ Curvature: a smooth curve through the clicked points
 
 ## Brushes

@@ -3,6 +3,7 @@
 //! writes them.
 
 use super::*;
+use onepaint_stroke::art_brush::{StrokeArt, sanitize_art_list};
 use onepaint_vector::symbols::{SymbolDef, sanitize_library};
 
 impl Session {
@@ -48,6 +49,24 @@ impl Session {
         let clean = onepaint_vector::swatches::sanitize_swatches(serde_json::to_value(&swatches).ok().as_ref());
         let value = (!clean.is_empty()).then(|| serde_json::to_value(&clean).unwrap_or_default());
         self.set_doc_key("swatches", value);
+    }
+
+    /// The drawing's own art, scatter and pattern brushes (happypaint
+    /// v0.265.0), junk dropped. Kept in `doc.artBrushes`, for picking only: a
+    /// stroke has its own copy.
+    pub fn art_brushes(&self) -> Vec<StrokeArt> {
+        sanitize_art_list(self.doc.extra.get("artBrushes"))
+    }
+
+    /// A built-in brush or one of the drawing's, by id.
+    pub fn art_brush(&self, id: &str) -> Option<StrokeArt> {
+        onepaint_stroke::art_presets::art_preset(id).or_else(|| self.art_brushes().into_iter().find(|b| b.id == id))
+    }
+
+    pub(crate) fn set_art_brushes(&mut self, brushes: &[StrokeArt]) {
+        let clean = sanitize_art_list(serde_json::to_value(brushes).ok().as_ref());
+        let value = (!clean.is_empty()).then(|| serde_json::to_value(&clean).unwrap_or_default());
+        self.set_doc_key("artBrushes", value);
     }
 
     /// Every vector layer's shapes, in layer order, with the layer ids.

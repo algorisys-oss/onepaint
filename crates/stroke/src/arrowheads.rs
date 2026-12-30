@@ -13,6 +13,7 @@
 //! head on a curved end sits on the curve.
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 use crate::bezier::{
     AnchorKind, FillRule, PathAnchor, PathFill, PathSpec, PathStroke, Pt, Subpath, cubic_at, segment_controls, segment_is_curved,
@@ -84,8 +85,8 @@ impl ArrowHead {
     }
 }
 
-/// What a derived part is to its shape's arrowheads.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a derived part is to its shape's arrowheads or brush.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum HeadRole {
     #[default]
     None,
@@ -93,6 +94,9 @@ pub enum HeadRole {
     Alone,
     /// The heads of the line part just before this one.
     OfLine,
+    /// One piece of a brush's artwork (`crate::art_brush`), in a stroke of
+    /// this opacity; `first` starts the stroke's run of pieces.
+    Art { first: bool, opacity: f32 },
 }
 
 /// `spec` with its heads' scale set so that, drawn `k` times as big, they
@@ -427,24 +431,33 @@ pub(crate) fn headed_parts(part: PathSpec) -> Vec<PathSpec> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintGroup<'a> {
     Part(&'a PathSpec),
-    /// A line and its heads, both opaque: draw them, then the pair at this
-    /// opacity, so that their overlap shows no darker.
-    Pair(Box<[PathSpec; 2]>, f32),
+    /// A line and its heads, or a brush's artwork, all opaque: draw them,
+    /// then the group at this opacity, so that overlaps show no darker.
+    Group(Cow<'a, [PathSpec]>, f32),
 }
 
-/// The parts as drawing units: a translucent line and its heads are a pair.
+/// The parts as drawing units: a translucent line and its heads are one
+/// group, and so is a translucent stroke's artwork.
 pub fn paint_groups(parts: &[PathSpec]) -> Vec<PaintGroup<'_>> {
     let mut out = Vec::with_capacity(parts.len());
-    let mut it = parts.iter().peekable();
-    while let Some(p) = it.next() {
-        if let (Some(s), Some(h)) = (p.stroke.as_ref().filter(|s| s.opacity < 1.0), it.peek().filter(|h| h.head == HeadRole::OfLine)) {
+    let mut i = 0;
+    while let Some(p) = parts.get(i) {
+        let next = parts.get(i + 1).filter(|h| h.head == HeadRole::OfLine);
+        if let HeadRole::Art { opacity, .. } = p.head
+            && opacity < 1.0
+        {
+            let more = parts[i + 1..].iter().take_while(|p| matches!(p.head, HeadRole::Art { first: false, .. })).count();
+            out.push(PaintGroup::Group(Cow::Borrowed(&parts[i..=i + more]), opacity));
+            i += more;
+        } else if let (Some(s), Some(h)) = (p.stroke.as_ref().filter(|s| s.opacity < 1.0), next) {
             let line = PathSpec { stroke: Some(PathStroke { opacity: 1.0, ..s.clone() }), ..p.clone() };
-            let head = PathSpec { fill: h.fill.clone().map(|f| PathFill { opacity: 1.0, ..f }), ..(*h).clone() };
-            out.push(PaintGroup::Pair(Box::new([line, head]), s.opacity));
-            it.next();
+            let head = PathSpec { fill: h.fill.clone().map(|f| PathFill { opacity: 1.0, ..f }), ..h.clone() };
+            out.push(PaintGroup::Group(Cow::Owned(vec![line, head]), s.opacity));
+            i += 1;
         } else {
             out.push(PaintGroup::Part(p));
         }
+        i += 1;
     }
     out
 }

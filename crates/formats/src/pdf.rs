@@ -386,14 +386,15 @@ impl Writer {
             return under + &self.spec(&onepaint_stroke::effects::without_shadow(s), m, page);
         }
         // An appearance stack writes each paint in turn (v0.250.0).
-        // A translucent line and its arrowheads are one transparency group.
+        // A translucent line and its arrowheads, or a brush's artwork, are
+        // one transparency group.
         if onepaint_stroke::appearance::splits(s) {
             use onepaint_stroke::arrowheads::{PaintGroup, paint_groups};
             let mut out = String::new();
             for g in paint_groups(&onepaint_stroke::appearance::paints_of(s)) {
                 match g {
                     PaintGroup::Part(p) => out.push_str(&self.spec(p, m, page)),
-                    PaintGroup::Pair(pair, o) => {
+                    PaintGroup::Group(pair, o) => {
                         let body: String = pair.iter().map(|p| self.spec(p, m, page)).collect();
                         let form = self.form(&body, page.0, page.1, false);
                         let form = self.xobject(form, "Fm");

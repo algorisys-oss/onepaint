@@ -207,6 +207,11 @@ pub enum Command {
     SetGlobalSwatches {
         swatches: Vec<onepaint_vector::swatches::GlobalSwatch>,
     },
+    /// Replace the drawing's art, scatter and pattern brushes
+    /// (`setArtBrushes`, happypaint v0.265.0); one undo step.
+    SetArtBrushes {
+        brushes: Vec<onepaint_stroke::art_brush::StrokeArt>,
+    },
     /// Replace the artboards (`setArtboards`); one undo step.
     SetArtboards {
         artboards: Vec<onepaint_doc::artboards::Artboard>,
